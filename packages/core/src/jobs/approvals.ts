@@ -1,0 +1,93 @@
+import {
+  type Approval,
+  type ApprovalId,
+  ApprovalIdSchema,
+  type ApprovalKind,
+  type ApprovalOutcome,
+  type ApprovalResponse,
+  type JobId,
+  newId,
+} from '@libre/contracts'
+import { and, eq } from 'drizzle-orm'
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
+import { coreApprovals } from '../db/schema'
+
+/**
+ * Thrown by `ctx.approval()` while the researcher has not answered yet. It unwinds the handler and
+ * the runner parks the job in `waiting_approval`. Handlers must not catch it; if one does, the
+ * runner still parks the job.
+ */
+export class PauseForApproval extends Error {
+  readonly approvalId: ApprovalId
+
+  constructor(approvalId: ApprovalId) {
+    super(`Job is waiting for approval ${approvalId}`)
+    this.name = 'PauseForApproval'
+    this.approvalId = approvalId
+  }
+}
+
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+
+/** What the researcher answered: an `ApprovalResponse` without its `id`. */
+export type ApprovalAnswer = DistributiveOmit<ApprovalResponse, 'id'>
+
+type ApprovalRow = typeof coreApprovals.$inferSelect
+
+export function toApproval(row: ApprovalRow): Approval {
+  return { ...row, id: row.id as ApprovalId, jobId: row.jobId as JobId }
+}
+
+export function getApproval(db: BetterSQLite3Database, id: ApprovalId): Approval | undefined {
+  const row = db.select().from(coreApprovals).where(eq(coreApprovals.id, id)).get()
+  return row && toApproval(row)
+}
+
+/** Returns the approval for `(jobId, key)`, inserting a pending one if there is none yet. */
+export function findOrCreateApproval(
+  db: BetterSQLite3Database,
+  a: { jobId: JobId; key: string; kind: ApprovalKind; payload: unknown; now: number },
+): { approval: Approval; created: boolean } {
+  const where = and(eq(coreApprovals.jobId, a.jobId), eq(coreApprovals.key, a.key))
+  const existing = db.select().from(coreApprovals).where(where).get()
+  if (existing) return { approval: toApproval(existing), created: false }
+
+  const id = ApprovalIdSchema.parse(newId('apr'))
+  db.insert(coreApprovals)
+    .values({
+      id,
+      jobId: a.jobId,
+      key: a.key,
+      kind: a.kind,
+      payload: a.payload ?? null,
+      status: 'pending',
+      response: null,
+      createdAt: a.now,
+      respondedAt: null,
+    })
+    .run()
+  const created = getApproval(db, id)
+  if (!created) throw new Error(`Approval ${id} vanished after insert`)
+  return { approval: created, created: true }
+}
+
+/**
+ * The handler-facing outcome of a resolved approval. Approving without a value approves the
+ * proposal as it was, so the outcome carries the original payload.
+ */
+export function outcomeOf<T>(approval: Approval): ApprovalOutcome<T> {
+  const answer = approval.response as ApprovalAnswer
+  switch (answer.decision) {
+    case 'approved':
+      return {
+        status: 'approved',
+        value: (answer.value === undefined ? approval.payload : answer.value) as T,
+      }
+    case 'edited':
+      return { status: 'edited', value: answer.value as T }
+    case 'rejected':
+      return answer.reason === undefined
+        ? { status: 'rejected' }
+        : { status: 'rejected', reason: answer.reason }
+  }
+}

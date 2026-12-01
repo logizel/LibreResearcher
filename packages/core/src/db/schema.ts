@@ -1,4 +1,4 @@
-import type { AuditEntry, JobStatus, ModelRef } from '@libre/contracts'
+import type { ApprovalKind, AuditEntry, JobStatus, ModelRef, ModuleId } from '@libre/contracts'
 import { index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
 /** Single row: the project's identity and search scope. Mirrors the contracts `Project`. */
@@ -17,7 +17,7 @@ export const coreJobs = sqliteTable(
   'core_jobs',
   {
     id: text('id').primaryKey(),
-    module: text('module').notNull(),
+    module: text('module').$type<ModuleId>().notNull(),
     type: text('type').notNull(),
     status: text('status').$type<JobStatus>().notNull(),
     input: text('input', { mode: 'json' }).notNull(),
@@ -40,7 +40,7 @@ export const coreApprovals = sqliteTable(
       .notNull()
       .references(() => coreJobs.id, { onDelete: 'cascade' }),
     key: text('key').notNull(),
-    kind: text('kind').notNull(),
+    kind: text('kind').$type<ApprovalKind>().notNull(),
     payload: text('payload', { mode: 'json' }).notNull(),
     status: text('status').$type<'pending' | 'approved' | 'edited' | 'rejected'>().notNull(),
     response: text('response', { mode: 'json' }),
@@ -57,7 +57,7 @@ export const coreAudit = sqliteTable(
     id: text('id').primaryKey(),
     ts: integer('ts').notNull(),
     actor: text('actor').$type<AuditEntry['actor']>().notNull(),
-    module: text('module').notNull(),
+    module: text('module').$type<ModuleId | 'core'>().notNull(),
     action: text('action').notNull(),
     jobId: text('job_id'),
     model: text('model', { mode: 'json' }).$type<ModelRef>(),
