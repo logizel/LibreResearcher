@@ -2,7 +2,10 @@ import type { Run } from './experiments'
 import type { PaperId, PassageId, RunId } from './ids'
 import type { EvidenceCell, Paper, Passage, PassageHit } from './literature'
 
-/** Provided by literature. Never returns passages flagged `hiddenTextFlag`. */
+/**
+ * Provided by literature. Passages flagged `hiddenTextFlag` are hidden from agents: neither method
+ * ever returns them (`getPassage` gives `null`).
+ */
 export interface PassagesPort {
   getPassage(id: PassageId): Promise<Passage | null>
   searchPassages(q: { text: string; limit?: number; paperIds?: PaperId[] }): Promise<PassageHit[]>

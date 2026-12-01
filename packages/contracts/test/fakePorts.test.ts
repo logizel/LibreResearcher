@@ -28,11 +28,10 @@ describe('createFakePorts', () => {
     const all = await passages.searchPassages({ text: 'TRANSFORMER' })
     expect(all.map((h) => h.score)).toEqual([...all.map((h) => h.score)].sort((a, b) => b - a))
     expect(await passages.searchPassages({ text: 'transformer', limit: 1 })).toHaveLength(1)
-    const onlyFirst = await passages.searchPassages({
-      text: 'transformer',
-      paperIds: [fixtures.papers[1].id],
-    })
-    expect(onlyFirst.every((h) => h.passage.paperId === fixtures.papers[1].id)).toBe(true)
+    const target = fixtures.papers[0].id
+    const scoped = await passages.searchPassages({ text: 'transformer', paperIds: [target] })
+    expect(scoped.length).toBeGreaterThan(0)
+    expect(scoped.every((h) => h.passage.paperId === target)).toBe(true)
     expect(await passages.searchPassages({ text: 'zzz-no-match' })).toEqual([])
   })
 
@@ -44,6 +43,12 @@ describe('createFakePorts', () => {
     expect(await ports.papers.getPaper('pap_missing' as PaperId)).toBeNull()
     expect(await ports.runs.getRun(fixtures.runs[0].id)).toEqual(fixtures.runs[0])
     expect(await ports.runs.listRuns()).toEqual(fixtures.runs)
+  })
+
+  it('getPassage returns null for hidden-text passages', async () => {
+    const hidden = fixtures.passages.find((p) => p.hiddenTextFlag)
+    expect(hidden).toBeDefined()
+    expect(await createFakePorts().passages.getPassage(hidden?.id as PassageId)).toBeNull()
   })
 
   it('listPapers filters by inclusion decision', async () => {

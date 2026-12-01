@@ -30,7 +30,10 @@ export function createFakePorts(overrides: Partial<Ports> = {}): Ports {
   const { papers, passages, runs, evidence, decisions } = fixtures
   const ports: Ports = {
     passages: {
-      getPassage: async (id) => passages.find((p) => p.id === id) ?? null,
+      getPassage: async (id) => {
+        const found = passages.find((p) => p.id === id)
+        return found && !found.hiddenTextFlag ? found : null
+      },
       searchPassages: async ({ text, limit, paperIds }) => {
         const needle = text.toLowerCase()
         const hits: PassageHit[] = passages

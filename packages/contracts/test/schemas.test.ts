@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  ApprovalResponseSchema,
   ApprovalSchema,
   ClaimSchema,
   EvidenceCellSchema,
@@ -61,5 +62,17 @@ describe('schemas', () => {
         .success,
     ).toBe(true)
     expect(PlannerOutputSchema.safeParse({}).success).toBe(false)
+  })
+
+  it('ApprovalResponse requires a value only for edits', () => {
+    const id = 'apr_00000000-0000-4000-8000-000000000001'
+    expect(ApprovalResponseSchema.safeParse({ id, decision: 'edited' }).success).toBe(false)
+    expect(
+      ApprovalResponseSchema.safeParse({ id, decision: 'edited', value: { a: 1 } }).success,
+    ).toBe(true)
+    expect(ApprovalResponseSchema.safeParse({ id, decision: 'approved' }).success).toBe(true)
+    expect(
+      ApprovalResponseSchema.safeParse({ id, decision: 'rejected', reason: 'no' }).success,
+    ).toBe(true)
   })
 })

@@ -75,11 +75,14 @@ export const EvidenceCellSchema = z.object({
 })
 export type EvidenceCell = z.infer<typeof EvidenceCellSchema>
 
-/** Lowercase, drop punctuation, collapse whitespace. */
+const DOI_PREFIX = /^(https?:\/\/(dx\.)?doi\.org\/|doi:)/i
+const ARXIV_PREFIX = /^arxiv:/i
+
+/** Lowercase, turn punctuation into spaces, collapse whitespace. */
 function normalizeTitle(title: string): string {
   return title
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]/gu, '')
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -96,8 +99,10 @@ function lastName(author: string | undefined): string {
 export function paperDedupKey(
   p: Pick<Paper, 'doi' | 'arxivId' | 'pmid' | 'title' | 'year' | 'authors'>,
 ): string {
-  if (p.doi) return `doi:${p.doi.trim().toLowerCase()}`
-  if (p.arxivId) return `arxiv:${p.arxivId.trim().replace(/v\d+$/i, '')}`
+  if (p.doi) return `doi:${p.doi.trim().replace(DOI_PREFIX, '').toLowerCase()}`
+  if (p.arxivId) {
+    return `arxiv:${p.arxivId.trim().replace(ARXIV_PREFIX, '').replace(/v\d+$/i, '')}`
+  }
   if (p.pmid) return `pmid:${p.pmid.trim()}`
   return `tyfa:${normalizeTitle(p.title)}|${p.year}|${lastName(p.authors[0])}`
 }

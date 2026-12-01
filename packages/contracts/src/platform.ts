@@ -54,8 +54,17 @@ export const ModelAssignmentsSchema = z
   })
   .superRefine((cfg, ctx) => {
     const familyById = new Map(cfg.providers.map((p) => [p.id, p.family]))
+    const seen = new Set<string>()
     cfg.assignments.forEach((a, i) => {
-      if (a.agentId !== 'claimChecker') return
+      if (seen.has(a.agentId)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['assignments', i, 'agentId'],
+          message: `duplicate assignment for agent "${a.agentId}"`,
+        })
+      }
+      seen.add(a.agentId)
+
       const families = new Set<string>()
       for (const [j, m] of a.models.entries()) {
         const family = familyById.get(m.providerId)
@@ -67,7 +76,7 @@ export const ModelAssignmentsSchema = z
           })
         } else families.add(family)
       }
-      if (a.models.length === 2 && families.size === 1) {
+      if (a.agentId === 'claimChecker' && a.models.length === 2 && families.size === 1) {
         ctx.addIssue({
           code: 'custom',
           path: ['assignments', i, 'models'],

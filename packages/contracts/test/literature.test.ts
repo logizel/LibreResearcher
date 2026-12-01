@@ -13,6 +13,22 @@ describe('paperDedupKey', () => {
     expect(paperDedupKey({ ...base, arxivId: '2101.00001v3' })).toBe('arxiv:2101.00001')
   })
 
+  it('strips doi url and doi: prefixes', () => {
+    expect(paperDedupKey({ ...base, doi: 'https://doi.org/10.1/ABC' })).toBe('doi:10.1/abc')
+    expect(paperDedupKey({ ...base, doi: 'http://dx.doi.org/10.1/ABC' })).toBe('doi:10.1/abc')
+    expect(paperDedupKey({ ...base, doi: 'doi:10.1/ABC' })).toBe('doi:10.1/abc')
+  })
+
+  it('strips an arXiv: prefix', () => {
+    expect(paperDedupKey({ ...base, arxivId: 'arXiv:2101.00001v2' })).toBe('arxiv:2101.00001')
+  })
+
+  it('treats hyphenated and spaced titles the same', () => {
+    const a = paperDedupKey({ title: 'Deep-Nets', year: 2020, authors: ['Ada Lovelace'] })
+    const b = paperDedupKey({ title: 'Deep Nets', year: 2020, authors: ['Ada Lovelace'] })
+    expect(a).toBe(b)
+  })
+
   it('falls back to the pmid', () => {
     expect(paperDedupKey({ ...base, pmid: '123456' })).toBe('pmid:123456')
   })

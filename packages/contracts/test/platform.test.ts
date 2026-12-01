@@ -77,4 +77,17 @@ describe('ModelAssignmentsSchema', () => {
   it('accepts an empty configuration', () => {
     expect(ModelAssignmentsSchema.safeParse({ providers: [], assignments: [] }).success).toBe(true)
   })
+
+  it('rejects two assignments for the same agent', () => {
+    const a = { agentId: 'planner', models: [{ providerId: 'oa', modelId: 'a' }] }
+    expect(ModelAssignmentsSchema.safeParse({ providers, assignments: [a, a] }).success).toBe(false)
+  })
+
+  it('rejects any agent assigned a model from an unknown provider', () => {
+    const cfg = {
+      providers,
+      assignments: [{ agentId: 'planner', models: [{ providerId: 'missing', modelId: 'a' }] }],
+    }
+    expect(ModelAssignmentsSchema.safeParse(cfg).success).toBe(false)
+  })
 })

@@ -149,7 +149,7 @@ expect(checkBoundaries(relRoot)).toEqual([expect.stringContaining('feature-writi
   - `JobHandler<I> { type: string; input: ZodType<I>; limits?: { maxSteps?: number; maxMs?: number; maxAttempts?: number }; run(ctx: JobContext, input: I): Promise<unknown> }`
   - `JobContext { jobId; db: BetterSQLite3Database; ports: Ports; models: ModelRegistry; signal: AbortSignal; progress(message: string, data?: unknown): void; step(): void; getCheckpoint<T>(): T|null; checkpoint(value: unknown): void; approval<T>(key: string, kind: ApprovalKind, payload: unknown): ApprovalOutcome<T>; audit(e: Omit<AuditEntry,'id'|'ts'|'module'|'jobId'>): void }`
   - `ApprovalOutcome<T> = { status: 'approved'; value: T } | { status: 'edited'; value: T } | { status: 'rejected'; reason?: string }`. `approval()` throws the internal `PauseForApproval` when still pending.
-  - `ModelRegistry { forAgent(agentId: AgentId): LanguageModel[] }`
+  - `ModelRegistry { forAgent(agentId: AgentId): { ref: ModelRef; model: LanguageModel }[] }` (ref is needed for audit entries, `Gap.proposedBy`, claim-checker verdicts)
   - `ToolContext = Pick<JobContext,'db'|'ports'|'jobId'|'audit'>`
   - `FeatureModule { id: ModuleId; tablePrefix: string; jobs: JobHandler<any>[]; tools?: (ctx: ToolContext) => ToolSet; providePorts?: (db) => Partial<Ports> }`
   - `FeatureUI { id: ModuleId; nav: { label: string; path: string }[]; routes: { path: string; Component: ComponentType }[] }`
@@ -261,7 +261,7 @@ expect(appRoutes.paper('pap_1' as PaperId, 'pas_2' as PassageId)).toBe('/literat
 - Produces:
   - `createModelRegistry(opts: { settings: ModelSettings; getKey: (providerId: string) => string | null; fake?: boolean }): ModelRegistry`
   - `ModelSettings = { providers: ProviderConfig[]; assignments: ModelAssignment[] }`
-  - `forAgent(agentId)` returns one `LanguageModel` per `ModelRef`, built with the provider factory for `kind` (`createOpenAI`, `createAnthropic`, `createGoogleGenerativeAI`, `createOpenAICompatible({ baseURL, name: id })`). It throws `MissingKeyError { providerId }` if the key is absent and `UnassignedAgentError { agentId }` if there is no assignment. With `fake: true`, every agent gets `createFakeModel()`.
+  - `forAgent(agentId)` returns one `{ ref, model }` per `ModelRef` (`ref` echoes the assignment; with `fake: true` it is `{ providerId: "fake", modelId: "fake" }`), built with the provider factory for `kind` (`createOpenAI`, `createAnthropic`, `createGoogleGenerativeAI`, `createOpenAICompatible({ baseURL, name: id })`). It throws `MissingKeyError { providerId }` if the key is absent and `UnassignedAgentError { agentId }` if there is no assignment. With `fake: true`, every agent gets `createFakeModel()`.
   - `createFakeModel(script?: string[]): LanguageModel`, built on the AI SDK's mock language model from `ai/test`. It returns the scripted responses in order, defaulting to `'fake response'`, and supports `generateObject` with JSON text.
   - `testProviderKey(cfg: ProviderConfig, key: string, modelId: string): Promise<{ ok: true } | { ok: false; error: string }>`: one `generateText` with `maxOutputTokens: 1` (PDF: "Each key is tested with a small call when it's added").
   - `createKeyVault(opts: { file: string; crypto: { isAvailable(): boolean; backend(): string; encrypt(s): Buffer; decrypt(b): string } }): KeyVault`
@@ -273,7 +273,7 @@ expect(appRoutes.paper('pap_1' as PaperId, 'pas_2' as PassageId)).toBe('/literat
     - `resolves one model per ref for claimChecker`: length 2.
     - `throws MissingKeyError naming provider`
     - `throws UnassignedAgentError`
-    - `fake registry returns scripted text via generateText`: `generateText({ model: forAgent('planner')[0], prompt: 'x' })`, then `.text === 'hello'`.
+    - `fake registry returns scripted text via generateText`: `generateText({ model: forAgent('planner')[0].model, prompt: 'x' })`, then `.text === 'hello'`.
   - `vault.test.ts`:
     - `round-trips a key and file never contains plaintext`: read the file and expect it not to contain `sk-test-123`.
     - `warns when backend is basic_text`: `set` returns `{ warning: 'weak_backend' }`.

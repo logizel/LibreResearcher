@@ -25,12 +25,19 @@ export const EnqueueJobRequestSchema = z.object({
 })
 export type EnqueueJobRequest = z.infer<typeof EnqueueJobRequestSchema>
 
-export const ApprovalResponseSchema = z.object({
-  id: ApprovalIdSchema,
-  decision: z.enum(['approved', 'edited', 'rejected']),
-  value: z.unknown().optional(),
-  reason: z.string().optional(),
-})
+export const ApprovalResponseSchema = z.discriminatedUnion('decision', [
+  z.object({
+    id: ApprovalIdSchema,
+    decision: z.literal('approved'),
+    value: z.unknown().optional(),
+  }),
+  z.object({ id: ApprovalIdSchema, decision: z.literal('edited'), value: z.unknown() }),
+  z.object({
+    id: ApprovalIdSchema,
+    decision: z.literal('rejected'),
+    reason: z.string().optional(),
+  }),
+])
 export type ApprovalResponse = z.infer<typeof ApprovalResponseSchema>
 
 export const KeySetRequestSchema = z.object({ providerId: z.string(), key: z.string() })

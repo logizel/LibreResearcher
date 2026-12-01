@@ -3,7 +3,7 @@ import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { ComponentType } from 'react'
 import { z } from 'zod'
 import type { JobId } from './ids'
-import type { AgentId, ApprovalKind, AuditEntry } from './platform'
+import type { AgentId, ApprovalKind, AuditEntry, ModelRef } from './platform'
 import type { Ports } from './ports'
 
 export const ModuleIdSchema = z.enum(['literature', 'ideas', 'writing', 'experiments'])
@@ -15,7 +15,8 @@ export type ApprovalOutcome<T> =
   | { status: 'rejected'; reason?: string }
 
 export interface ModelRegistry {
-  forAgent(agentId: AgentId): LanguageModel[]
+  /** `ref` is needed for audit entries, `Gap.proposedBy`, and claim-checker verdicts. */
+  forAgent(agentId: AgentId): { ref: ModelRef; model: LanguageModel }[]
 }
 
 export interface JobContext {
