@@ -63,7 +63,7 @@ docs/
   team/workflow.md            branches, PRs, contract changes, migrations, lockfile, daily rebase
   team/contracts.md           every schema + port, who provides/consumes it
   plan/roadmap.md             milestones + integration checkpoints
-  plan/platform.md  plan/literature.md  plan/ideas-writing.md  plan/experiments.md
+  plan/00-setup.md  plan/p1-platform.md  plan/p2-literature.md  plan/p3-ideas-writing.md   (one file per person)
                               per-area: scope, tasks in order, acceptance criteria, ports provided/consumed
 .github/CODEOWNERS  .github/pull_request_template.md  .github/workflows/{ci.yml,release.yml}
 CLAUDE.md                     ownership + rules 1–5, so teammates' AI assistants stay in their folders

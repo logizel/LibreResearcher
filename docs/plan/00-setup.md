@@ -1,5 +1,7 @@
 # Scaffolding and Team Split Implementation Plan
 
+> **Who does this:** Claude builds this whole setup before the three-person split starts. None of P1/P2/P3 builds it by hand. Each person's own work is in `p1-platform.md`, `p2-literature.md`, `p3-ideas-writing.md`; the shared timeline is in `roadmap.md`.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Produce a monorepo that three people can build LibreResearcher in, in parallel and without conflicts. It has frozen shared contracts, a working walking skeleton (window → worker → per-module DB → job → approval → audit), four stub feature packages, CI, and the planning docs for each owner.
@@ -47,7 +49,8 @@ packages/contracts/src/
   writing.ts        Claim, ManuscriptSection, SectionVersion, CheckResult, Review
   platform.ts       Job, Approval, AuditEntry, ProviderConfig, ModelRef, ModelAssignment, AgentId
   agents.ts         per-agent input/output schemas
-  ports.ts          PassagesPort, PapersPort, EvidencePort, RunsPort, Ports, PortUnavailableError
+  ports.ts          PassagesPort, PapersPort, EvidencePort, RunsPort, SearchPort, EmbedPort, Ports, PortUnavailableError
+  routes.ts         appRoutes (cross-area links)
   module.ts         ModuleId, FeatureModule, FeatureUI, JobHandler, JobContext, ToolContext
   ipc.ts            IpcInvoke, IpcEvents channel maps
   index.ts
@@ -65,7 +68,7 @@ apps/desktop/          electron.vite.config.ts  electron-builder.yml
   e2e/smoke.spec.ts
 .github/CODEOWNERS  .github/pull_request_template.md  .github/workflows/{ci,release}.yml
 CLAUDE.md  README.md  docs/architecture.md  docs/team/{ownership,workflow,contracts}.md
-docs/plan/{roadmap,platform,literature,ideas-writing,experiments}.md
+docs/plan/{00-setup,roadmap,p1-platform,p2-literature,p3-ideas-writing}.md   (written before Task 1)
 ```
 
 ---
@@ -136,7 +139,10 @@ expect(checkBoundaries(relRoot)).toEqual([expect.stringContaining('feature-writi
   - `PapersPort { getPaper(id): Promise<Paper|null>; listPapers(f?: { included?: boolean }): Promise<Paper[]> }`
   - `EvidencePort { getConfirmedTable(): Promise<EvidenceCell[]> }`
   - `RunsPort { getRun(id): Promise<Run|null>; listRuns(): Promise<Run[]> }`
-  - `Ports = { passages; papers; evidence; runs }`
+  - `SearchPort { searchPapers(q: { text: string; yearFrom?: number; yearTo?: number; limit?: number }): Promise<Paper[]> }`: provided by literature, used by the idea debate's novelty checker
+  - `EmbedPort { embed(texts: string[]): Promise<Float32Array[]> }`: provided by literature, used by the similarity check
+  - `Ports = { passages; papers; evidence; runs; search; embed }`
+- `routes.ts`: `appRoutes = { paper: (paperId: PaperId, passageId?: PassageId) => string }`. It returns `/literature/paper/<paperId>` plus `?passage=<passageId>` when given, so the writing area can link to the PDF view without importing literature.
   - `class PortUnavailableError extends Error { port: keyof Ports }`
 - `module.ts`:
   - `ModuleId` = `'literature'|'ideas'|'writing'|'experiments'`
@@ -150,7 +156,7 @@ expect(checkBoundaries(relRoot)).toEqual([expect.stringContaining('feature-writi
 - `ipc.ts`:
   - `IpcInvoke` map: `project:create`, `project:open`, `jobs:enqueue({module,type,input})`, `jobs:list`, `jobs:cancel`, `approvals:list`, `approvals:respond({id, decision: 'approved'|'edited'|'rejected', value?, reason?})`, `keys:set({providerId,key})`, `keys:test(providerId)`, `keys:status() → { providerId, stored: boolean }[] + backend`, `settings:get`, `settings:set`
   - `IpcEvents` map: `jobs:updated(Job)`, `jobs:progress({jobId,message,data})`, `approvals:created(Approval)`
-- `testing/`: `fixtures` (3 papers, 9 passages including one table passage and one `hiddenTextFlag: true`, 2 runs, 4 evidence cells) and `createFakePorts(overrides?): Ports`. Fake `searchPassages` does case-insensitive substring scoring and never returns hidden-text passages.
+- `testing/`: `fixtures` (3 papers, 9 passages including one table passage and one `hiddenTextFlag: true`, 2 runs, 4 evidence cells) and `createFakePorts(overrides?): Ports`. Fake `searchPassages` does case-insensitive substring scoring and never returns hidden-text passages. Fake `searchPapers` filters fixture papers by title substring and year range. Fake `embed` returns deterministic 8-dimension vectors from a character hash, so equal texts get equal vectors.
 
 - [ ] **Step 1: Write failing tests** in `packages/contracts/test/`:
 ```ts
@@ -167,6 +173,8 @@ expect(newId('pas')).toMatch(/^pas_[0-9a-f-]{36}$/)
 const ports = createFakePorts()
 expect((await ports.passages.searchPassages({text:'transformer'})).every(h => !h.passage.hiddenTextFlag)).toBe(true)
 expect(await ports.runs.getRun(fixtures.runs[0].id)).toEqual(fixtures.runs[0])
+expect(await ports.embed.embed(['a', 'a'])).toSatisfy(([x, y]) => x.every((v, i) => v === y[i]))
+expect(appRoutes.paper('pap_1' as PaperId, 'pas_2' as PassageId)).toBe('/literature/paper/pap_1?passage=pas_2')
 ```
 `ModelAssignmentsSchema` validates `{ providers: ProviderConfig[]; assignments: ModelAssignment[] }` (cross-field family check via `superRefine`).
 - [ ] **Step 2:** Run `pnpm test packages/contracts`. Expected: FAIL (modules not found).
@@ -237,7 +245,7 @@ expect(await ports.runs.getRun(fixtures.runs[0].id)).toEqual(fixtures.runs[0])
   - `writes audit entries with module and jobId filled in`
   - `ports.test.ts`: `wirePorts([])` → `passages.getPassage` rejects with `PortUnavailableError` (`port === 'passages'`). `wirePorts([], {fakes:true})` returns fixture data. Duplicate providers throw.
 - [ ] **Step 2:** Run `pnpm test packages/core`. Expected: the new tests FAIL.
-- [ ] **Step 3:** Implement per the Interfaces block. The runner is single-threaded and runs one job at a time (parallel research agents are a later P1 enhancement noted in `docs/plan/platform.md`). Time limits use an `AbortController` whose signal is passed in `ctx.signal`.
+- [ ] **Step 3:** Implement per the Interfaces block. The runner is single-threaded and runs one job at a time (parallel research agents are a later P1 enhancement noted in `docs/plan/p1-platform.md`). Time limits use an `AbortController` whose signal is passed in `ctx.signal`.
 - [ ] **Step 4:** Run `pnpm test packages/core`. Expected: PASS.
 - [ ] **Step 5:** Commit `feat(core): job runner with approvals, retries, limits, audit, ports`.
 
@@ -397,8 +405,8 @@ Also add:
   - `/packages/feature-literature/` → `@P2-handle`
   - `/packages/feature-ideas/` and `/packages/feature-writing/` → `@P3-handle`
   - `/apps/`, `/packages/core/`, `/packages/ui/`, `/packages/feature-experiments/`, `/.github/` → `@P1-handle`
-  - `/docs/plan/literature.md` → `@P2-handle`
-  - `/docs/plan/ideas-writing.md` → `@P3-handle`
+  - `/docs/plan/p2-literature.md` → `@P2-handle`
+  - `/docs/plan/p3-ideas-writing.md` → `@P3-handle`
 - `ci.yml`: on pull requests and pushes to `main`. Matrix `ubuntu-latest`, `windows-latest`, `macos-latest`:
   1. `pnpm/action-setup`, `actions/setup-node` with `node-version-file: .nvmrc`, cache pnpm
   2. `pnpm install --frozen-lockfile`
@@ -420,7 +428,8 @@ Also add:
 ### Task 9: Planning docs and CLAUDE.md
 
 **Files:**
-- Create: `docs/architecture.md`, `docs/team/ownership.md`, `docs/team/workflow.md`, `docs/team/contracts.md`, `docs/plan/roadmap.md`, `docs/plan/platform.md`, `docs/plan/literature.md`, `docs/plan/ideas-writing.md`, `docs/plan/experiments.md`, `CLAUDE.md`
+- Create: `docs/architecture.md`, `docs/team/ownership.md`, `docs/team/workflow.md`, `docs/team/contracts.md`, `CLAUDE.md`
+- Already written before Task 1 (only update if names changed during the build): `docs/plan/roadmap.md`, `docs/plan/p1-platform.md`, `docs/plan/p2-literature.md`, `docs/plan/p3-ideas-writing.md`
 - Modify: `README.md` (what it is, a quickstart with `pnpm install` / `pnpm dev` / `LR_FAKE_PORTS=1 LR_FAKE_MODELS=1 pnpm dev`, and links to the docs)
 
 **Content each file must carry:**
@@ -434,26 +443,10 @@ Also add:
   - Lockfile conflict: take `main`'s version, then `pnpm install`
   - Working offline/without a teammate's code: `LR_FAKE_PORTS=1 LR_FAKE_MODELS=1`
 - `contracts.md`: a table of every port (methods, provider, consumers, status of `fake` vs `real`) and every schema grouped by file, linking `packages/contracts/src/*`.
-- `roadmap.md`:
-  - **M0** = this scaffolding.
-  - **M1** = v0.1 "Literature review" (my call: it is useful on its own): planner → search 8 sources → process → screen → evidence table. P1 finishes settings/approvals polish and parallel jobs. P3 builds the editor and the claim/quote/number checks against the fakes.
-  - **M2** = real `PassagesPort` (P2) consumed by writing (P3), followed by an integration checkpoint.
-  - **M3** = gaps + debate (P3) and experiments sandbox (P1).
-  - **M4** = drafting + mock reviewers + final checks + export/Zotero.
-  - Each milestone ends with an integration checkpoint: everyone rebases, the e2e test is extended, and a tag is cut.
-- Each area plan (`platform.md`, `literature.md`, `ideas-writing.md`, `experiments.md`):
-  - scope: the PDF boxes, copied as a checklist
-  - ordered task list with acceptance criteria taken from the PDF's wording, e.g. "merge and de-duplicate by DOI, then arXiv or PubMed ID, then title plus year plus first author"; "Quote match: character for character"; "Numbers not traceable become `[VALUE: verify]`"; "reranker returns the best 8–15 passages"
-  - ports provided/consumed, with milestone dates relative to M1–M4
-  - "Decisions left to you"
-  - Notes:
-    - literature: Docling installs through uv on the first PDF, CORE needs a key, Unpaywall needs an email.
-    - writing: the claim checker needs two providers from different families; until then, claims show as "unsure".
-    - experiments: Docker auto-install differs per Linux distro, so provide a manual-install fallback screen; no GPU on macOS Docker.
 - `CLAUDE.md`: the project one-liner, the ownership table, rules 1–5 as imperative instructions ("Only edit files in packages you own unless the user says otherwise; never add a dependency between feature packages; never edit `apps/desktop/src/modules.ts`; contract changes are additive and need all-3 review"), and the commands.
 
 - [ ] **Step 1:** Write all files.
-- [ ] **Step 2:** Verify coverage. Every heading of the PDF (sections 1–12, The full flow) appears in `architecture.md`, and every PDF component box appears in exactly one area plan's scope checklist. Run `pnpm lint`. Expected: exit 0.
+- [ ] **Step 2:** Verify coverage. Every heading of the PDF (sections 1–12, The full flow) appears in `architecture.md`, and every PDF component box appears in exactly one of `p1-platform.md`, `p2-literature.md`, `p3-ideas-writing.md`. Port names in those files match `packages/contracts/src/ports.ts`. Run `pnpm lint`. Expected: exit 0.
 - [ ] **Step 3:** Move `LibreReseacher.pdf` to `docs/LibreResearcher.pdf` and commit it, so teammates have the original. Then commit `docs: architecture, team rules, roadmap, per-area plans, CLAUDE.md`.
 
 ---
