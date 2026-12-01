@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest'
+import {
+  ApprovalSchema,
+  ClaimSchema,
+  EvidenceCellSchema,
+  PaperSchema,
+  PassageSchema,
+  PlannerInputSchema,
+  PlannerOutputSchema,
+  RunSchema,
+} from '../src'
+import { fixtures } from '../src/testing'
+
+describe('fixtures conform to their schemas', () => {
+  it('papers, passages, runs, evidence', () => {
+    for (const p of fixtures.papers) expect(PaperSchema.parse(p)).toEqual(p)
+    for (const p of fixtures.passages) expect(PassageSchema.parse(p)).toEqual(p)
+    for (const r of fixtures.runs) expect(RunSchema.parse(r)).toEqual(r)
+    for (const c of fixtures.evidence) expect(EvidenceCellSchema.parse(c)).toEqual(c)
+  })
+})
+
+describe('schemas', () => {
+  it('Passage bbox must be four numbers or null', () => {
+    const p = fixtures.passages[0]
+    expect(PassageSchema.safeParse({ ...p, bbox: [1, 2, 3] }).success).toBe(false)
+    expect(PassageSchema.safeParse({ ...p, bbox: null }).success).toBe(true)
+  })
+
+  it('Claim status is restricted', () => {
+    const c = {
+      id: 'clm_00000000-0000-4000-8000-000000000001',
+      sectionId: 'sec_00000000-0000-4000-8000-000000000001',
+      text: 't',
+      passageIds: [],
+      runIds: [],
+      status: 'unchecked',
+    }
+    expect(ClaimSchema.safeParse(c).success).toBe(true)
+    expect(ClaimSchema.safeParse({ ...c, status: 'maybe' }).success).toBe(false)
+  })
+
+  it('Approval accepts unknown payloads', () => {
+    const a = {
+      id: 'apr_00000000-0000-4000-8000-000000000001',
+      jobId: 'job_00000000-0000-4000-8000-000000000001',
+      key: 'plan',
+      kind: 'plan',
+      payload: { anything: 1 },
+      status: 'pending',
+      response: null,
+      createdAt: 1,
+      respondedAt: null,
+    }
+    expect(ApprovalSchema.safeParse(a).success).toBe(true)
+  })
+
+  it('planner input/output pair', () => {
+    expect(
+      PlannerInputSchema.safeParse({ topic: 't', venue: 'v', yearFrom: 2020, yearTo: 2024 })
+        .success,
+    ).toBe(true)
+    expect(PlannerOutputSchema.safeParse({}).success).toBe(false)
+  })
+})

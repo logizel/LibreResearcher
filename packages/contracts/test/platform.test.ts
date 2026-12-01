@@ -1,0 +1,80 @@
+import { describe, expect, it } from 'vitest'
+import { ModelAssignmentsSchema } from '../src'
+
+const providers = [
+  { id: 'oa', kind: 'openai', family: 'gpt' },
+  { id: 'oa2', kind: 'openai-compatible', baseURL: 'http://localhost:1234/v1', family: 'gpt' },
+  { id: 'an', kind: 'anthropic', family: 'claude' },
+]
+
+describe('ModelAssignmentsSchema', () => {
+  it('rejects a claimChecker whose two models share a family', () => {
+    const cfg = {
+      providers,
+      assignments: [
+        {
+          agentId: 'claimChecker',
+          models: [
+            { providerId: 'oa', modelId: 'a' },
+            { providerId: 'oa2', modelId: 'b' },
+          ],
+        },
+      ],
+    }
+    expect(ModelAssignmentsSchema.safeParse(cfg).success).toBe(false)
+  })
+
+  it('accepts a claimChecker with two different families', () => {
+    const cfg = {
+      providers,
+      assignments: [
+        {
+          agentId: 'claimChecker',
+          models: [
+            { providerId: 'oa', modelId: 'a' },
+            { providerId: 'an', modelId: 'b' },
+          ],
+        },
+      ],
+    }
+    expect(ModelAssignmentsSchema.safeParse(cfg).success).toBe(true)
+  })
+
+  it('rejects a claimChecker with other than exactly two models', () => {
+    const one = {
+      providers,
+      assignments: [{ agentId: 'claimChecker', models: [{ providerId: 'oa', modelId: 'a' }] }],
+    }
+    expect(ModelAssignmentsSchema.safeParse(one).success).toBe(false)
+  })
+
+  it('rejects a claimChecker model that references an unknown provider', () => {
+    const cfg = {
+      providers,
+      assignments: [
+        {
+          agentId: 'claimChecker',
+          models: [
+            { providerId: 'oa', modelId: 'a' },
+            { providerId: 'missing', modelId: 'b' },
+          ],
+        },
+      ],
+    }
+    expect(ModelAssignmentsSchema.safeParse(cfg).success).toBe(false)
+  })
+
+  it('requires at least one gapFinder model', () => {
+    const none = { providers, assignments: [{ agentId: 'gapFinder', models: [] }] }
+    const some = {
+      providers,
+      assignments: [{ agentId: 'gapFinder', models: [{ providerId: 'oa', modelId: 'a' }] }],
+    }
+    expect(ModelAssignmentsSchema.safeParse(none).success).toBe(false)
+    expect(ModelAssignmentsSchema.safeParse(some).success).toBe(true)
+  })
+
+  it('accepts an empty configuration', () => {
+    expect(ModelAssignmentsSchema.safeParse({ providers: [], assignments: [] }).success).toBe(true)
+  })
+})
