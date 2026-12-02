@@ -2,6 +2,7 @@ import path from 'node:path'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'electron-vite'
 import { contentSecurityPolicy } from './vite/csp'
+import { pdfjsFiles } from './vite/pdfjsFiles'
 import { rendererOnly } from './vite/rendererOnly'
 
 const at = (file: string) => path.join(import.meta.dirname, file)
@@ -34,7 +35,7 @@ export default defineConfig({
   },
   renderer: {
     root: at('src/renderer'),
-    plugins: [rendererOnly(), react(), contentSecurityPolicy()],
+    plugins: [rendererOnly(), react(), contentSecurityPolicy(), pdfjsFiles()],
     build: { rolldownOptions: { input: at('src/renderer/index.html') } },
   },
 })
