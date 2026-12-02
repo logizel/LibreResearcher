@@ -1,9 +1,11 @@
+import { readdirSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import {
   approversFromReviews,
   checkOwnership,
   parseCodeowners,
   runOwnershipCheck,
+  STATUS_CONTEXT,
 } from './check-ownership.mjs'
 
 const CODEOWNERS = `
@@ -126,6 +128,28 @@ describe('checkOwnership: unusual characters in file names', () => {
   it('does not treat backslashes as separators', () => {
     // Under `*` (alice) only: a literal backslash name is not inside packages/contracts/.
     expect(check({ changedFiles: ['packages\\contracts\\a.ts'], author: 'alice' })).toEqual([])
+  })
+})
+
+describe('checkOwnership: a file or symlink where a directory is owned', () => {
+  it.each([
+    ['a file named exactly packages/contracts', 'packages/contracts'],
+    ['a symlink replaced by a rename', { filename: 'x', previous_filename: 'packages/contracts' }],
+  ])('applies the three-owner rule to %s', (_name, change) => {
+    const out = check({ changedFiles: [change], author: 'alice', approvers: ['bob'] })
+    expect(out).toHaveLength(1)
+    expect(out[0]).toContain('packages/contracts')
+    expect(out[0]).toContain('@carol')
+    expect(out[0]).not.toContain('@bob')
+    expect(check({ changedFiles: [change], author: 'alice', approvers: ['bob', 'carol'] })).toEqual(
+      [],
+    )
+  })
+
+  it('uses the directory owners for a bare name that a directory pattern covers', () => {
+    const out = check({ changedFiles: ['packages/feature-ideas'], author: 'bob' })
+    expect(out).toHaveLength(1)
+    expect(out[0]).toContain('@carol')
   })
 })
 
@@ -622,14 +646,32 @@ describe('runOwnershipCheck: fails closed', () => {
 
   it.each([
     ['missing', undefined],
-    ['not a number', '12'],
-    ['fractional', 1.5],
+    ['a string', '1'],
+    ['fractional', 0.5],
     ['negative', -1],
-    ['3000', 3000],
-    ['above 3000', 4200],
   ])('fails when changed_files is %s', async (_name, value) => {
+    // One file is listed, so the "fewer files than reported" rule cannot be what fails this.
     const s = scenario({ files: [[file('pnpm-lock.yaml')]], pr: { changed_files: value } })
     failing(s, await s.go())
+  })
+
+  // The lists are complete, so only the 3000-file limit itself can stop these. Without it the PR
+  // (all owned by the author) would pass.
+  const pagesOf = (count) =>
+    Array.from({ length: Math.ceil(count / 100) }, (_, page) =>
+      Array.from({ length: Math.min(100, count - page * 100) }, (_, i) =>
+        file(`pnpm-lock-${page}-${i}.yaml`),
+      ),
+    )
+
+  it.each([3000, 4200])('fails at %s changed files even when all of them are listed', async (n) => {
+    const s = scenario({ files: pagesOf(n), pr: { user: { login: 'alice' } } })
+    failing(s, await s.go())
+  })
+
+  it('still passes just under the limit', async () => {
+    const s = scenario({ files: pagesOf(2999), pr: { user: { login: 'alice' } } })
+    expect((await s.go()).state).toBe('success')
   })
 
   it('fails when fewer files could be listed than the PR reports', async () => {
@@ -725,5 +767,49 @@ describe('runOwnershipCheck: status POST', () => {
     })
     await expect(s.go()).rejects.toThrow('socket hang up')
     expect(statusPost(s.api.calls).length).toBeGreaterThan(1)
+  })
+})
+
+describe('workflow names', () => {
+  const dir = new URL('../.github/workflows/', import.meta.url)
+  const unquote = (text) => text.replace(/^(['"])(.*)\1$/, '$2')
+
+  /** Job ids and job names of a workflow file, read without a YAML parser. */
+  function jobLabels(text) {
+    const labels = []
+    let inJobs = false
+    for (const line of text.split('\n')) {
+      if (/^jobs:\s*$/.test(line)) inJobs = true
+      else if (/^\S/.test(line)) inJobs = false
+      else if (inJobs) {
+        const id = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line)
+        const name = /^ {4}name:\s*(.+?)\s*$/.exec(line)
+        if (id) labels.push(id[1])
+        if (name) labels.push(unquote(name[1]))
+      }
+    }
+    return labels
+  }
+
+  const workflows = readdirSync(dir).filter((f) => f.endsWith('.yml'))
+
+  it('finds the workflows and reads their job labels', () => {
+    expect(workflows).toEqual(expect.arrayContaining(['ci.yml', 'release.yml', 'ownership.yml']))
+    expect(jobLabels(readFileSync(new URL('ownership.yml', dir), 'utf8')).length).toBeGreaterThan(1)
+  })
+
+  it.each(workflows)('%s has no job whose id or name is the status context', (name) => {
+    const labels = jobLabels(readFileSync(new URL(name, dir), 'utf8')).map((l) => l.toLowerCase())
+    // A job with this name would make GitHub show a check next to the status of the same name
+    // (a skipped job counts as a pass, and a red one cannot be cleared by the commit status).
+    expect(labels).not.toContain(STATUS_CONTEXT.toLowerCase())
+  })
+
+  it('has the ownership workflow set the same status context the script uses', () => {
+    const text = readFileSync(new URL('ownership.yml', dir), 'utf8')
+    expect(text.match(/context=(\S+)/g)).toEqual([
+      `context=${STATUS_CONTEXT}`,
+      `context=${STATUS_CONTEXT}`,
+    ])
   })
 })

@@ -63,13 +63,20 @@ jobs:
       # is reused. A published release is never touched: fail instead of adding files to it.
       - name: Create the draft release if there is none
         run: |
-          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
-            --jq '.[] | select(.tag_name == $ENV.GITHUB_REF_NAME) | if .draft then "draft" else "published" end')
-          if printf '%s\n' "$existing" | grep -qx published; then
+          # Any failure to list the releases stops the job. Creating a release without knowing
+          # whether one exists could leave two drafts for the tag.
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | "\(.tag_name)\t\(.draft)"') || {
+            echo "Could not list the releases, so no release was created. Re-run this job." >&2
+            exit 1
+          }
+          state=$(printf '%s\n' "$releases" | awk -F '\t' \
+            '$1 == ENVIRON["GITHUB_REF_NAME"] { print ($2 == "true" ? "draft" : "published") }')
+          if printf '%s\n' "$state" | grep -qx published; then
             echo "A published release for '$GITHUB_REF_NAME' already exists." >&2
             exit 1
           fi
-          if printf '%s\n' "$existing" | grep -qx draft; then
+          if printf '%s\n' "$state" | grep -qx draft; then
             echo "Reusing the existing draft release for '$GITHUB_REF_NAME'."
             exit 0
           fi

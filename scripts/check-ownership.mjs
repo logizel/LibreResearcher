@@ -12,8 +12,13 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-const CONTRACTS_PREFIX = 'packages/contracts/'
-const STATUS_CONTEXT = 'ownership'
+const CONTRACTS_DIR = 'packages/contracts'
+const CONTRACTS_PREFIX = `${CONTRACTS_DIR}/`
+/**
+ * The commit status name. No workflow job may use this as its id or name (see the test): a job
+ * with the same name would add a second check that GitHub treats as the same required check.
+ */
+export const STATUS_CONTEXT = 'ownership'
 const PLACEHOLDER_OWNER = /^@p\d+-handle$/i
 const USER_OWNER = /^@[a-z0-9][a-z0-9-]*$/i
 const DECISIVE = new Set(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'])
@@ -80,7 +85,12 @@ export function parseCodeowners(text) {
     const [pattern, ...rest] = tokens
     const commentAt = rest.findIndex((t) => t.startsWith('#'))
     const owners = commentAt === -1 ? rest : rest.slice(0, commentAt)
-    rules.push({ pattern, regex: patternToRegex(pattern), owners })
+    rules.push({
+      pattern,
+      regex: patternToRegex(pattern),
+      dirOnly: pattern.endsWith('/'),
+      owners,
+    })
   }
   return rules
 }
@@ -88,7 +98,11 @@ export function parseCodeowners(text) {
 /** Last matching rule wins, as on GitHub. A rule with no owners clears ownership. */
 function ownersOf(rules, path) {
   let owners = []
-  for (const rule of rules) if (rule.regex.test(path)) owners = rule.owners
+  for (const rule of rules) {
+    // A directory pattern also covers a file or symlink that takes the directory's own name,
+    // which is how a change replaces the directory.
+    if (rule.regex.test(path) || (rule.dirOnly && rule.regex.test(`${path}/`))) owners = rule.owners
+  }
   return owners
 }
 
@@ -145,7 +159,7 @@ export function checkOwnership({ codeowners, changedFiles, author, approvers }) 
   for (const { path, owners } of owned) {
     const shown = safe(path)
     const ownerLogins = owners.map(lower)
-    if (path.startsWith(CONTRACTS_PREFIX)) {
+    if (path === CONTRACTS_DIR || path.startsWith(CONTRACTS_PREFIX)) {
       const missing = owners.filter((o) => lower(o) !== authorLogin && !approved.has(lower(o)))
       if (missing.length > 0) {
         problems.push(

@@ -11,8 +11,11 @@ permissions:
   contents: read
 
 # A new push to a PR makes the older run pointless. Pushes to main are never cancelled.
+# `github.workflow` is the CALLING workflow's name when release.yml reuses this file, so the
+# release's checks never share a group with the push run for the same commit and cannot be
+# cancelled or replaced by it. Per tag for a release, per commit for pushes, per PR for PRs.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || (github.ref_type == 'tag' && github.ref) || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
