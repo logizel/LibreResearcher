@@ -1,3 +1,5 @@
+import { pathToFileURL } from 'node:url'
+import { type FeatureModule, SECRET_VAULT_PREFIX } from '@libre/contracts'
 import type { MessagePortMain } from 'electron'
 import { workerModules } from '../modules.worker'
 import type { MainToWorker, WorkerInit, WorkerToMain } from '../shared/protocol'
@@ -9,7 +11,7 @@ import { createWorkerSession } from './session'
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-function run(init: WorkerInit, port: MessagePortMain): void {
+async function run(init: WorkerInit, port: MessagePortMain): Promise<void> {
   const log = (message: string) => console.error(`[worker] ${message}`)
   const send = (message: WorkerToMain) => port.postMessage(message)
   const waitingForKey = new Map<
@@ -18,17 +20,31 @@ function run(init: WorkerInit, port: MessagePortMain): void {
   >()
   let nextId = 1
 
+  function requestKey(keyName: string): Promise<string | null> {
+    return new Promise((resolve, reject) => {
+      const id = nextId++
+      waitingForKey.set(id, { resolve, reject })
+      send({ kind: 'getKey', id, keyName })
+    })
+  }
+
+  // A separate file, so the test module is not part of the worker that gets packaged.
+  const testModules: FeatureModule[] =
+    init.testModule && !init.packaged
+      ? [(await import(pathToFileURL(init.testModule.file).href)).testModule]
+      : []
+
   const session = createWorkerSession({
-    modules: workerModules,
-    migrationsFor: createMigrationResolver(init),
+    modules: [...workerModules, ...testModules],
+    migrationsFor: createMigrationResolver({
+      ...init,
+      testMigrations: init.testModule?.migrations,
+    }),
+    dataDir: init.dataDir,
     fakePorts: init.fakePorts,
     fakeModels: init.fakeModels,
-    requestKey: (providerId) =>
-      new Promise((resolve, reject) => {
-        const id = nextId++
-        waitingForKey.set(id, { resolve, reject })
-        send({ kind: 'getKey', id, providerId })
-      }),
+    requestKey,
+    requestSecret: (id) => requestKey(SECRET_VAULT_PREFIX + id),
     emit: (channel, payload) => send({ kind: 'event', channel, payload } as WorkerToMain),
     log,
   })
@@ -69,6 +85,6 @@ function run(init: WorkerInit, port: MessagePortMain): void {
 
 process.parentPort.once('message', (e) => {
   const port = e.ports[0]
-  if (port) run(e.data as WorkerInit, port)
+  if (port) void run(e.data as WorkerInit, port)
 })
 process.parentPort.postMessage('ready')

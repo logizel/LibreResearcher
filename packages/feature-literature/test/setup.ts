@@ -1,0 +1,56 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {
+  coreMigrationsFolder,
+  createBaseContext,
+  createJobRunner,
+  createModelRegistry,
+  createQueryRunner,
+  openProject,
+  type ProjectHandle,
+  type RunnerEvent,
+  wirePorts,
+} from '@libre/core'
+import { afterEach } from 'vitest'
+import { migrationsFolder } from '../src/migrations'
+import { literatureModule } from '../src/worker'
+
+const tmpDirs: string[] = []
+const projects: ProjectHandle[] = []
+
+afterEach(() => {
+  for (const p of projects.splice(0)) if (p.sqlite.open) p.close()
+  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+})
+
+/** A new project in a temporary folder, with this module's jobs and queries ready to run. */
+export function setup() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libre-literature-'))
+  tmpDirs.push(dir)
+  const project = openProject(dir, [
+    { id: 'core', migrationsFolder: coreMigrationsFolder },
+    { id: literatureModule.id, migrationsFolder },
+  ])
+  projects.push(project)
+  const events: RunnerEvent[] = []
+  const models = createModelRegistry({
+    settings: { providers: [], assignments: [] },
+    getKey: () => null,
+    fake: true,
+  })
+  const shared = {
+    project,
+    modules: [literatureModule],
+    ports: wirePorts([], { fakes: true }),
+    models,
+    emit: (e: RunnerEvent) => void events.push(e),
+  }
+  return {
+    project,
+    events,
+    runner: createJobRunner({ ...shared, sleep: async () => {} }),
+    queries: createQueryRunner(shared),
+    context: createBaseContext({ project, models }),
+  }
+}

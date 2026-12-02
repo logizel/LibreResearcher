@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
+  type AppSettings,
   type FeatureModule,
   type IpcEvents,
   type ModelRegistry,
@@ -8,18 +9,24 @@ import {
   type Project,
   type ProjectCreateRequest,
   ProjectIdSchema,
+  type SecretId,
+  SecretIdSchema,
   type Settings,
 } from '@libre/contracts'
 import {
+  type AppHost,
   coreProject,
+  createBaseContext,
   createJobRunner,
   createKeyRedactor,
   createModelRegistry,
+  createQueryRunner,
   hasProject,
   type JobRunner,
   listAudit,
   openProject,
   type ProjectHandle,
+  type QueryRunner,
   type RunnerEvent,
   redactModel,
   wirePorts,
@@ -29,14 +36,19 @@ import type { WorkerArg, WorkerChannel, WorkerResult } from '../shared/protocol'
 import { fetchKeys } from './keys'
 import type { MigrationResolver } from './migrations'
 import { createTickPump, type TickPump } from './pump'
+import { exactBytes } from './reply'
 
 export interface WorkerSessionDeps {
   modules: FeatureModule[]
   migrationsFor: MigrationResolver
   fakePorts: boolean
   fakeModels: boolean
+  /** The app's own folder, for downloaded models and tools. Created when needed. */
+  dataDir: string
   /** Asks main for one key. */
   requestKey(providerId: string): Promise<string | null>
+  /** Asks main for one source key. */
+  requestSecret(id: SecretId): Promise<string | null>
   emit<K extends keyof IpcEvents>(channel: K, payload: IpcEvents[K]): void
   log(message: string): void
 }
@@ -55,15 +67,19 @@ type Handlers = {
   [K in WorkerChannel]: (arg: WorkerArg<K>) => WorkerResult<K> | Promise<WorkerResult<K>>
 }
 
+/** A shorter source key could be a plain word, so it is only removed from errors. */
+const LONG_SECRET = 8
+
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** Everything the worker does for one project. Opens at most one. */
 export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
   /** Settings and their keys change together, so a key is never used with another server. */
-  let active: { settings: Settings; keys: ReadonlyMap<string, string> } = {
-    settings: { providers: [], assignments: [] },
-    keys: new Map(),
-  }
+  let active: {
+    settings: Settings
+    keys: ReadonlyMap<string, string>
+    secrets: ReadonlyMap<SecretId, string>
+  } = { settings: { providers: [], assignments: [] }, keys: new Map(), secrets: new Map() }
   /** The newest `configure` call. */
   let latest = 0
   /** Settles when the newest settings and their keys are in use. */
@@ -71,10 +87,18 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
   let project: ProjectHandle | null = null
   let runner: JobRunner | null = null
   let pump: TickPump | null = null
+  let queries: QueryRunner | null = null
   let closing: Promise<void> | null = null
+  let announceClose = () => {}
+  const closeRequested = new Promise<void>((resolve) => {
+    announceClose = resolve
+  })
 
   /** Knows every key this worker ever received. */
   const redactor = createKeyRedactor()
+  /** Knows source keys only. Worker code gets those, so what it saves or shows is cleaned of them. */
+  const secretRedactor = createKeyRedactor()
+  const scrub = <T>(value: T): T => secretRedactor.redactValue(value) as T
   const log = (message: string) => deps.log(redactor.redact(message))
 
   const models: ModelRegistry = {
@@ -94,21 +118,35 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
   async function configure(settings: Settings): Promise<void> {
     const mine = ++latest
     const assigned = settings.assignments.flatMap((a) => a.models.map((m) => m.providerId))
-    const keys = await fetchKeys(deps.fakeModels ? [] : assigned, {
-      warn: log,
-      async request(providerId) {
-        const key = await deps.requestKey(providerId)
-        if (key !== null) redactor.add(key)
-        return key
-      },
-    })
+    const [keys, secrets] = await Promise.all([
+      fetchKeys(deps.fakeModels ? [] : assigned, {
+        warn: log,
+        async request(providerId) {
+          const key = await deps.requestKey(providerId)
+          if (key !== null) redactor.add(key)
+          return key
+        },
+      }),
+      fetchKeys(SecretIdSchema.options, {
+        warn: log,
+        async request(id) {
+          const key = await deps.requestSecret(id)
+          if (key !== null) redactor.add(key)
+          if (key !== null && key.length >= LONG_SECRET) secretRedactor.add(key)
+          return key
+        },
+      }),
+    ])
     // Newer settings arrived meanwhile; theirs are the right keys.
-    if (mine === latest) active = { settings, keys }
+    if (mine === latest) active = { settings, keys, secrets }
   }
 
   function emit(e: RunnerEvent): void {
     if (e.type === 'job') deps.emit('jobs:updated', e.job)
-    else if (e.type === 'progress') {
+    else if (e.type === 'data') {
+      const { type: _type, ...change } = e
+      deps.emit('data:changed', change)
+    } else if (e.type === 'progress') {
       const { type: _type, ...progress } = e
       deps.emit('jobs:progress', progress)
     } else {
@@ -141,21 +179,25 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
     if (project) throw new Error('This worker already has a project open.')
     const handle = openDatabase(dir)
     try {
-      const jobs = createJobRunner({
-        project: handle,
-        modules: deps.modules,
-        ports: wirePorts(
-          deps.modules.map((m) => m.providePorts?.(handle.db) ?? {}),
-          { fakes: deps.fakePorts },
-        ),
-        models,
-        emit,
-        redact: redactor.redact,
-      })
+      fs.mkdirSync(deps.dataDir, { recursive: true })
+      const host: AppHost = {
+        dataDir: deps.dataDir,
+        settings: (): AppSettings => active.settings.app ?? {},
+        secret: (id) => active.secrets.get(id) ?? null,
+      }
+      const context = createBaseContext({ project: handle, models, host })
+      // With fake ports, nobody's own ports are even built.
+      const provided = deps.fakePorts
+        ? []
+        : deps.modules.map((m) => m.providePorts?.(context) ?? {})
+      const ports = wirePorts(provided, { fakes: deps.fakePorts })
+      const shared = { project: handle, modules: deps.modules, ports, models, emit, host, scrub }
+      const jobs = createJobRunner({ ...shared, redact: redactor.redact })
       jobs.recover()
       const identity = identify(handle)
       project = handle
       runner = jobs
+      queries = createQueryRunner(shared)
       pump = createTickPump({
         ready: () => configured,
         tick: () => jobs.tick(),
@@ -244,16 +286,25 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
       pump.wake()
     },
     'audit:list': () => listAudit(need().project.db),
+    'feature:call': async ({ module, name, input }) => {
+      // Like jobs, queries wait until settings and source keys have arrived.
+      await Promise.race([configured, closeRequested])
+      need()
+      if (!queries) throw new Error('Open a project first.')
+      return scrub(exactBytes(await queries.call(module, name, input)))
+    },
   }
 
   async function shutDown(): Promise<void> {
-    const open = { project, runner }
+    const open = { project, runner, queries }
+    announceClose()
     pump?.stop()
+    queries = null
     project = null
     runner = null
     pump = null
     try {
-      await open.runner?.stop()
+      await Promise.all([open.queries?.stop(), open.runner?.stop()])
     } finally {
       open.project?.close()
     }

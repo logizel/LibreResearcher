@@ -8,4 +8,6 @@ export const experimentsUI: FeatureUI = {
   id: 'experiments',
   nav: [{ label: 'Experiments', path: '/experiments' }],
   routes: [{ path: '/experiments', Component: Home }],
+  // Delete this line together with the demo job.
+  demo: { label: 'Experiments', type: 'experiments.demo', input: { label: 'demo' } },
 }

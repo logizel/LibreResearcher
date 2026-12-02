@@ -11,9 +11,17 @@ export function createMigrationResolver(opts: {
   packaged: boolean
   resourcesPath: string
   packagesDir: string
+  /** The test module's migrations, for tests only. */
+  testMigrations?: string
 }): MigrationResolver {
-  return (id) =>
-    opts.packaged
+  return (id) => {
+    if (id === 'test') {
+      if (opts.packaged || !opts.testMigrations)
+        throw new Error('The test module is for tests only')
+      return opts.testMigrations
+    }
+    return opts.packaged
       ? path.join(opts.resourcesPath, 'migrations', id)
       : path.join(opts.packagesDir, id === 'core' ? 'core' : `feature-${id}`, 'drizzle')
+  }
 }

@@ -19,7 +19,8 @@ export interface WorkerConnection {
 export interface WorkerHostOptions {
   spawn(): WorkerConnection
   getSettings(): Settings
-  getKey(providerId: string): string | null
+  /** `keyName`: see `getKey` in the protocol. */
+  getKey(keyName: string): string | null
   onEvent<K extends keyof IpcEvents>(channel: K, payload: IpcEvents[K]): void
   /** Throws if the folder cannot work. Called before the open project is closed. */
   checkTarget(channel: 'project:open' | 'project:create', dir: string): void
@@ -76,6 +77,15 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
   let queue: Promise<unknown> = Promise.resolve()
   let nextId = 1
 
+  /** Also tells the window, so it never shows a project that is not open any more. */
+  function setOpened(next: typeof opened, reason?: string): void {
+    opened = next
+    opts.onEvent('project:changed', {
+      project: next?.project ?? null,
+      ...(reason === undefined ? {} : { reason }),
+    })
+  }
+
   function start(): Live {
     if (closing) throw new Error(CLOSING)
     const connection = opts.spawn()
@@ -105,15 +115,15 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
       if (message.ok) call?.resolve(message.value)
       else call?.reject(new Error(message.error))
     } else if (message.kind === 'getKey') {
-      from.connection.post(answerKey(message.id, message.providerId))
+      from.connection.post(answerKey(message.id, message.keyName))
     } else if (!from.stopping) {
       opts.onEvent(message.channel, message.payload)
     }
   }
 
-  function answerKey(id: number, providerId: string): MainToWorker {
+  function answerKey(id: number, keyName: string): MainToWorker {
     try {
-      return { kind: 'key', id, key: opts.getKey(providerId) }
+      return { kind: 'key', id, key: opts.getKey(keyName) }
     } catch (e) {
       return { kind: 'key', id, key: null, error: messageOf(e) }
     }
@@ -123,7 +133,12 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     return new Promise((resolve, reject) => {
       const id = nextId++
       to.pending.set(id, { resolve, reject })
-      to.connection.post({ kind: 'request', id, channel, arg })
+      try {
+        to.connection.post({ kind: 'request', id, channel, arg })
+      } catch (e) {
+        to.pending.delete(id)
+        reject(e instanceof Error ? e : new Error(String(e)))
+      }
     })
   }
 
@@ -139,8 +154,8 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     if (switching) return
     if (!opened) return
     if (restarts >= MAX_RESTARTS) {
-      opened = null
       failure = CRASHED_TWICE
+      setOpened(null, CRASHED_TWICE)
       opts.onError(CRASHED_TWICE)
       return
     }
@@ -153,14 +168,14 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     try {
       worker = start()
       const project = (await send(worker, 'project:open', { dir })) as Project
-      opened = { dir, project }
+      setOpened({ dir, project })
       const jobs = (await send(worker, 'jobs:list', undefined)) as Job[]
       for (const job of jobs) opts.onEvent('jobs:updated', job)
     } catch (e) {
       // Crashed again, or stopped on purpose: already dealt with there.
       if (live !== worker || worker?.stopping) return
-      opened = null
       failure = `The background worker was restarted, but the project could not be reopened: ${messageOf(e)}`
+      setOpened(null, failure)
       opts.onError(failure)
       await stopLive()
     }
@@ -205,7 +220,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
         failure = null
         try {
           const project = (await send(start(), channel, req)) as Project
-          opened = { dir: req.dir, project }
+          setOpened({ dir: req.dir, project })
           return project
         } catch (e) {
           await stopLive()
@@ -221,10 +236,11 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
   /** The new project would not open, so return to the one that was open before. */
   async function goBackTo(dir: string): Promise<void> {
     try {
-      opened = { dir, project: (await send(start(), 'project:open', { dir })) as Project }
+      setOpened({ dir, project: (await send(start(), 'project:open', { dir })) as Project })
     } catch {
       // The caller already reports why the new project failed; no project is open now.
       await stopLive()
+      setOpened(null)
     }
   }
 

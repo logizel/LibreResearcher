@@ -12,6 +12,7 @@ export type WorkerChannel =
   | 'approvals:list'
   | 'approvals:respond'
   | 'audit:list'
+  | 'feature:call'
 
 export type WorkerArg<K extends WorkerChannel> = Parameters<IpcInvoke[K]>[0]
 export type WorkerResult<K extends WorkerChannel> = Awaited<ReturnType<IpcInvoke[K]>>
@@ -24,6 +25,10 @@ export interface WorkerInit {
   packagesDir: string
   fakePorts: boolean
   fakeModels: boolean
+  /** The app's own folder, for downloaded models and tools. */
+  dataDir: string
+  /** The built test module, for tests only. Null in a packaged app. */
+  testModule: { file: string; migrations: string } | null
 }
 
 export type MainToWorker =
@@ -40,5 +45,6 @@ export type WorkerEvent = {
 export type WorkerToMain =
   | { kind: 'response'; id: number; ok: true; value: unknown }
   | { kind: 'response'; id: number; ok: false; error: string }
-  | { kind: 'getKey'; id: number; providerId: string }
+  /** `keyName` is a provider's name, or a source key's id after `SECRET_VAULT_PREFIX`. */
+  | { kind: 'getKey'; id: number; keyName: string }
   | WorkerEvent

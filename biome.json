@@ -21,6 +21,7 @@
   },
   "linter": {
     "enabled": true,
+    "domains": { "react": "recommended" },
     "rules": { "preset": "recommended" }
   },
   "assist": { "actions": { "source": { "organizeImports": "on" } } }

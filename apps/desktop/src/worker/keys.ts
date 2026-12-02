@@ -1,20 +1,20 @@
-/** Asks main for the keys of these providers. A missing or unreadable key is left out. */
-export async function fetchKeys(
-  providerIds: string[],
+/** Asks main for these keys. A missing or unreadable key is left out. */
+export async function fetchKeys<Id extends string>(
+  ids: readonly Id[],
   opts: {
-    request(providerId: string): Promise<string | null>
+    request(id: Id): Promise<string | null>
     warn(message: string): void
   },
-): Promise<Map<string, string>> {
-  const keys = new Map<string, string>()
+): Promise<Map<Id, string>> {
+  const keys = new Map<Id, string>()
   await Promise.all(
-    [...new Set(providerIds)].map(async (id) => {
+    [...new Set(ids)].map(async (id) => {
       try {
         const key = await opts.request(id)
         if (key !== null) keys.set(id, key)
       } catch (e) {
         const reason = e instanceof Error ? e.message : String(e)
-        opts.warn(`Could not read the key for provider "${id}": ${reason}`)
+        opts.warn(`Could not read the key for "${id}": ${reason}`)
       }
     }),
   )

@@ -1,4 +1,5 @@
 import {
+  INVOKE_CHANNELS,
   type IpcInvoke,
   type IpcInvokeChannel,
   IpcRequestSchemas,
@@ -7,10 +8,11 @@ import {
   type ProjectCreateRequest,
   type ProjectOpenRequest,
   type ProviderConfig,
+  SECRET_VAULT_PREFIX,
+  SecretIdSchema,
 } from '@libre/contracts'
 import type { KeyVault } from '@libre/core'
 import type { IpcReply } from '../shared/api'
-import { INVOKE_CHANNELS } from '../shared/channels'
 import type { WorkerArg, WorkerChannel, WorkerResult } from '../shared/protocol'
 import type { SettingsStore } from './settings'
 
@@ -47,7 +49,8 @@ export function createIpcRouter(deps: IpcRouterDeps): IpcRouter {
     (arg?: WorkerArg<K>) =>
       worker.call(channel, arg) as Promise<WorkerResult<K>>
 
-  const handlers: IpcInvoke = {
+  // A channel may be in the contract before it is handled here. It answers "not available yet".
+  const handlers: Partial<IpcInvoke> = {
     'project:create': async (req) => {
       const project = await worker.create(req)
       settings.addRecent({ dir: req.dir, name: project.name })
@@ -67,6 +70,7 @@ export function createIpcRouter(deps: IpcRouterDeps): IpcRouter {
     'approvals:list': forward('approvals:list'),
     'approvals:respond': forward('approvals:respond'),
     'audit:list': forward('audit:list'),
+    'feature:call': forward('feature:call'),
     'keys:set': async ({ providerId, key, allowWeak }) => {
       if (!provider(providerId)) {
         throw new Error(`Provider "${providerId}" is not in settings. Save the provider first.`)
@@ -91,6 +95,28 @@ export function createIpcRouter(deps: IpcRouterDeps): IpcRouter {
         backend: vault.backend(),
       }
     },
+    'secrets:set': async ({ id, key, allowWeak }) => {
+      const result = vault.set(SECRET_VAULT_PREFIX + id, key, { allowWeak })
+      if (result.stored) worker.configChanged()
+      return result
+    },
+    'secrets:delete': async (id) => {
+      try {
+        vault.delete(SECRET_VAULT_PREFIX + id)
+      } finally {
+        worker.configChanged()
+      }
+    },
+    'secrets:status': async () => {
+      const stored = new Set(vault.status().map((k) => k.providerId))
+      return {
+        secrets: SecretIdSchema.options.map((id) => ({
+          id,
+          stored: stored.has(SECRET_VAULT_PREFIX + id),
+        })),
+        backend: vault.backend(),
+      }
+    },
     'settings:get': async () => settings.get(),
     'settings:set': async (next) => {
       const before = settings.get().providers
@@ -103,7 +129,7 @@ export function createIpcRouter(deps: IpcRouterDeps): IpcRouter {
           // A provider without an earlier entry must not inherit a leftover key.
           if (!old || !now || destination(now) !== destination(old)) vault.delete(id)
         }
-        settings.set(next)
+        settings.set({ ...next, app: next.app ?? settings.get().app })
       } finally {
         worker.configChanged()
       }
@@ -112,14 +138,18 @@ export function createIpcRouter(deps: IpcRouterDeps): IpcRouter {
 
   return {
     async handle(channel, arg) {
-      if (!Object.hasOwn(handlers, channel)) throw new Error(`Unknown channel "${channel}"`)
+      if (!Object.hasOwn(IpcRequestSchemas, channel)) {
+        throw new Error(`Unknown channel "${channel}"`)
+      }
       const known = channel as IpcInvokeChannel
       const parsed = IpcRequestSchemas[known].safeParse(arg)
       if (!parsed.success) {
         const issues = parsed.error.issues.map((i) => [...i.path, i.message].join(': '))
         throw new Error(`Invalid request for ${channel}: ${issues.join('; ')}`)
       }
-      return (handlers[known] as (a: unknown) => Promise<unknown>)(parsed.data)
+      const handler = handlers[known] as ((a: unknown) => Promise<unknown>) | undefined
+      if (!handler) throw new Error(`"${channel}" is not available yet`)
+      return handler(parsed.data)
     },
   }
 }

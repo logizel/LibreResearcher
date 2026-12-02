@@ -1,6 +1,7 @@
+import type { LibreApi } from '@libre/contracts'
+import { EVENT_CHANNELS, INVOKE_CHANNELS } from '@libre/contracts/channels'
 import { contextBridge, type IpcRendererEvent, ipcRenderer } from 'electron'
-import type { IpcReply, LibreApi } from '../shared/api'
-import { EVENT_CHANNELS, INVOKE_CHANNELS } from '../shared/channels'
+import type { IpcReply } from '../shared/api'
 
 // The page can reach only these channels. Main checks every request again.
 const invokable = new Set<string>(INVOKE_CHANNELS)

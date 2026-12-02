@@ -12,7 +12,7 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
-    "zod": "^4.0.0"
+    "zod": "catalog:"
   },
   "peerDependencies": {
     "@types/react": "*",
@@ -20,8 +20,8 @@
     "drizzle-orm": "*"
   },
   "devDependencies": {
-    "@types/react": "^19.0.0",
-    "ai": "^7.0.181",
-    "drizzle-orm": "^0.45.0"
+    "@types/react": "catalog:",
+    "ai": "catalog:",
+    "drizzle-orm": "catalog:"
   }
 }

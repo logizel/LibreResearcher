@@ -5,6 +5,8 @@ directories:
   output: release
 files:
   - out/**
+  # The desktop app's own test module and source maps are not for researchers.
+  - '!out/main/testModule*'
   - package.json
 # Each module's SQL migrations. `resolveMigrations` reads them from resources/migrations/<id>.
 extraResources:

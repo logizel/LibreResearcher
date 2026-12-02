@@ -8,4 +8,6 @@ export const writingUI: FeatureUI = {
   id: 'writing',
   nav: [{ label: 'Writing', path: '/writing' }],
   routes: [{ path: '/writing', Component: Home }],
+  // Delete this line together with the demo job.
+  demo: { label: 'Writing', type: 'writing.demo', input: { label: 'demo' } },
 }

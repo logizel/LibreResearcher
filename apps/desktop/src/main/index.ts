@@ -15,13 +15,18 @@ import { checkProjectFolder } from '../shared/projectFolder'
 import type { WorkerInit } from '../shared/protocol'
 import { readFlags } from './flags'
 import { createIpcRouter, registerIpc } from './ipc'
+import { appName } from './profile'
 import { createSettingsStore } from './settings'
 import { createDesktopVault } from './vault'
 import { createWorkerHost } from './workerHost'
 import { spawnWorker } from './workerProcess'
 
-// Decides the profile folder, so it must come before anything reads `userData`.
-app.setName('LibreResearcher')
+// Decides the profile folder, so it must come before anything reads `userData`, and before the lock
+// that keeps a second copy from starting.
+app.setName(appName(app.isPackaged))
+if (!app.commandLine.hasSwitch('user-data-dir')) {
+  app.setPath('userData', path.join(app.getPath('appData'), app.getName()))
+}
 
 const outDir = path.join(import.meta.dirname, '..')
 const flags = readFlags(process.env, app.isPackaged)
@@ -102,6 +107,13 @@ async function main(): Promise<void> {
     packagesDir: path.join(outDir, '../../../packages'),
     fakePorts: flags.fakePorts,
     fakeModels: flags.fakeModels,
+    dataDir: path.join(userData, 'data'),
+    testModule: flags.testModule
+      ? {
+          file: path.join(import.meta.dirname, 'testModule.js'),
+          migrations: path.join(outDir, '../testing/drizzle'),
+        }
+      : null,
   }
   const worker = createWorkerHost({
     spawn: () => spawnWorker(path.join(import.meta.dirname, 'worker.js'), init),

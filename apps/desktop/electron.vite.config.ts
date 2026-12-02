@@ -13,7 +13,12 @@ export default defineConfig({
     build: {
       externalizeDeps: true,
       rolldownOptions: {
-        input: { index: at('src/main/index.ts'), worker: at('src/worker/index.ts') },
+        input: {
+          index: at('src/main/index.ts'),
+          worker: at('src/worker/index.ts'),
+          // For tests only. electron-builder.yml leaves it out of the package.
+          testModule: at('testing/module.ts'),
+        },
       },
     },
   },

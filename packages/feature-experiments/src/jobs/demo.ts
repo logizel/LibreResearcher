@@ -23,8 +23,13 @@ export const experimentsDemoJob: JobHandler<Input> = {
     if (outcome.status === 'rejected') return { ok: false }
 
     if (ctx.getCheckpoint() === null) {
+      // An edit is free text from the researcher: check it, and fail if it is wrong. Never fall back
+      // to the old value without saying so.
       const edited = outcome.status === 'edited' ? EditedPayload.safeParse(outcome.value) : null
-      const finalLabel = edited?.success ? edited.data.label : label
+      if (edited && !edited.success) {
+        throw new Error(`The edited answer is not valid: ${z.prettifyError(edited.error)}`)
+      }
+      const finalLabel = edited ? edited.data.label : label
       ctx.db
         .insert(exp_DemoItems)
         .values({ id: ctx.jobId, label: finalLabel, createdAt: Date.now() })
