@@ -4,6 +4,7 @@ import {
   type ApprovalKind,
   type ApprovalOutcome,
   ApprovalResponseSchema,
+  type EnqueueRequest,
   type FeatureModule,
   type Job,
   type JobContext,
@@ -15,14 +16,19 @@ import {
   type ModuleId,
   newId,
   type Ports,
+  sharedJobs,
 } from '@libre/contracts'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { writeAudit } from '../audit'
 import type { ProjectHandle } from '../db/open'
 import { coreApprovals, coreJobs } from '../db/schema'
+import { type AppHost, createBaseContext } from '../host'
+import type { DataEvent } from '../queries'
 import {
   type ApprovalAnswer,
   CANCELLED_RESPONSE,
+  closeApprovals,
+  FAILED_RESPONSE,
   findOrCreateApproval,
   getApproval,
   outcomeOf,
@@ -51,6 +57,7 @@ export type RunnerEvent =
   | { type: 'job'; job: Job }
   | { type: 'progress'; jobId: JobId; message: string; data?: unknown }
   | { type: 'approval'; approval: Approval }
+  | DataEvent
 
 export interface JobRunnerOptions {
   project: ProjectHandle
@@ -64,6 +71,10 @@ export interface JobRunnerOptions {
   now?: () => number
   /** Removes secrets from an error before it is stored in `job.error`. */
   redact?: (text: string) => string
+  /** Removes source keys from what a handler reports or saves through its context. */
+  scrub?: <T>(value: T) => T
+  /** The app's folder, settings and source keys. Tests may leave it out. */
+  host?: AppHost
   /** How long `stop()` waits for a handler that ignores its signal. Defaults to 2 seconds. */
   stopWaitMs?: number
 }
@@ -80,13 +91,14 @@ export interface JobRunner {
    */
   respond(approvalId: ApprovalId, r: ApprovalAnswer): void
   /**
-   * Cancels a job that has not finished; it never runs again. Its pending approvals become
+   * Cancels a job that has not finished; it never runs again. Jobs it started stay as they are. Its pending approvals become
    * `rejected` with response `{ reason: 'Job cancelled', by: 'system' }` and are emitted.
    */
   cancel(jobId: JobId): void
   /**
    * Crash recovery: jobs left `running` by a previous session go back to `queued`, consuming an
-   * attempt, or become `failed` if they have no attempts left.
+   * attempt, or become `failed` if they have no attempts left. A failed job's pending approvals
+   * become `rejected` with response `{ reason: 'Job failed', by: 'system' }`.
    */
   recover(): void
   /**
@@ -102,7 +114,11 @@ export interface JobRunner {
 type JobRow = typeof coreJobs.$inferSelect
 type Limits = { maxSteps: number; maxMs: number; maxAttempts: number }
 
-const toJob = (row: JobRow): Job => ({ ...row, id: row.id as JobId })
+const toJob = ({ parentKey: _key, ...row }: JobRow): Job => ({
+  ...row,
+  id: row.id as JobId,
+  parentJobId: row.parentJobId as JobId | null,
+})
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /**
@@ -118,7 +134,7 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
  * `recover()` fails an orphaned job that has no attempts left.
  */
 export function createJobRunner(opts: JobRunnerOptions): JobRunner {
-  const { project, ports, models } = opts
+  const { project, ports } = opts
   const db = project.db
   /** A throwing listener must never break the runner or strand a job in `running`. */
   const emit = (e: RunnerEvent): void => {
@@ -130,6 +146,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   }
   const now = opts.now ?? Date.now
   const redact = opts.redact ?? ((text: string) => text)
+  const scrub = opts.scrub ?? (<T>(value: T) => value)
 
   let stopping: Promise<void> | null = null
   let stopped = false
@@ -180,22 +197,111 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   function transition(
     id: JobId,
     from: JobStatus[],
-    to: JobStatus,
+    to: Exclude<JobStatus, 'failed'>,
     extra: Partial<Pick<JobRow, 'error' | 'attempts'>> = {},
   ): boolean {
     const result = db
       .update(coreJobs)
-      .set({
-        ...extra,
-        ...(extra.error ? { error: redact(extra.error) } : {}),
-        status: to,
-        updatedAt: now(),
-      })
+      .set({ ...extra, status: to, updatedAt: now() })
       .where(and(eq(coreJobs.id, id), inArray(coreJobs.status, from)))
       .run()
     if (result.changes === 0) return false
     emitJob(id)
     return true
+  }
+
+  /** Fails the job if it is in one of `from`, and closes its pending approvals. */
+  function fail(id: JobId, from: JobStatus[], error: string): void {
+    const closed = project.sqlite.transaction(() => {
+      const t = now()
+      const result = db
+        .update(coreJobs)
+        .set({ status: 'failed', error: redact(error), updatedAt: t })
+        .where(and(eq(coreJobs.id, id), inArray(coreJobs.status, from)))
+        .run()
+      if (result.changes === 0) return null
+      const approvals = closeApprovals(db, id, FAILED_RESPONSE, t)
+      const job = readJob(id)
+      if (job && approvals.length > 0) {
+        writeAudit(db, {
+          id: crypto.randomUUID(),
+          ts: t,
+          actor: 'system',
+          module: job.module,
+          action: 'job.failed',
+          jobId: id,
+          model: null,
+          promptHash: null,
+          detail: { closedApprovals: approvals },
+        })
+      }
+      return approvals
+    })()
+    if (closed === null) return
+    emitJob(id)
+    for (const approvalId of closed) emitApproval(approvalId)
+  }
+
+  /** Throws if this job cannot be stored. */
+  function checkRequest(module: ModuleId, type: string, input: unknown): void {
+    const handler = handlers.get(handlerKey(module, type))
+    if (handler) {
+      handler.input.parse(input)
+      return
+    }
+    // A shared job may be asked for before its owner has built it. It then fails by itself when its
+    // turn comes, instead of failing the one who asked.
+    const shared = Object.hasOwn(sharedJobs, type)
+      ? sharedJobs[type as keyof typeof sharedJobs]
+      : undefined
+    if (shared?.module !== module) {
+      throw new Error(`Unknown job type "${type}" for module "${module}"`)
+    }
+    shared.input.parse(input)
+  }
+
+  function insertJob(
+    { module, type, input }: { module: ModuleId; type: string; input: unknown },
+    parent: { id: JobId; key: string } | null,
+  ): JobId {
+    const id = JobIdSchema.parse(newId('job'))
+    const t = now()
+    db.insert(coreJobs)
+      .values({
+        id,
+        module,
+        type,
+        status: 'queued',
+        // A plain null would be an empty column, which this one may not be.
+        input: input ?? sql`'null'`,
+        checkpoint: null,
+        attempts: 0,
+        steps: 0,
+        error: null,
+        createdAt: t,
+        updatedAt: t,
+        parentJobId: parent?.id ?? null,
+        parentKey: parent?.key ?? null,
+      })
+      .run()
+    emitJob(id)
+    return id
+  }
+
+  /** The job that `parent` started with this key, starting it if there is none yet. */
+  function startChild(parent: Job, key: string, request: EnqueueRequest): JobId {
+    const existing = db
+      .select({ id: coreJobs.id })
+      .from(coreJobs)
+      .where(and(eq(coreJobs.parentJobId, parent.id), eq(coreJobs.parentKey, key)))
+      .get()
+    if (existing) return existing.id as JobId
+    const { module, type } = request
+    const input = scrub(request.input)
+    checkRequest(module, type, input)
+    // One insert, so a crash leaves either no job or the whole job. `drain` runs it: it looks for
+    // queued jobs again after each job.
+    return insertJob({ module, type, input }, { id: parent.id, key })
   }
 
   function patchJob(
@@ -239,15 +345,26 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       if (signal.aborted) throw signal.reason
     }
 
-    const ctx: JobContext = {
+    // The shared part keeps `settings` as a getter, so it always shows the newest settings.
+    const own: Omit<JobContext, keyof ReturnType<typeof createBaseContext>> = {
       jobId,
-      db,
       ports,
-      models,
       signal,
       progress(message, data) {
         assertOpen()
-        emit({ type: 'progress', jobId, message, data })
+        emit({ type: 'progress', jobId, message: scrub(message), data: scrub(data) })
+      },
+      dataChanged(topic) {
+        assertOpen()
+        emit({
+          type: 'data',
+          module: job.module,
+          ...(topic === undefined ? {} : { topic: scrub(topic) }),
+        })
+      },
+      enqueue(key, request) {
+        assertRunning()
+        return startChild(job, scrub(key), request)
       },
       step() {
         assertRunning()
@@ -263,15 +380,15 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       },
       checkpoint(value) {
         assertOpen()
-        patchJob(jobId, { checkpoint: value ?? null })
+        patchJob(jobId, { checkpoint: scrub(value ?? null) })
       },
       approval<T>(key: string, kind: ApprovalKind, payload: unknown): ApprovalOutcome<T> {
         assertRunning()
         const { approval, created } = findOrCreateApproval(db, {
           jobId,
-          key,
+          key: scrub(key),
           kind,
-          payload,
+          payload: scrub(payload),
           now: now(),
         })
         if (created) emit({ type: 'approval', approval })
@@ -283,9 +400,11 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       },
       audit(e) {
         assertOpen()
-        writeAudit(db, { ...e, id: crypto.randomUUID(), ts: now(), module: job.module, jobId })
+        const entry = { ...e, detail: scrub(e.detail) }
+        writeAudit(db, { ...entry, id: crypto.randomUUID(), ts: now(), module: job.module, jobId })
       },
     }
+    const ctx: JobContext = Object.assign(createBaseContext(opts), own)
 
     const timer =
       limits.maxMs <= MAX_TIMER_MS
@@ -316,16 +435,18 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   async function runJob(job: Job): Promise<void> {
     const handler = handlers.get(handlerKey(job.module, job.type))
     if (!handler) {
-      transition(job.id, ['queued'], 'failed', {
-        error: `Unknown job type "${job.type}" for module "${job.module}"`,
-      })
+      const name = `"${job.type}" for module "${job.module}"`
+      const message = Object.hasOwn(sharedJobs, job.type)
+        ? `${name} is not available yet`
+        : `Unknown job type ${name}`
+      fail(job.id, ['queued'], message)
       return
     }
     if (!transition(job.id, ['queued'], 'running')) return
 
     const parsed = handler.input.safeParse(job.input)
     if (!parsed.success) {
-      transition(job.id, ['running'], 'failed', { error: parsed.error.message })
+      fail(job.id, ['running'], parsed.error.message)
       return
     }
     const limits: Limits = {
@@ -358,7 +479,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
         transition(job.id, ['running'], 'queued')
       } else {
         // No-op when the job was cancelled meanwhile: it stays cancelled.
-        transition(job.id, ['running'], 'failed', { error: messageOf(e) })
+        fail(job.id, ['running'], messageOf(e))
       }
     } finally {
       currentJob = null
@@ -395,29 +516,8 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   return {
     enqueue(module, type, input) {
       assertNotStopped()
-      const handler = handlers.get(handlerKey(module, type))
-      if (!handler) throw new Error(`Unknown job type "${type}" for module "${module}"`)
-      handler.input.parse(input)
-
-      const id = JobIdSchema.parse(newId('job'))
-      const t = now()
-      db.insert(coreJobs)
-        .values({
-          id,
-          module,
-          type,
-          status: 'queued',
-          input: input ?? null,
-          checkpoint: null,
-          attempts: 0,
-          steps: 0,
-          error: null,
-          createdAt: t,
-          updatedAt: t,
-        })
-        .run()
-      emitJob(id)
-      return id
+      checkRequest(module, type, input)
+      return insertJob({ module, type, input }, null)
     },
 
     tick() {
@@ -488,16 +588,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
           .where(eq(coreJobs.id, jobId))
           .run()
         // Pending approvals of a cancelled job are no longer actionable.
-        const pending = db
-          .select({ id: coreApprovals.id })
-          .from(coreApprovals)
-          .where(and(eq(coreApprovals.jobId, jobId), eq(coreApprovals.status, 'pending')))
-          .all()
-          .map((a) => a.id as ApprovalId)
-        db.update(coreApprovals)
-          .set({ status: 'rejected', response: CANCELLED_RESPONSE, respondedAt: t })
-          .where(and(eq(coreApprovals.jobId, jobId), eq(coreApprovals.status, 'pending')))
-          .run()
+        const pending = closeApprovals(db, jobId, CANCELLED_RESPONSE, t)
         writeAudit(db, {
           id: crypto.randomUUID(),
           ts: t,
@@ -529,9 +620,11 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
         const handler = handlers.get(handlerKey(job.module, job.type))
         const maxAttempts = handler?.limits?.maxAttempts ?? DEFAULT_LIMITS.maxAttempts
         if (job.attempts >= maxAttempts) {
-          transition(job.id, ['running'], 'failed', {
-            error: `Job crashed or was interrupted after using all ${job.attempts} attempts`,
-          })
+          fail(
+            job.id,
+            ['running'],
+            `Job crashed or was interrupted after using all ${job.attempts} attempts`,
+          )
         } else {
           // Resuming after a crash consumes an attempt.
           transition(job.id, ['running'], 'queued', { attempts: job.attempts + 1 })

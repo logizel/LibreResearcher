@@ -27,8 +27,15 @@ export const coreJobs = sqliteTable(
     error: text('error'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
+    /** The job that started this one with `ctx.enqueue(key, ...)`, and the key it used. */
+    parentJobId: text('parent_job_id'),
+    parentKey: text('parent_key'),
   },
-  (t) => [index('core_jobs_status_idx').on(t.status)],
+  (t) => [
+    index('core_jobs_status_idx').on(t.status),
+    // A key means one job per parent. Rows without a parent are null here and never collide.
+    uniqueIndex('core_jobs_parent_key_uq').on(t.parentJobId, t.parentKey),
+  ],
 )
 
 /** Mirrors the contracts `Approval`. One row per `(job_id, key)`. */

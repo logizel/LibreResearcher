@@ -1,9 +1,11 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import Database from 'better-sqlite3'
 import { afterEach, describe, expect, it } from 'vitest'
 import { unpackedPath } from '../src/db/open'
 import {
+  coreMigrationsFolder,
   coreProject,
   hasProject,
   ModuleMigrationError,
@@ -53,6 +55,7 @@ describe('openProject', () => {
     }
     expect(h.sqlite.pragma('journal_mode', { simple: true })).toBe('wal')
     expect(h.sqlite.pragma('foreign_keys', { simple: true })).toBe(1)
+    expect(h.sqlite.pragma('busy_timeout', { simple: true })).toBe(5000)
   })
 
   it('loads sqlite-vec', () => {
@@ -108,6 +111,29 @@ describe('openProject', () => {
     expect(count(second, '__drizzle_migrations_literature')).toBe(litBefore)
   })
 
+  it('a project made with the first core migration only keeps its jobs when it is opened', () => {
+    const dir = tmp()
+    // The migrations as they were in the first version: without the newer ones in the journal.
+    const first = path.join(tmp(), 'drizzle')
+    fs.cpSync(coreMigrationsFolder, first, { recursive: true })
+    const journalFile = path.join(first, 'meta', '_journal.json')
+    const journal = JSON.parse(fs.readFileSync(journalFile, 'utf8'))
+    journal.entries = journal.entries.slice(0, 1)
+    fs.writeFileSync(journalFile, JSON.stringify(journal))
+    const old = open(dir, [{ id: 'core', migrationsFolder: first }])
+    old.sqlite.exec(
+      `insert into core_jobs (id, module, type, status, input, created_at, updated_at)
+       values ('job_1', 'ideas', 't', 'queued', 'null', 1, 1), ('job_2', 'ideas', 't', 'queued', 'null', 1, 1)`,
+    )
+    old.close()
+
+    const rows = open(dir, []).sqlite.prepare('select id, parent_job_id p from core_jobs').all()
+    expect(rows).toEqual([
+      { id: 'job_1', p: null },
+      { id: 'job_2', p: null },
+    ])
+  })
+
   it('migration failure names module and rolls back', () => {
     const dir = tmp()
     let error: unknown
@@ -143,6 +169,16 @@ describe('hasProject', () => {
     h.db.insert(coreProject).values(row).run()
     expect(hasProject(dir)).toBe(true)
     h.close()
+    expect(hasProject(dir)).toBe(true)
+  })
+
+  it('recognises a project from before a column was added to its table', () => {
+    const dir = tmp()
+    const old = new Database(path.join(dir, 'project.sqlite'))
+    old.exec('create table core_project (id text primary key, name text not null)')
+    expect(hasProject(dir)).toBe(false)
+    old.exec("insert into core_project values ('prj_1', 'Old')")
+    old.close()
     expect(hasProject(dir)).toBe(true)
   })
 

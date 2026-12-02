@@ -959,3 +959,134 @@ describe('stop', () => {
     expect(runner.listApprovals()).toEqual([approval])
   })
 })
+
+describe('a failed job closes its pending approvals', () => {
+  /** Asks for an approval and then ends the way `end` says, ignoring the pause. */
+  const asks = (end: () => unknown, limits: JobHandler<unknown>['limits'] = {}) =>
+    ({
+      type: 'ask',
+      input: z.unknown(),
+      limits: { maxAttempts: 1, ...limits },
+      async run(ctx) {
+        try {
+          ctx.approval('confirm', 'generic', 'p')
+        } catch {
+          return end()
+        }
+      },
+    }) satisfies JobHandler<unknown>
+
+  function expectClosed(s: ReturnType<typeof setup>, id: JobId) {
+    expect(jobOf(s.runner, id).status).toBe('failed')
+    const [approval] = s.runner.listApprovals()
+    expect(approval).toMatchObject({
+      status: 'rejected',
+      response: { reason: 'Job failed', by: 'system' },
+      respondedAt: expect.any(Number),
+    })
+    expect(s.events).toContainEqual({ type: 'approval', approval })
+    expect(listAudit(s.project.db, { jobId: id, action: 'job.failed' })).toEqual([
+      expect.objectContaining({
+        actor: 'system',
+        module: 'literature',
+        detail: { closedApprovals: [approval?.id] },
+      }),
+    ])
+    expect(() => s.runner.respond(approval?.id as never, { decision: 'approved' })).toThrow(
+      /already resolved/,
+    )
+  }
+
+  it('at its time limit', async () => {
+    // Asked in a first run that pauses; the second run hangs until the limit.
+    let runs = 0
+    const s = setup([
+      {
+        type: 'ask',
+        input: z.unknown(),
+        limits: { maxMs: 20 },
+        run: async (ctx) => {
+          if (++runs > 1) return new Promise(() => {})
+          ctx.approval('confirm', 'generic', 'p')
+        },
+      },
+    ])
+    const id = s.runner.enqueue('literature', 'ask', null)
+    await s.runner.tick()
+    s.project.db.update(coreJobs).set({ status: 'queued' }).run()
+    await s.runner.tick()
+    expect(jobOf(s.runner, id).error).toMatch(/time limit/i)
+    expectClosed(s, id)
+  })
+
+  it('when its handler catches the pause and hangs until the time limit', async () => {
+    const s = setup([asks(() => new Promise(() => {}), { maxMs: 20 })])
+    const id = s.runner.enqueue('literature', 'ask', null)
+    await s.runner.tick()
+    // The pause wins, so the job waits for its approval as if the handler had let it through.
+    expect(jobOf(s.runner, id).status).toBe('waiting_approval')
+  })
+
+  it.each([
+    ['an error', async () => Promise.reject(new Error('boom')), /boom/],
+    ['an unknown type', null, /unknown job type|not available/i],
+  ])('after %s', async (_name, failing, message) => {
+    let runs = 0
+    const handler: JobHandler<unknown> = {
+      type: 'ask',
+      input: z.unknown(),
+      limits: { maxAttempts: 1 },
+      run: async (ctx) => {
+        if (++runs > 1) return failing?.()
+        ctx.approval('confirm', 'generic', 'p')
+      },
+    }
+    const first = setup([handler])
+    const id = first.runner.enqueue('literature', 'ask', null)
+    await first.runner.tick()
+    first.project.db.update(coreJobs).set({ status: 'queued' }).run()
+    const s = failing ? first : setup([], first.dir)
+    await s.runner.tick()
+    expect(jobOf(s.runner, id).error).toMatch(message)
+    expectClosed(s, id)
+  })
+
+  it('after its input became invalid', async () => {
+    const pausing: JobHandler<unknown> = {
+      type: 'ask',
+      input: z.unknown(),
+      run: async (ctx) => ctx.approval('confirm', 'generic', 'p'),
+    }
+    const first = setup([pausing])
+    const id = first.runner.enqueue('literature', 'ask', null)
+    await first.runner.tick()
+    first.project.db.update(coreJobs).set({ status: 'queued' }).run()
+    const s = setup([{ ...pausing, input: z.object({ n: z.number() }) }], first.dir)
+    await s.runner.tick()
+    expectClosed(s, id)
+  })
+
+  it('when recovery finds no attempts left', async () => {
+    const s = setup([asks(() => {}, { maxAttempts: 1 })])
+    const id = s.runner.enqueue('literature', 'ask', null)
+    await s.runner.tick()
+    s.project.db.update(coreJobs).set({ status: 'running' }).run()
+    s.runner.recover()
+    expect(jobOf(s.runner, id).error).toMatch(/crashed/)
+    expectClosed(s, id)
+  })
+
+  it('a failed job without pending approvals writes no extra audit entry', async () => {
+    const s = setup([
+      {
+        type: 'boom',
+        input: z.unknown(),
+        limits: { maxAttempts: 1 },
+        run: () => Promise.reject(new Error('boom')),
+      },
+    ])
+    s.runner.enqueue('literature', 'boom', null)
+    await s.runner.tick()
+    expect(listAudit(s.project.db)).toEqual([])
+  })
+})

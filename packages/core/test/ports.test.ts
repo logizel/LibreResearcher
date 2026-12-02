@@ -1,4 +1,4 @@
-import { PortUnavailableError, type RunsPort } from '@libre/contracts'
+import { PORT_NAMES, PortUnavailableError, type RunsPort } from '@libre/contracts'
 import { fixtures } from '@libre/contracts/testing'
 import { describe, expect, it } from 'vitest'
 import { wirePorts } from '../src/index'
@@ -15,8 +15,11 @@ describe('wirePorts', () => {
     await expect(ports.runs.listRuns()).rejects.toMatchObject({ port: 'runs' })
   })
 
-  it('uses fixture data for missing ports when fakes is true', async () => {
-    const ports = wirePorts([], { fakes: true })
+  it('with fakes, every port is fixture data, also one that a module provides', async () => {
+    const getPaper = async () => {
+      throw new Error('half-built')
+    }
+    const ports = wirePorts([{ papers: { getPaper, listPapers: getPaper } }], { fakes: true })
     expect(await ports.passages.getPassage(passageId)).toEqual(fixtures.passages[0])
     expect(await ports.papers.listPapers()).toEqual(fixtures.papers)
   })
@@ -26,6 +29,12 @@ describe('wirePorts', () => {
     const ports = wirePorts([{ runs }, {}], { fakes: false })
     expect(ports.runs).toBe(runs)
     await expect(ports.papers.listPapers()).rejects.toBeInstanceOf(PortUnavailableError)
+  })
+
+  it('knows every port of the contract', async () => {
+    const ports = wirePorts([])
+    expect(Object.keys(ports).sort()).toEqual([...PORT_NAMES].sort())
+    await expect(ports.ideas.getChosenGap()).rejects.toMatchObject({ port: 'ideas' })
   })
 
   it('throws when two modules provide the same port', () => {

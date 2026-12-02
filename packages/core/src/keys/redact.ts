@@ -3,8 +3,8 @@ const REDACTED = '[redacted]'
 /** Shorter keys are often plain words, such as the `none` people enter for a local server. */
 const LONG_KEY = 8
 
-/** What these say is part of how code handles an error, so it is never changed. */
-const KEPT_AS_IS = new Set<PropertyKey>(['name', 'type', 'code'])
+/** Code reads these to handle an error, so a short key that is also a plain word stays in them. */
+const ONLY_LONG_KEYS = new Set<PropertyKey>(['name', 'type', 'code'])
 
 export interface KeyRedactor {
   /** Redacts this key from now on. Keys are never forgotten, so replaced keys stay redacted. */
@@ -15,8 +15,8 @@ export interface KeyRedactor {
    */
   redact(text: string): string
   /**
-   * Removes keys from the text inside an error. Property names, and what `name`, `type` and `code`
-   * say, stay. Errors are cleaned in place, so they keep their identity and class; other objects
+   * Removes keys from the text inside an error. Property names stay, and `name`, `type` and `code`
+   * lose only keys of 8 characters or more. Errors are cleaned in place, so they keep their identity and class; other objects
    * are copied, and only if there is a key in them.
    */
   redactValue(value: unknown): unknown
@@ -28,10 +28,6 @@ const escapeForRegExp = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '
 const standingAlone = (pattern: string) =>
   `(?<![\\p{L}\\p{N}_-]|[\\p{L}\\p{N}]\\.)${pattern}(?![\\p{L}\\p{N}_-]|\\.[\\p{L}\\p{N}])`
 
-function isKept(key: PropertyKey, value: unknown): boolean {
-  return KEPT_AS_IS.has(key) && typeof value === 'string'
-}
-
 /** An error's own properties, plus the text it may inherit. */
 const errorKeys = (error: Error) =>
   new Set<PropertyKey>([...Reflect.ownKeys(error), 'message', 'stack'])
@@ -40,9 +36,16 @@ const errorKeys = (error: Error) =>
 export function createKeyRedactor(): KeyRedactor {
   /** Search pattern by the text it finds. */
   const patterns = new Map<string, string>()
+  const longForms = new Set<string>()
   let search: RegExp | null = null
+  /** The same, for long keys only. */
+  let searchLong: RegExp | null = null
 
   const redact = (text: string) => (search ? text.replace(search, REDACTED) : text)
+  const redactLong = (text: string) => (searchLong ? text.replace(searchLong, REDACTED) : text)
+  /** The text of a property, if it is one in which only long keys are removed. */
+  const limitedText = (name: PropertyKey, value: unknown) =>
+    ONLY_LONG_KEYS.has(name) && typeof value === 'string' ? value : null
   const bytesAsText = (bytes: Uint8Array) => Buffer.from(bytes).toString('latin1')
 
   function hasKey(value: unknown, seen: Set<object>): boolean {
@@ -59,7 +62,8 @@ export function createKeyRedactor(): KeyRedactor {
     const names = value instanceof Error ? errorKeys(value) : Object.keys(value)
     return [...names].some((name) => {
       const v: unknown = Reflect.get(value, name)
-      return !isKept(name, v) && hasKey(v, seen)
+      const limited = limitedText(name, v)
+      return limited === null ? hasKey(v, seen) : redactLong(limited) !== limited
     })
   }
 
@@ -100,7 +104,7 @@ export function createKeyRedactor(): KeyRedactor {
     seen.set(value, copy)
     for (const [k, v] of Object.entries(value)) {
       Object.defineProperty(copy, k, {
-        value: isKept(k, v) ? v : clean(v, seen),
+        value: cleanProperty(k, v, seen),
         writable: true,
         configurable: true,
         enumerable: true,
@@ -109,13 +113,17 @@ export function createKeyRedactor(): KeyRedactor {
     return copy
   }
 
+  function cleanProperty(name: PropertyKey, value: unknown, seen: Map<object, unknown>): unknown {
+    const limited = limitedText(name, value)
+    return limited === null ? clean(value, seen) : redactLong(limited)
+  }
+
   function cleanError(error: Error, seen: Map<object, unknown>): Error {
     seen.set(error, error)
     const changes: [PropertyKey, unknown][] = []
     for (const key of errorKeys(error)) {
       const value: unknown = Reflect.get(error, key)
-      if (isKept(key, value)) continue
-      const cleaned = clean(value, seen)
+      const cleaned = cleanProperty(key, value, seen)
       if (cleaned !== value) changes.push([key, cleaned])
     }
     const set = (target: Error, [key, value]: [PropertyKey, unknown]) =>
@@ -140,11 +148,14 @@ export function createKeyRedactor(): KeyRedactor {
       if (!key) return
       for (const form of [key, encodeURIComponent(key), JSON.stringify(key).slice(1, -1)]) {
         const pattern = escapeForRegExp(form)
+        if (key.length >= LONG_KEY) longForms.add(form)
         patterns.set(form, key.length < LONG_KEY ? standingAlone(pattern) : pattern)
       }
       // Longest first, so a key that starts with another key is removed whole.
       const longestFirst = [...patterns].sort(([a], [b]) => b.length - a.length)
       search = new RegExp(longestFirst.map(([, pattern]) => pattern).join('|'), 'gu')
+      const long = longestFirst.filter(([form]) => longForms.has(form))
+      searchLong = long.length > 0 ? new RegExp(long.map(([, p]) => p).join('|'), 'gu') : null
     },
     redact,
     redactValue: (value) => clean(value, new Map()),

@@ -8,7 +8,7 @@ import {
   type JobId,
   newId,
 } from '@libre/contracts'
-import { and, eq } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { coreApprovals } from '../db/schema'
 
@@ -59,7 +59,7 @@ export function findOrCreateApproval(
       jobId: a.jobId,
       key: a.key,
       kind: a.kind,
-      payload: a.payload ?? null,
+      payload: a.payload ?? sql`'null'`,
       status: 'pending',
       response: null,
       createdAt: a.now,
@@ -76,7 +76,7 @@ export function findOrCreateApproval(
  * proposal as it was, so the outcome carries the original payload.
  */
 export function outcomeOf<T>(approval: Approval): ApprovalOutcome<T> {
-  // A researcher's answer (`ApprovalAnswer`) or the system's cancel marker (`{ reason, by }`).
+  // A researcher's answer (`ApprovalAnswer`) or the system's marker (`{ reason, by }`).
   const response = (approval.response ?? {}) as { value?: unknown; reason?: string }
   switch (approval.status) {
     case 'approved':
@@ -97,3 +97,22 @@ export function outcomeOf<T>(approval: Approval): ApprovalOutcome<T> {
 
 /** Stored as the `response` of approvals that were closed because their job was cancelled. */
 export const CANCELLED_RESPONSE = { reason: 'Job cancelled', by: 'system' } as const
+
+/** Stored as the `response` of approvals that were closed because their job failed. */
+export const FAILED_RESPONSE = { reason: 'Job failed', by: 'system' } as const
+
+/** Closes a job's pending approvals. Returns their ids. */
+export function closeApprovals(
+  db: BetterSQLite3Database,
+  jobId: JobId,
+  response: typeof CANCELLED_RESPONSE | typeof FAILED_RESPONSE,
+  now: number,
+): ApprovalId[] {
+  const pending = and(eq(coreApprovals.jobId, jobId), eq(coreApprovals.status, 'pending'))
+  const ids = db.select({ id: coreApprovals.id }).from(coreApprovals).where(pending).all()
+  db.update(coreApprovals)
+    .set({ status: 'rejected', response, respondedAt: now })
+    .where(pending)
+    .run()
+  return ids.map((a) => a.id as ApprovalId)
+}

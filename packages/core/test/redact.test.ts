@@ -79,6 +79,16 @@ describe('key redactor', () => {
     expect(error.name).toBe('AbortError')
   })
 
+  it('removes a long key from an error’s own name, type and code', () => {
+    const error = Object.assign(new Error('x'), {
+      name: 'sk-long-secret-key',
+      type: 'at sk-long-secret-key',
+      code: encodeURIComponent('sk-long-secret-key'),
+    })
+    redactor('sk-long-secret-key').redactValue(error)
+    expect(error).toMatchObject({ name: '[redacted]', type: 'at [redacted]', code: '[redacted]' })
+  })
+
   it('leaves values without a key exactly as they are', () => {
     class Custom {
       text = 'fine'
@@ -89,7 +99,7 @@ describe('key redactor', () => {
     expect(redactor(KEY).redactValue(url)).toBe(url)
   })
 
-  it('never changes property names, or what `name`, `type` and `code` say', () => {
+  it('never changes property names; `name`, `type` and `code` lose only long keys', () => {
     const r = redactor('long-secret-key', 'test')
     const error = Object.assign(new Error('key long-secret-key, test'), {
       code: 'test',
@@ -102,7 +112,7 @@ describe('key redactor', () => {
       code: 'test',
       data: {
         type: 'test',
-        code: 'long-secret-key',
+        code: '[redacted]',
         name: 'test',
         test: 'x [redacted]',
         detail: '[redacted]',
