@@ -5,9 +5,9 @@
 | P1 | [p1-platform.md](p1-platform.md) | `apps/desktop`, `packages/core`, `packages/ui`, `packages/feature-experiments`, `.github` |
 | P2 | [p2-literature.md](p2-literature.md) | `packages/feature-literature` |
 | P3 | [p3-ideas-writing.md](p3-ideas-writing.md) | `packages/feature-ideas`, `packages/feature-writing` |
-| All three | — | `packages/contracts` (changes need all 3 approvals) |
+| All three | — | `packages/contracts` (a change needs the approval of both other people) |
 
-The shared setup ([00-setup.md](00-setup.md)) is built before anyone starts. Nobody builds it by hand.
+The shared setup ([00-setup.md](00-setup.md)) is built before anyone starts. Nobody builds it by hand. Read [setup](../team/setup.md) to get your computer ready, [ownership](../team/ownership.md) and [workflow](../team/workflow.md) for the rules, and [architecture](../architecture.md) for what we are building.
 
 ## Milestones
 
@@ -21,15 +21,15 @@ The shared setup ([00-setup.md](00-setup.md)) is built before anyone starts. Nob
 
 ## Integration checkpoints (end of every milestone)
 1. Everyone merges their open work into `main`.
-2. P1 runs the full app with **no fakes** (`pnpm dev` without `LR_FAKE_PORTS`) and extends `apps/desktop/e2e/smoke.spec.ts` with the milestone's flow.
+2. P1 runs the full app with **no fakes** (`pnpm dev`, not `pnpm dev:fake`) and extends `apps/desktop/e2e/smoke.spec.ts` with the milestone's flow. Run it with a real key, since `dev:fake` hides provider problems.
 3. P1 tags a release (`v0.1.0`, `v0.2.0` …), and GitHub builds the installers.
 
 ## Who waits on whom (and how not to)
 | You need | From | Becomes real at | Until then use |
 |---|---|---|---|
 | `ensurePython()` / `runPython()` (Docling) | P1 | M1 (early: P1 does this first) | System Python + `pip install docling` on your machine |
-| `PassagesPort`, `PapersPort`, `EvidencePort` | P2 | M2 | `LR_FAKE_PORTS=1` / `createFakePorts()` |
+| `PassagesPort`, `PapersPort`, `EvidencePort` | P2 | M2 | The stubs already provide fakes (`pnpm dev`). In tests: `createFakePorts()` |
 | `SearchPort`, `EmbedPort` | P2 | M2 | fakes |
 | `RunsPort` | P1 | M3 | fakes |
 
-Nobody blocks anybody. Every port has a fake from day one.
+Nobody blocks anybody. Every port has a fake from day one. Note that `pnpm dev:fake` only fills ports **no module provides**. When P2 or P1 ships a real port, that port is used, so your own tests should call `createFakePorts()`.

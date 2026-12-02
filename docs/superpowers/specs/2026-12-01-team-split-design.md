@@ -1,9 +1,16 @@
 # LibreResearcher — Scaffolding + 3-person work split (design)
 
-Status: approved 2026-12-01. Source requirements: `LibreReseacher.pdf` (to be transcribed into `docs/architecture.md`).
+Status: approved 2026-12-01. Source requirements: [`docs/LibreResearcher.pdf`](../../LibreResearcher.pdf), transcribed into [`docs/architecture.md`](../../architecture.md).
+
+**Changes made while building** (the text below has been corrected to match; see `docs/plan/00-setup.md` for the full list):
+- The module lists are two files, `apps/desktop/src/modules.worker.ts` and `modules.ui.ts`, not one `modules.ts`. One file would have pulled database code into the window.
+- Approvals are enforced by an `ownership` commit status (`.github/workflows/ownership.yml`, `scripts/check-ownership.mjs`), not by GitHub's code-owner review. Your own folder needs no approval, someone else's folder needs its owner, and `packages/contracts` needs both other people.
+- The import rule is `scripts/check-boundaries.mjs`, run by `pnpm lint`, not a Biome or ESLint rule.
+- Two more ports exist: `SearchPort` and `EmbedPort`, both provided by literature.
+- `pnpm dev:fake` runs the app with `LR_FAKE_PORTS=1` and `LR_FAKE_MODELS=1`.
 
 ## Context
-`LibreReseacher.pdf` describes an open-source Electron desktop app that takes a researcher from topic → submission-ready paper with 8 agents, local SQLite storage, on-device PDF processing, sandboxed experiments, and strict "nothing fabricated" checks. The repo is empty (README, LICENSE).
+`docs/LibreResearcher.pdf` describes an open-source Electron desktop app that takes a researcher from topic → submission-ready paper with 8 agents, local SQLite storage, on-device PDF processing, sandboxed experiments, and strict "nothing fabricated" checks. The repo is empty (README, LICENSE).
 
 Three people will build it, and the user is setting up the scaffolding and planning docs first. **Hard requirement: once the split is done, the three must be able to work in parallel without merge conflicts, without waiting on each other, and without breaking each other's work.** The product is a public open-source tool (cross-platform installers and onboarding matter).
 
@@ -25,20 +32,21 @@ Chosen because it meets the no-conflict condition. Each person owns whole featur
 `feature-ideas` is a separate package, so it can move to P2 later just by changing CODEOWNERS, with no files moved.
 
 ## The five rules that prevent conflicts
-1. **Contracts first, frozen.** All Zod schemas and the interfaces between areas live in `packages/contracts`, written fully during scaffolding. Changing one requires a PR approved by all three (CODEOWNERS), and the change should only add things, never rename or remove.
-2. **No central files to edit.** Each feature package exports one `FeatureModule` (worker side) and one `FeatureUI` (renderer side). Each one bundles its own tables, migrations, job handlers, tools, routes and nav items. `apps/desktop/src/modules.ts` lists all four modules **once, during scaffolding**, as empty stubs. After that, nobody edits it.
+1. **Contracts first, frozen.** All Zod schemas and the interfaces between areas live in `packages/contracts`, written fully during scaffolding. Changing one requires a PR approved by both other owners (checked by the `ownership` status), and the change should only add things, never rename or remove.
+2. **No central files to edit.** Each feature package exports one `FeatureModule` (worker side) and one `FeatureUI` (renderer side). Each one bundles its own tables, migrations, job handlers, tools, routes and nav items. `apps/desktop/src/modules.worker.ts` and `apps/desktop/src/modules.ui.ts` list all four modules **once, during scaffolding**, as stubs. After that, nobody edits them.
 3. **Feature packages never import each other.** Cross-area reads go through "ports" (interfaces in contracts), for example:
    - `PassagesPort` (getPassage, searchPassages): provided by literature, used by writing and ideas
    - `PapersPort`: provided by literature
    - `EvidencePort`: provided by literature, used by ideas
    - `RunsPort`: provided by experiments, used by writing
+   - `SearchPort` (searchPapers) and `EmbedPort` (embed): provided by literature, used by ideas (novelty checker) and writing (similarity)
 
-   Core connects the ports at startup. `packages/contracts/testing` ships **fake ports + fixture data**, so P3 can build the claim checker before P2's library search exists. Enforced by a Biome/ESLint import rule.
+   Core connects the ports at startup. `@libre/contracts/testing` ships **fake ports + fixture data**, so P3 can build the claim checker before P2's library search exists. Enforced by `scripts/check-boundaries.mjs`, which `pnpm lint` runs, so CI fails on a violation.
 4. **The database is split by owner.** Table names are prefixed (`core_`, `lit_`, `idea_`, `wr_`, `exp_`). Each package has its own `src/db/schema.ts`, its own `drizzle.config.ts` and its own migrations folder, with a separate migrations-tracking table (`__drizzle_migrations_<module>`). This removes the shared `_journal.json` conflict. There are no foreign keys across areas: references are IDs only, checked by the checks.
 5. **Repo hygiene.**
    - Biome formats code automatically before every commit (lefthook), so there are no whitespace or formatting diffs.
-   - All dependencies the PDF names are installed in the right package during scaffolding, so changes to `pnpm-lock.yaml` are rare. If it does conflict, run `pnpm install`, which pnpm resolves automatically.
-   - Short-lived branches `p1/…`, `p2/…`, `p3/…`, squash-merged and rebased on `main` daily. CI must pass, and the code owner reviews.
+   - All dependencies the PDF names are installed in the right package during scaffolding, so changes to `pnpm-lock.yaml` are rare. If it does conflict, take `main`'s version of the lockfile and run `pnpm install`.
+   - Short-lived branches `p1/…`, `p2/…`, `p3/…`, squash-merged and rebased on `main` daily. CI and the `ownership` check must pass. Your own folder needs no approval, someone else's folder needs its owner, and `packages/contracts` needs both other people.
 
 ## Repo layout (created by scaffolding)
 ```
@@ -47,7 +55,8 @@ apps/desktop/                 P1  electron-vite app
   src/preload/                typed IPC bridge (channel types from contracts)
   src/worker/                 utilityProcess: job runner, loads FeatureModules
   src/renderer/               React shell: layout, router, settings, approvals inbox; mounts FeatureUIs
-  src/modules.ts              lists the 4 modules (written once)
+  src/modules.worker.ts       lists the 4 worker modules (written once)
+  src/modules.ui.ts           lists the 4 UI modules (written once)
 packages/contracts/           ALL Zod schemas, IDs, ports, FeatureModule/FeatureUI types, IPC types; /testing fakes+fixtures
 packages/core/                P1  db open + sqlite-vec + per-module migrate, job queue, approvals, retries/limits,
                                   audit log, model registry (AI SDK + OpenAI-compatible + fake model), context assembler, logger
@@ -62,10 +71,13 @@ docs/
   team/ownership.md           who owns what, + how to move ownership
   team/workflow.md            branches, PRs, contract changes, migrations, lockfile, daily rebase
   team/contracts.md           every schema + port, who provides/consumes it
+  team/setup.md               install, per-system toolchain, commands
+  team/writing-jobs.md        rules for job handlers
   plan/roadmap.md             milestones + integration checkpoints
   plan/00-setup.md  plan/p1-platform.md  plan/p2-literature.md  plan/p3-ideas-writing.md   (one file per person)
                               per-area: scope, tasks in order, acceptance criteria, ports provided/consumed
-.github/CODEOWNERS  .github/pull_request_template.md  .github/workflows/{ci.yml,release.yml}
+.github/CODEOWNERS  .github/pull_request_template.md  .github/workflows/{ci.yml,release.yml,ownership.yml}
+scripts/check-boundaries.mjs  scripts/check-ownership.mjs
 CLAUDE.md                     ownership + rules 1–5, so teammates' AI assistants stay in their folders
 biome.json  lefthook.yml  tsconfig.base.json  pnpm-workspace.yaml  .editorconfig  .gitattributes  .nvmrc
 ```

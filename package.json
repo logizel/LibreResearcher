@@ -11,6 +11,7 @@
     "prepare": "lefthook install",
     "postinstall": "electron-rebuild -o better-sqlite3 -m packages/core",
     "dev": "pnpm --filter @libre/desktop dev",
+    "dev:fake": "cross-env LR_FAKE_PORTS=1 LR_FAKE_MODELS=1 pnpm dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
     "lint": "biome check . && node scripts/check-boundaries.mjs",

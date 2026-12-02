@@ -1,14 +1,28 @@
 # Scaffolding and Team Split Implementation Plan
 
+> **Read this first: what changed while building.** This plan is the record of how the setup was built. The task text below is left as it was written, so it is still readable, but these things changed on the way. Where they disagree, the code and these notes are right.
+>
+> - **Module lists:** `apps/desktop/src/modules.ts` became two files, `modules.worker.ts` (`workerModules`) and `modules.ui.ts` (`uiModules`), so the window never loads database code.
+> - **Approvals:** "all 3 approvals" for contracts is enforced by an `ownership` commit status (`.github/workflows/ownership.yml`, `scripts/check-ownership.mjs`), not by GitHub's code-owner review. Own folder: no approval. Someone else's folder: its owner. `packages/contracts`: both other people. Branch protection turns "Require review from Code Owners" **off** (see the top of `.github/CODEOWNERS`).
+> - **Ports:** literature provides `passages`, `papers`, `evidence`, `search` and `embed`. Experiments provides `runs`.
+> - **Model registry:** `forAgent(agentId)` returns `{ ref, model }[]`, not bare models.
+> - **IPC:** added `audit:list`, `project:pickDir`, `project:recent`, `project:current` and the `approvals:updated` event. `keys:set` returns `{ stored, warning? }` and takes `allowWeak`. `keys:test` takes `{ providerId, modelId }`.
+> - **Jobs:** `steps` are counted per job across retries and replays; time limits are per run. A clean close (`JobRunner.stop()`) uses no attempt; a crash does. A crash-looping job fails once its attempts are used up. `respond` and `cancel` write audit entries. Keys are removed from errors (and only errors).
+> - **Install:** a root `postinstall` rebuilds `better-sqlite3` for Electron (no desktop `postinstall`). pnpm 12 uses `allowBuilds`; `onnxruntime-node` and `protobufjs` scripts are blocked on purpose. `ai` is version 7 (`generateObject` is deprecated; use `generateText` with `Output.object`).
+> - **Desktop:** bundled `@libre/*` packages are dev dependencies of `apps/desktop`, which keeps the installer small. `LR_*` test switches are ignored by a packaged app. The release publishes to `logizel/LibreResearcher` as a draft.
+> - **CI:** the Linux e2e run relaxes the runner's AppArmor user-namespace limit instead of using `--no-sandbox`.
+> - **Commands:** `pnpm dev:fake` runs `pnpm dev` with `LR_FAKE_PORTS=1` and `LR_FAKE_MODELS=1` through `cross-env` (works on Windows). Test filters: `pnpm test packages/<dir>` or `pnpm test --project <name>`. `pnpm test packages` and a bare package name find nothing.
+> - **Docs added:** `docs/team/setup.md` and `docs/team/writing-jobs.md`, besides the ones listed in Task 9.
+
 > **Who does this:** Claude builds this whole setup before the three-person split starts. None of P1/P2/P3 builds it by hand. Each person's own work is in `p1-platform.md`, `p2-literature.md`, `p3-ideas-writing.md`; the shared timeline is in `roadmap.md`.
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Produce a monorepo that three people can build LibreResearcher in, in parallel and without conflicts. It has frozen shared contracts, a working walking skeleton (window → worker → per-module DB → job → approval → audit), four stub feature packages, CI, and the planning docs for each owner.
 
-**Architecture:** pnpm workspace. `packages/contracts` holds every Zod schema and cross-area interface. `packages/core` holds the database, job queue, approvals, audit log and model registry. Each feature package exports one `FeatureModule` (worker side) and one `FeatureUI` (renderer side), and `apps/desktop/src/modules.ts` lists them once. Feature packages never depend on each other; they read each other's data only through ports wired by core.
+**Architecture:** pnpm workspace. `packages/contracts` holds every Zod schema and cross-area interface. `packages/core` holds the database, job queue, approvals, audit log and model registry. Each feature package exports one `FeatureModule` (worker side) and one `FeatureUI` (renderer side), and `apps/desktop/src/modules.worker.ts` and `modules.ui.ts` list them once. Feature packages never depend on each other; they read each other's data only through ports wired by core.
 
-**Tech Stack:** Node 24+, pnpm 10+, TypeScript (strict), Electron 45 + electron-vite 6, React 19, react-router 7 (HashRouter), Zod 4, Drizzle ORM 0.45 + drizzle-kit, better-sqlite3, sqlite-vec, Vercel AI SDK (`ai`) with `@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/google`, `@ai-sdk/openai-compatible`, Biome 2, lefthook, Vitest, Playwright (Electron e2e), electron-builder + electron-updater. Pre-installed in feature packages: `@tiptap/react` + `@tiptap/starter-kit`, `pdfjs-dist`, `@huggingface/transformers`.
+**Tech Stack:** Node 24+, pnpm 12 (the version in `packageManager`), TypeScript (strict), Electron 45 + electron-vite 6, React 19, react-router 7 (HashRouter), Zod 4, Drizzle ORM 0.45 + drizzle-kit, better-sqlite3, sqlite-vec, Vercel AI SDK (`ai`) with `@ai-sdk/openai`, `@ai-sdk/anthropic`, `@ai-sdk/google`, `@ai-sdk/openai-compatible`, Biome 2, lefthook, Vitest, Playwright (Electron e2e), electron-builder + electron-updater. Pre-installed in feature packages: `@tiptap/react` + `@tiptap/starter-kit`, `pdfjs-dist`, `@huggingface/transformers`.
 
 **Spec:** `docs/superpowers/specs/2026-12-01-team-split-design.md` (requirements source: `LibreReseacher.pdf`)
 
@@ -21,7 +35,7 @@
 - Migrations live at `packages/<pkg>/drizzle/` and are generated by that package's own `drizzle.config.ts`.
 - API keys never appear in project files, in settings JSON, in IPC replies to the renderer, or in logs. They are stored via Electron `safeStorage`.
 - One project = one folder: `<dir>/project.sqlite`, `<dir>/pdfs/`, `<dir>/experiments/`.
-- `apps/desktop/src/modules.ts` is written once, in Task 6, and lists all four modules.
+- `apps/desktop/src/modules.worker.ts` and `apps/desktop/src/modules.ui.ts` are written once, in Task 7, and list all four modules. Nobody edits them afterwards.
 - Tests run under Electron's Node (`ELECTRON_RUN_AS_NODE=1`), so native modules are built once, for Electron.
 
 ## Review Focus
@@ -63,7 +77,7 @@ packages/ui/src/       tokens.css  AppShell.tsx  ApprovalCard.tsx  ProgressLog.t
 packages/feature-<id>/ package.json  drizzle.config.ts  drizzle/  src/db/schema.ts  src/jobs/demo.ts
                        src/worker.ts  src/renderer.tsx  src/screens/Home.tsx  test/
 apps/desktop/          electron.vite.config.ts  electron-builder.yml
-  src/modules.ts  src/main/{index,window,vault,worker-host,updater,ipc}.ts  src/preload/index.ts
+  src/modules.worker.ts  src/modules.ui.ts  src/main/{index,window,vault,worker-host,updater,ipc}.ts  src/preload/index.ts
   src/worker/{index,bridge}.ts  src/renderer/{main.tsx,App.tsx,screens/{Settings,Approvals,Jobs,Projects}.tsx}
   e2e/smoke.spec.ts
 .github/CODEOWNERS  .github/pull_request_template.md  .github/workflows/{ci,release}.yml
@@ -336,20 +350,20 @@ Also add:
 
 ---
 
-### Task 7: Desktop app — main, worker, preload, renderer, modules.ts
+### Task 7: Desktop app — main, worker, preload, renderer, module lists
 
 **Files:**
 - Create:
   - `apps/desktop/package.json` (deps: all `@libre/*`, `electron-updater`, `react`, `react-dom`, `react-router`; dev: `electron-vite`, `electron-builder`, `@vitejs/plugin-react`, `@playwright/test`; `postinstall`: `electron-builder install-app-deps`)
   - `electron.vite.config.ts`: main, preload and renderer, with an extra main-process input `worker` → `src/worker/index.ts`
   - `electron-builder.yml`
-  - `src/modules.ts`, `src/main/*.ts`, `src/preload/index.ts`, `src/worker/*.ts`, `src/renderer/**`
+  - `src/modules.worker.ts`, `src/modules.ui.ts`, `src/main/*.ts`, `src/preload/index.ts`, `src/worker/*.ts`, `src/renderer/**`
   - `test/ipc.test.ts`, `e2e/smoke.spec.ts`, `playwright.config.ts`
 
 **Interfaces:**
 - Consumes: everything from Tasks 2–6.
 - Produces:
-  - `src/modules.ts` exports `workerModules: FeatureModule[]` (imports from `@libre/feature-*/worker`) and `uiModules: FeatureUI[]` (imports from `@libre/feature-*/renderer`) in the order literature, ideas, writing, experiments. This file is written once and owned by P1.
+  - `src/modules.worker.ts` exports `workerModules: FeatureModule[]` (imports from `@libre/feature-*/worker`) and `src/modules.ui.ts` exports `uiModules: FeatureUI[]` (imports from `@libre/feature-*/renderer`), in the order literature, ideas, writing, experiments. These files are written once and owned by P1.
   - **main:** creates a `BrowserWindow` (contextIsolation on, sandbox on, nodeIntegration off) and starts the worker with `utilityProcess.fork`. If the worker exits unexpectedly, main restarts it once and sends a `jobs:updated` refresh. Main owns:
     - the key vault (`userData/keys.json`, Electron `safeStorage`)
     - settings (`userData/settings.json`: `ModelSettings` + recent projects)
@@ -443,7 +457,7 @@ Also add:
   - Lockfile conflict: take `main`'s version, then `pnpm install`
   - Working offline/without a teammate's code: `LR_FAKE_PORTS=1 LR_FAKE_MODELS=1`
 - `contracts.md`: a table of every port (methods, provider, consumers, status of `fake` vs `real`) and every schema grouped by file, linking `packages/contracts/src/*`.
-- `CLAUDE.md`: the project one-liner, the ownership table, rules 1–5 as imperative instructions ("Only edit files in packages you own unless the user says otherwise; never add a dependency between feature packages; never edit `apps/desktop/src/modules.ts`; contract changes are additive and need all-3 review"), and the commands.
+- `CLAUDE.md`: the project one-liner, the ownership table, rules 1–5 as imperative instructions ("Only edit files in packages you own unless the user says otherwise; never add a dependency between feature packages; never edit `apps/desktop/src/modules.worker.ts` or `modules.ui.ts`; contract changes are additive and need approval from both other owners"), and the commands.
 
 - [ ] **Step 1:** Write all files.
 - [ ] **Step 2:** Verify coverage. Every heading of the PDF (sections 1–12, The full flow) appears in `architecture.md`, and every PDF component box appears in exactly one of `p1-platform.md`, `p2-literature.md`, `p3-ideas-writing.md`. Port names in those files match `packages/contracts/src/ports.ts`. Run `pnpm lint`. Expected: exit 0.

@@ -1,0 +1,104 @@
+# Writing a job handler
+
+A **job** is one long piece of work, such as "search all sources for this sub-question". You write a `JobHandler` (see [contracts.md](contracts.md#module-and-job-types)). The runner in `@libre/core` runs it in the background worker.
+
+Read `src/jobs/demo.ts` in any feature package first. It is a small, correct example. Delete it when you have real jobs.
+
+## The one thing to understand: handlers run again from the start
+
+When your handler asks for an approval, the job **stops**. The runner throws away the run. After the researcher answers, the runner calls your handler **again from the first line**.
+
+So everything before and after `ctx.approval(...)` runs more than once. You make that safe with a checkpoint and with ids that do not change.
+
+```ts
+async run(ctx, input) {
+  ctx.progress('starting')
+
+  // First run: stops here and waits. Second run: returns the answer straight away.
+  const outcome = ctx.approval<unknown>('plan', 'plan', { summary: 'what you want approved' })
+  if (outcome.status === 'rejected') return { ok: false }
+
+  if (ctx.getCheckpoint() === null) {
+    // Work that must happen once.
+    // `lit_DemoItems` is the demo table in `src/db/schema.ts`. Use your own tables the same way.
+    ctx.db
+      .insert(lit_DemoItems)
+      .values({ id: ctx.jobId, label: 'plan', createdAt: Date.now() })
+      .onConflictDoNothing()
+      .run()
+    ctx.audit({ actor: 'agent', action: 'plan.saved', model: null, promptHash: null, detail: {} })
+    ctx.checkpoint({ done: true })
+  }
+  return { ok: true }
+}
+```
+
+## The rules
+
+1. **Re-run safe.** Code that writes to the database or calls an outside service must be safe to run twice. Use `getCheckpoint` and `checkpoint` to skip work that is done.
+2. **Stable ids.** Never make a new random id for a row on every run. Derive it from something that stays the same, such as the job id plus an index (`${ctx.jobId}:${n}`), and insert with `onConflictDoNothing()`.
+3. **A crash can still duplicate an audit row.** If the app crashes after `ctx.audit(...)` but before `ctx.checkpoint(...)`, the next run audits again. Audit entries have random ids, so you get two rows. Put `audit` and `checkpoint` right next to each other, and accept that a rare duplicate is possible. Do not rely on the audit log being free of duplicates.
+4. **Do not catch the pause.** `ctx.approval` throws a special signal to stop your handler. Never wrap it in a `try/catch` that swallows errors. If you must catch, rethrow what you did not expect.
+5. **A rejected approval key cannot be asked again.** Each approval has a `key` (the first argument). Once it is answered, the same key always returns the same answer, even `rejected`. To ask the researcher again, use a **new key**, such as `plan#2`.
+6. **Check what comes back from an edit.** When the outcome is `edited`, its `value` is untyped. Parse it with a Zod schema before you use it. The demo job shows how.
+7. **Pass `ctx.signal`.** It is aborted when the researcher cancels, when the time limit passes, or when the project closes. Give it to every model call (`abortSignal: ctx.signal`) and to anything else that can be cancelled, such as `fetch` or a child process. Ports do not take a signal yet, so check `ctx.signal.aborted` between port calls in a long loop.
+8. **After your run has ended, `ctx` stops working.** A handler that ignores its signal can keep running after a time-out or a cancel. Its calls to `ctx.progress`, `ctx.checkpoint` and the rest then throw. Do not keep a `ctx` for later.
+
+## Limits and retries
+
+Defaults, which you can change in `limits` on the handler:
+
+| Limit | Default | Counts |
+|---|---|---|
+| `maxSteps` | 200 | calls to `ctx.step()`, **per job**, across all retries and re-runs after approvals. It is never reset |
+| `maxMs` | 30 minutes | wall-clock time **per run** of the handler |
+| `maxAttempts` | 3 | tries of the job |
+
+- Call `ctx.step()` once for each unit of work that could loop (one model call, one page of results). Going over `maxSteps` fails the job. This is the protection against an agent that never stops.
+- A run that throws an ordinary error is retried, waiting 0.5 s, then 1 s. The step limit, the time limit, a cancel and an approval pause are **not** retried.
+- A long job with many approvals uses up steps across all of them. Raise `maxSteps` if you need to.
+
+**What uses an attempt:**
+
+| Event | Uses an attempt? |
+|---|---|
+| The first run | yes |
+| A retry after an error | yes |
+| The app crashed while the job ran, and it resumes | yes |
+| The app was closed cleanly while the job ran, and it resumes | no |
+| A re-run after an approval was answered | no |
+
+If a job crashes the app often enough to use all its attempts, it is marked `failed` with an error that says it crashed.
+
+## Calling a model
+
+```ts
+import { generateText, Output } from 'ai'
+
+const [{ ref, model }] = ctx.models.forAgent('planner')
+const { output } = await generateText({
+  model,
+  output: Output.object({ schema: PlannerOutputSchema }),
+  prompt,
+  abortSignal: ctx.signal,
+})
+ctx.step()
+```
+
+- `forAgent` returns a list of `{ ref, model }`. `ref` says which provider and model it is. Put it in `ctx.audit({ model: ref, ... })` and in fields such as `Gap.proposedBy`. The list has one entry for most agents, two for `claimChecker`, and one or more for `gapFinder`.
+- Use `generateText` with `Output.object`. **Do not use `generateObject`**. It is deprecated in the AI SDK version we use.
+- If the researcher has not assigned a model to the agent, `forAgent` throws `UnassignedAgentError`. With `LR_FAKE_MODELS=1` it returns fake models instead, and they answer `fake response` unless a script is given.
+
+## Never copy a whole error into the database
+
+A model or network error can contain the researcher's API key (inside a request header or URL, for example). The worker removes keys from error messages that pass through its model wrapper and from `job.error`. It cannot clean what **you** copy somewhere else.
+
+- When you put an error into `ctx.audit`, `ctx.progress` or an approval payload, copy **the message text only**: `e instanceof Error ? e.message : String(e)`.
+- Never write the whole error object, its `cause`, its `requestBodyValues`, its response headers, or `JSON.stringify(e)`.
+
+## Other habits
+
+- `ctx.progress(message, data?)` is what the researcher sees live. Say which source, which paper, which experiment.
+- Read other areas only through `ctx.ports`. Never import another feature package.
+- Table names start with your prefix. No foreign keys to another area's tables. See [workflow.md](workflow.md#database-migrations).
+- Test a handler by running it through `createJobRunner` with a real project from `openProject` in a temp folder. `packages/feature-literature/test/module.test.ts` shows how.
