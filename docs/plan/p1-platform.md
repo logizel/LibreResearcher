@@ -60,6 +60,12 @@ Nothing. Your work never waits on P2 or P3.
 
 Known gaps from the setup. Check each against the code before you start, in case it was fixed since:
 
+- [ ] **M1, do this first (security; must be done before experiments at M3): reading project files.** `packages/core/src/db/projectFiles.ts` checks the path, then opens the file. If a program swaps the file for a link in between, a file outside the project is read. Open the file once, check that the opened file is inside the project, and read from that handle. Add a test. The interface does not change.
+- [ ] **M1: query time limit.** `maxMs` of `Infinity`, or above about 24 days, makes a query time out at once (`packages/core/src/queries.ts`). Copy the guard that jobs have in `runner.ts`.
+- [ ] **M1: binary replies.** `apps/desktop/src/worker/reply.ts` copies only `Uint8Array`. Another typed array, such as `Float32Array`, may send the larger memory block around it to the window. Copy every typed array.
+- [ ] **M1: jobs that start jobs.** Nothing limits a job that keeps starting new ones. Add a cap per parent job. Also add tests for enqueue after a cancel, and that failing one job leaves waiting and cleanly stopped jobs alone.
+- [ ] **M1: shared job schemas.** Nothing checks that an owner's handler uses the schema from `sharedJobs` in contracts. A mismatch shows only when the app runs.
+- [ ] **M1: two sentences in the docs.** `docs/team/workflow.md` says "rule 6 above", but there are five rules. `README.md` says keys are hidden only in errors; source keys are also removed from what goes through `ctx` and from query answers.
 - [ ] **M1: macOS.** The build is for the runner's chip only (no Intel build), and the first dmg must be tested on a real Mac.
 - [ ] **M1: embeddings on Windows and macOS.** The library loads and runs in the packaged Linux app. Check the same in a packaged Windows and macOS app: start a project and import `@huggingface/transformers` in the worker. `electron-builder.yml` leaves out the ONNX Runtime programs of other systems.
 - [ ] **M1: `sharp` on Linux.** It prints a warning that it may not fit Electron's own libraries. Importing it works. Processing an image was not tried. Text embeddings do not need it.
