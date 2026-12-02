@@ -17,6 +17,7 @@ import { z } from 'zod'
 import {
   coreJobs,
   createJobRunner,
+  createKeyRedactor,
   type JobRunner,
   type JobRunnerOptions,
   listAudit,
@@ -85,6 +86,8 @@ function pendingApproval(runner: JobRunner, jobId: JobId): Approval {
   if (!approval) throw new Error(`no pending approval for ${jobId}`)
   return approval
 }
+
+const jobIdOf = (e: RunnerEvent) => (e.type === 'job' ? e.job.id : null)
 
 const statusesOf = (events: RunnerEvent[], id: JobId) =>
   events.flatMap((e) => (e.type === 'job' && e.job.id === id ? [e.job.status] : []))
@@ -684,6 +687,21 @@ describe('job runner', () => {
 })
 
 describe('redact', () => {
+  it('with a short key, the stored error keeps its other words', async () => {
+    const redactor = createKeyRedactor()
+    redactor.add('test')
+    const failing: JobHandler<unknown> = {
+      type: 'failing',
+      input: z.unknown(),
+      limits: { maxAttempts: 1 },
+      run: () => Promise.reject(new Error('latest testing key test was refused')),
+    }
+    const { runner } = setup([failing], undefined, undefined, { redact: redactor.redact })
+    const id = runner.enqueue('literature', 'failing', {})
+    await runner.tick()
+    expect(jobOf(runner, id).error).toBe('latest testing key [redacted] was refused')
+  })
+
   it('is applied to the stored error and to the events', async () => {
     const leaky: JobHandler<unknown> = {
       type: 'leaky',
@@ -903,5 +921,41 @@ describe('stop', () => {
     expect(() => runner.enqueue('literature', 'slow', {})).toThrow(/stopped/)
     expect(() => runner.cancel(queued)).toThrow(/stopped/)
     expect(() => runner.recover()).toThrow(/stopped/)
+  })
+
+  it('refuses an answer that arrives during a stop, and saves none of it', async () => {
+    const gate = deferred()
+    const begun = deferred()
+    const slow: JobHandler<unknown> = {
+      type: 'slow',
+      input: z.unknown(),
+      async run() {
+        begun.resolve()
+        await gate.promise
+      },
+    }
+    const { runner, project, events } = setup([slow, askHandler(new Map())])
+    const asking = runner.enqueue('literature', 'ask', { label: 'a' })
+    await runner.tick()
+    const approval = pendingApproval(runner, asking)
+    runner.enqueue('literature', 'slow', {})
+    void runner.tick()
+    await begun.promise
+
+    const stopping = runner.stop()
+    const eventsBefore = events.length
+    const auditBefore = listAudit(project.db)
+    expect(() => runner.respond(approval.id, { decision: 'approved' })).toThrow(/stopped/)
+    expect(runner.listApprovals()).toEqual([approval])
+    expect(approval).toMatchObject({ status: 'pending', response: null, respondedAt: null })
+    expect(jobOf(runner, asking).status).toBe('waiting_approval')
+    expect(listAudit(project.db)).toEqual(auditBefore)
+    expect(
+      events.slice(eventsBefore).filter((e) => e.type === 'approval' || jobIdOf(e) === asking),
+    ).toEqual([])
+
+    gate.resolve()
+    await stopping
+    expect(runner.listApprovals()).toEqual([approval])
   })
 })

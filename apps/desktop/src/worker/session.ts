@@ -15,6 +15,7 @@ import {
   createJobRunner,
   createKeyRedactor,
   createModelRegistry,
+  hasProject,
   type JobRunner,
   listAudit,
   openProject,
@@ -70,6 +71,7 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
   let project: ProjectHandle | null = null
   let runner: JobRunner | null = null
   let pump: TickPump | null = null
+  let closing: Promise<void> | null = null
 
   /** Knows every key this worker ever received. */
   const redactor = createKeyRedactor()
@@ -130,12 +132,15 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
     return row ? { ...row, id: ProjectIdSchema.parse(row.id) } : null
   }
 
-  /** Opens the database, gets the project row from `identify`, then starts the job runner. */
+  /**
+   * Opens the database and starts the job runner. `identify` gets the project row. It comes last, so
+   * a new project only gets its row once everything else worked.
+   */
   function start(dir: string, identify: (handle: ProjectHandle) => Project): Project {
+    if (closing) throw new Error('This worker is closing.')
     if (project) throw new Error('This worker already has a project open.')
     const handle = openDatabase(dir)
     try {
-      const identity = identify(handle)
       const jobs = createJobRunner({
         project: handle,
         modules: deps.modules,
@@ -148,6 +153,7 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
         redact: redactor.redact,
       })
       jobs.recover()
+      const identity = identify(handle)
       project = handle
       runner = jobs
       pump = createTickPump({
@@ -158,25 +164,47 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
       pump.wake()
       return identity
     } catch (e) {
-      handle.close()
+      try {
+        handle.close()
+      } catch (closeError) {
+        log(`Closing the database failed: ${messageOf(closeError)}`)
+      }
       throw e
+    }
+  }
+
+  const databaseFiles = (dir: string) =>
+    ['project.sqlite', 'project.sqlite-wal', 'project.sqlite-shm'].map((f) => path.join(dir, f))
+
+  /** After a failed creation: removes the database, but only if it is this attempt's own leftover. */
+  function removeLeftovers(dir: string, alreadyThere: Set<string>): void {
+    const files = databaseFiles(dir)
+    // With an older database, its -wal file can hold its data too, so nothing may go.
+    if (files.some((f) => alreadyThere.has(f))) return
+    try {
+      if (hasProject(dir)) return
+      for (const file of files) fs.rmSync(file, { force: true })
+    } catch (e) {
+      // The caller reports why creating failed; this is only a note.
+      log(`Removing the unfinished project in ${dir} failed: ${messageOf(e)}`)
     }
   }
 
   function create(req: ProjectCreateRequest): Project {
     const { dir, ...details } = req
     checkProjectFolder('project:create', dir)
+    const alreadyThere = new Set(databaseFiles(dir).filter((f) => fs.existsSync(f)))
     try {
       return start(dir, (handle) => {
+        if (readProject(handle)) {
+          throw new Error(`There is already a project in ${dir}. Open it instead.`)
+        }
         const row = { ...details, id: ProjectIdSchema.parse(newId('prj')), createdAt: Date.now() }
         handle.db.insert(coreProject).values(row).run()
         return row
       })
     } catch (e) {
-      // This call created the database, so it may remove it. Then creating can be tried again.
-      for (const suffix of ['', '-wal', '-shm']) {
-        fs.rmSync(path.join(dir, `project.sqlite${suffix}`), { force: true })
-      }
+      removeLeftovers(dir, alreadyThere)
       throw e
     }
   }
@@ -218,6 +246,19 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
     'audit:list': () => listAudit(need().project.db),
   }
 
+  async function shutDown(): Promise<void> {
+    const open = { project, runner }
+    pump?.stop()
+    project = null
+    runner = null
+    pump = null
+    try {
+      await open.runner?.stop()
+    } finally {
+      open.project?.close()
+    }
+  }
+
   return {
     async handle<K extends WorkerChannel>(channel: K, arg: WorkerArg<K>) {
       try {
@@ -234,17 +275,9 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
     async idle() {
       await pump?.idle()
     },
-    async close() {
-      const open = { project, runner }
-      pump?.stop()
-      project = null
-      runner = null
-      pump = null
-      try {
-        await open.runner?.stop()
-      } finally {
-        open.project?.close()
-      }
+    close() {
+      closing ??= shutDown()
+      return closing
     },
   }
 }

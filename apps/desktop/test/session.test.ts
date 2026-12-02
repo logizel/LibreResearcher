@@ -211,15 +211,147 @@ describe('worker session', () => {
     expect(await call<Job[]>(second.session, 'jobs:list')).toMatchObject([{ status: 'succeeded' }])
   })
 
-  it('a project that could not be created leaves no database behind, so it can be tried again', async () => {
-    const good = createMigrationResolver({ packaged: false, resourcesPath: '', packagesDir })
+  it('two closes at once share one close', async () => {
+    const { modules, started } = slowJob()
+    // Ignores its signal, so closing takes as long as the runner is willing to wait.
+    const ideas = modules.find((m) => m.id === 'ideas')
+    const slow = ideas?.jobs.find((j) => j.type === 'slow')
+    if (!slow) throw new Error('no slow job')
+    let finish = () => {}
+    slow.run = () => {
+      started.push(null)
+      return new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    }
+    const { session } = setup({ modules })
+    await call(session, 'project:create', { dir: tmpDir(), ...details })
+    await call(session, 'jobs:enqueue', { module: 'ideas', type: 'slow', input: {} })
+    await vi.waitFor(() => expect(started).toHaveLength(1))
+
+    const first = session.close()
+    let secondDone = false
+    const second = session.close().then(() => {
+      secondDone = true
+    })
+    await new Promise((r) => setTimeout(r, 30))
+    expect(secondDone).toBe(false)
+    finish()
+    await Promise.all([first, second])
+    await expect(call(session, 'project:create', { dir: tmpDir(), ...details })).rejects.toThrow(
+      /closing/i,
+    )
+  })
+})
+
+describe('creating a project', () => {
+  const good = createMigrationResolver({ packaged: false, resourcesPath: '', packagesDir })
+  const badIdeas: Partial<WorkerSessionDeps> = {
+    migrationsFor: (id) => (id === 'ideas' ? '/missing' : good(id)),
+  }
+  const databaseFiles = (dir: string) =>
+    fs
+      .readdirSync(dir)
+      .filter((f) => f.startsWith('project.sqlite'))
+      .map((f) => [f, fs.readFileSync(path.join(dir, f)).toString('base64')])
+
+  /** What a crash during creation leaves: a database without a project row. */
+  function unfinished(): string {
     const dir = tmpDir()
-    const bad = setup({ migrationsFor: (id) => (id === 'ideas' ? '/missing' : good(id)) }).session
-    await expect(call(bad, 'project:create', { dir, ...details })).rejects.toThrow()
-    expect(fs.readdirSync(dir).filter((f) => f.startsWith('project.sqlite'))).toEqual([])
+    const handle = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
+    handle.sqlite.exec("create table marker (a); insert into marker values ('kept')")
+    handle.close()
+    return dir
+  }
+  const marker = (dir: string) => {
+    const handle = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
+    const rows = handle.sqlite.prepare('select a from marker').all()
+    handle.close()
+    return rows
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('completes a project whose creation was cut short', async () => {
+    const dir = unfinished()
+    const { session } = setup()
+    expect(await call(session, 'project:create', { dir, ...details })).toMatchObject({ name: 'P' })
+    await session.close()
+    expect(await call(setup().session, 'project:open', { dir })).toMatchObject({ name: 'P' })
+  })
+
+  it('refuses a folder that has a project, and leaves it untouched', async () => {
+    const dir = tmpDir()
+    const first = setup().session
+    await call(first, 'project:create', { dir, ...details })
+    await first.close()
+    const before = databaseFiles(dir)
+    await expect(
+      call(setup(badIdeas).session, 'project:create', { dir, ...details }),
+    ).rejects.toThrow(/already/)
+    expect(databaseFiles(dir)).toEqual(before)
+  })
+
+  it('after a failure, removes the database it made, so creating can be tried again', async () => {
+    const dir = tmpDir()
+    fs.writeFileSync(path.join(dir, 'notes.txt'), 'mine')
+    await expect(
+      call(setup(badIdeas).session, 'project:create', { dir, ...details }),
+    ).rejects.toThrow(/module "ideas"/)
+    expect(databaseFiles(dir)).toEqual([])
+    expect(fs.readFileSync(path.join(dir, 'notes.txt'), 'utf8')).toBe('mine')
     expect(await call(setup().session, 'project:create', { dir, ...details })).toMatchObject({
       name: 'P',
     })
+  })
+
+  it('a database that was already there survives a failed create', async () => {
+    const dir = unfinished()
+    await expect(
+      call(setup(badIdeas).session, 'project:create', { dir, ...details }),
+    ).rejects.toThrow(/module "ideas"/)
+    expect(marker(dir)).toEqual([{ a: 'kept' }])
+
+    const foreign = tmpDir()
+    fs.writeFileSync(path.join(foreign, 'project.sqlite'), 'not ours')
+    await expect(
+      call(setup().session, 'project:create', { dir: foreign, ...details }),
+    ).rejects.toThrow(/not a database/)
+    expect(fs.readFileSync(path.join(foreign, 'project.sqlite'), 'utf8')).toBe('not ours')
+  })
+
+  it('never removes a database that holds a project row', async () => {
+    const dir = tmpDir()
+    const { session } = setup({
+      migrationsFor: (id) => {
+        // Another program finishes a project in this folder just before this attempt starts.
+        if (id === 'core') {
+          const other = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
+          other.sqlite.exec(
+            `insert into core_project (id, name, topic, venue, year_from, year_to, created_at)
+             values ('prj_00000000-0000-4000-8000-000000000000', 'theirs', '', '', 2020, 2021, 1)`,
+          )
+          other.close()
+        }
+        return id === 'ideas' ? '/missing' : good(id)
+      },
+    })
+    await expect(call(session, 'project:create', { dir, ...details })).rejects.toThrow()
+    expect(await call(setup().session, 'project:open', { dir })).toMatchObject({ name: 'theirs' })
+  })
+
+  it('reports the original error when the clean-up fails too', async () => {
+    const dir = tmpDir()
+    vi.spyOn(fs, 'rmSync').mockImplementation(() => {
+      throw new Error('file is locked')
+    })
+    const { session, errors } = setup(badIdeas)
+    const create = call(session, 'project:create', { dir, ...details })
+    await expect(create).rejects.toThrow(/module "ideas"/)
+    vi.restoreAllMocks()
+    expect(errors.join()).toContain('file is locked')
   })
 })
 
@@ -362,7 +494,7 @@ describe('worker session and servers', () => {
   const replies: Record<string, (auth: string, res: http.ServerResponse) => void> = {
     'an error status': (auth, res) => {
       res.writeHead(401, { 'content-type': 'application/json', 'x-echo': encodeURIComponent(auth) })
-      res.end(JSON.stringify({ error: { message: `Bad key ${auth}`, type: 't', code: auth } }))
+      res.end(JSON.stringify({ error: { message: `Bad key ${auth}`, type: 't' } }))
     },
     'an unreadable answer': (auth, res) => {
       res.writeHead(200, { 'content-type': 'application/json' })

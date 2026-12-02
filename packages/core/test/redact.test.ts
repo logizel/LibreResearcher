@@ -26,7 +26,7 @@ function apiError() {
     url: `https://x.example/v1?key=${encodeURIComponent(KEY)}`,
     requestBodyValues: { headers: { authorization: `Bearer ${KEY}` }, list: [KEY] },
     statusCode: 401,
-    responseHeaders: { 'x-echo': KEY, [KEY]: 'as a name' },
+    responseHeaders: { 'x-echo': KEY },
     responseBody: JSON.stringify({ error: KEY }),
     cause: new Error(`inner ${KEY}`, { cause: { deep: new Map([[KEY, new Set([KEY])]]) } }),
     data: { bytes: new TextEncoder().encode(KEY), headers: new Headers({ a: KEY }) },
@@ -35,8 +35,8 @@ function apiError() {
 
 describe('key redactor', () => {
   it('removes every known key in raw, URL and JSON form, longest key first', () => {
-    const r = redactor('abc', 'abcdef', KEY)
-    expect(r.redact(`abcdef abc ${FORMS.join(' ')}`)).toBe(
+    const r = redactor('abcdefgh', 'abcdefghij', KEY)
+    expect(r.redact(`abcdefghij abcdefgh ${FORMS.join(' ')}`)).toBe(
       '[redacted] [redacted] [redacted] [redacted] [redacted]',
     )
   })
@@ -79,12 +79,65 @@ describe('key redactor', () => {
     expect(error.name).toBe('AbortError')
   })
 
-  it('leaves ordinary values as they are', () => {
-    const date = new Date(0)
-    const value = { n: 1, date, none: null, list: ['x'] }
-    expect(redactor(KEY).redactValue(value)).toEqual(value)
+  it('leaves values without a key exactly as they are', () => {
+    class Custom {
+      text = 'fine'
+    }
+    const value = { n: 1, date: new Date(0), none: null, list: ['x'], custom: new Custom() }
+    expect(redactor(KEY).redactValue(value)).toBe(value)
+    const url = new URL('https://x.example/')
+    expect(redactor(KEY).redactValue(url)).toBe(url)
+  })
+
+  it('never changes property names, or what `name`, `type` and `code` say', () => {
+    const r = redactor('long-secret-key', 'test')
+    const error = Object.assign(new Error('key long-secret-key, test'), {
+      code: 'test',
+      data: { type: 'test', code: 'long-secret-key', name: 'test', test: 'x test', detail: 'test' },
+    })
+    r.redactValue(error)
+    expect(error).toMatchObject({
+      name: 'Error',
+      message: 'key [redacted], [redacted]',
+      code: 'test',
+      data: {
+        type: 'test',
+        code: 'long-secret-key',
+        name: 'test',
+        test: 'x [redacted]',
+        detail: '[redacted]',
+      },
+    })
+  })
+
+  it('removes a long key anywhere, but a short one only when it stands alone', () => {
+    expect(redactor('longkey8').redact('xxlongkey8xx')).toBe('xx[redacted]xx')
+    const short = redactor('test')
+    expect(short.redact('contest testing latest test_1 pre-test a.test test.example')).toBe(
+      'contest testing latest test_1 pre-test a.test test.example',
+    )
+    for (const [before, after] of [
+      ['Bearer test', 'Bearer [redacted]'],
+      ['"test"', '"[redacted]"'],
+      ['key=test&x', 'key=[redacted]&x'],
+      ['Bad key: test.', 'Bad key: [redacted].'],
+      ['test', '[redacted]'],
+      ['été-test', 'été-test'],
+    ]) {
+      expect(short.redact(before as string)).toBe(after)
+    }
+  })
+
+  it('handles keys with special characters, and never redacts its own marker', () => {
+    expect(redactor('a.*(b').redact('say a.*(b now, aXXb')).toBe('say [redacted] now, aXXb')
+    expect(redactor('redacted', 'secret-key').redact('secret-key')).toBe('[redacted]')
   })
 })
+
+type StreamPart =
+  Awaited<ReturnType<MockLanguageModelV4['doStream']>>['stream'] extends ReadableStream<infer P>
+    ? P
+    : never
 
 const parts = (model: LanguageModel, r = redactor(KEY)) => redactModel(model, r)
 
@@ -98,24 +151,112 @@ describe('redactModel', () => {
     expectNoKey(error)
   })
 
-  it('cleans what a server echoes in a successful reply', async () => {
-    const model = new MockLanguageModelV4({
-      doGenerate: async () => ({
-        content: [{ type: 'text', text: `you sent ${KEY}` }],
-        finishReason: { unified: 'stop', raw: 'stop' },
-        usage: {
-          inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
-          outputTokens: { total: 1, text: 1, reasoning: 0 },
+  const reply = {
+    content: [
+      { type: 'text' as const, text: 'x none test ollama: text, testing, sk-long-secret-key' },
+      { type: 'source' as const, sourceType: 'url' as const, id: 'x', url: 'https://ollama.test/' },
+    ],
+    finishReason: { unified: 'stop' as const, raw: 'test' },
+    usage: {
+      inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 },
+      outputTokens: { total: 1, text: 1, reasoning: 0 },
+    },
+    warnings: [],
+    request: { body: { none: 'test' } },
+    response: { id: 'ollama', headers: { x: 'x' }, body: { type: 'none' }, timestamp: new Date(5) },
+  }
+  const streamParts: StreamPart[] = [
+    { type: 'stream-start', warnings: [] },
+    { type: 'text-start', id: 'x' },
+    { type: 'text-delta', id: 'x', delta: 'x none test ollama ' },
+    { type: 'text-delta', id: 'x', delta: 'text testing sk-long-secret-key' },
+    { type: 'text-end', id: 'x' },
+    { type: 'raw', rawValue: { error: 'test' } },
+    { type: 'finish', finishReason: reply.finishReason, usage: reply.usage },
+  ]
+  const readAll = async (stream: ReadableStream) => {
+    const read: unknown[] = []
+    for await (const part of stream) read.push(part)
+    return read
+  }
+
+  it.each(['x', 'none', 'test', 'ollama', 'sk-long-secret-key'])(
+    'with the key "%s", successful replies pass through unchanged',
+    async (key) => {
+      const before = structuredClone({ reply, streamParts })
+      const streamResult = { request: { body: key }, response: { headers: { x: key } } }
+      const model = parts(
+        new MockLanguageModelV4({
+          doGenerate: async () => reply,
+          doStream: async () => ({
+            ...streamResult,
+            stream: new ReadableStream({
+              start(c) {
+                for (const part of streamParts) c.enqueue(part)
+                c.close()
+              },
+            }),
+          }),
+        }),
+        redactor(key),
+      ) as MockLanguageModelV4
+
+      expect(await model.doGenerate({ prompt: [] })).toBe(reply)
+      const { stream, ...rest } = await model.doStream({ prompt: [] })
+      expect(rest).toEqual(streamResult)
+      const read = await readAll(stream)
+      expect(read.every((part, i) => part === streamParts[i])).toBe(true)
+      expect(read).toHaveLength(streamParts.length)
+      expect({ reply, streamParts }).toEqual(before)
+
+      expect((await generateText({ model, prompt: 'p' })).text).toBe(
+        'x none test ollama: text, testing, sk-long-secret-key',
+      )
+      expect(await streamText({ model, prompt: 'p' }).text).toBe(
+        'x none test ollama text testing sk-long-secret-key',
+      )
+    },
+  )
+
+  it.each(['x', 'none', 'test', 'ollama'])(
+    'with the key "%s", an error still reads sensibly',
+    async (key) => {
+      const thrown = new APICallError({
+        message: `Incorrect API key provided: ${key}. Your latest text request to gpt-x matched nonexistent contests.`,
+        url: 'https://api.example.com/v1/chat',
+        requestBodyValues: {
+          model: 'llama',
+          messages: [{ role: 'user', content: 'a testing text' }],
         },
-        warnings: [],
-        response: { headers: { echo: KEY }, body: { echo: KEY }, timestamp: new Date(5) },
-      }),
-    })
-    const result = await generateText({ model: parts(model), prompt: 'p' })
-    expect(result.text).toBe('you sent [redacted]')
-    expect(result.response.timestamp).toEqual(new Date(5))
-    expectNoKey(result)
-  })
+        statusCode: 401,
+        responseHeaders: { 'content-type': 'application/json', 'x-request-id': 'abc' },
+        responseBody: `{"error":{"message":"bad key ${key}"}}`,
+        data: { error: { type: 'invalid_request_error', code: key } },
+      })
+      const model = new MockLanguageModelV4({ doGenerate: () => Promise.reject(thrown) })
+      const error = (await generateText({
+        model: parts(model, redactor(key)),
+        prompt: 'p',
+        maxRetries: 0,
+      }).catch((e: unknown) => e)) as APICallError
+      expect(APICallError.isInstance(error)).toBe(true)
+      expect(error.message).toBe(
+        'Incorrect API key provided: [redacted]. Your latest text request to gpt-x matched nonexistent contests.',
+      )
+      expect(error).toMatchObject({
+        name: 'AI_APICallError',
+        statusCode: 401,
+        url: 'https://api.example.com/v1/chat',
+        requestBodyValues: {
+          model: 'llama',
+          messages: [{ role: 'user', content: 'a testing text' }],
+        },
+        responseHeaders: { 'content-type': 'application/json', 'x-request-id': 'abc' },
+        responseBody: '{"error":{"message":"bad key [redacted]"}}',
+        data: { error: { type: 'invalid_request_error', code: key } },
+      })
+    },
+  )
 
   const streamOf = (stream: ReadableStream) =>
     new MockLanguageModelV4({ doStream: async () => ({ stream }) })

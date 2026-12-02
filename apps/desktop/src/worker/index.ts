@@ -1,7 +1,7 @@
 import type { MessagePortMain } from 'electron'
 import { workerModules } from '../modules.worker'
 import type { MainToWorker, WorkerInit, WorkerToMain } from '../shared/protocol'
-import { closeThenExit } from './closeThenExit'
+import { createExit } from './createExit'
 import { createMigrationResolver } from './migrations'
 import { createWorkerSession } from './session'
 
@@ -59,7 +59,7 @@ function run(init: WorkerInit, port: MessagePortMain): void {
     }
   }
 
-  const exit = () => closeThenExit(session.close, () => process.exit(0), log)
+  const exit = createExit(session.close, () => process.exit(0), log)
 
   port.on('message', (e) => void onMessage(e.data as MainToWorker))
   // Main is gone, so nobody can use this worker any more.

@@ -5,6 +5,7 @@ import Database from 'better-sqlite3'
 import { type BetterSQLite3Database, drizzle } from 'drizzle-orm/better-sqlite3'
 import * as sqliteVec from 'sqlite-vec'
 import { coreMigrationsFolder, migrateModule } from './migrate'
+import { coreProject } from './schema'
 
 export interface ProjectHandle {
   dir: string
@@ -16,6 +17,31 @@ export interface ProjectHandle {
 export interface ModuleMigrations {
   id: ModuleId | 'core'
   migrationsFolder: string
+}
+
+const DATABASE = 'project.sqlite'
+
+/**
+ * Whether the folder holds a project: a database with a project row. Changes nothing in the folder.
+ * Throws if there is a database file that cannot be read.
+ */
+export function hasProject(dir: string): boolean {
+  const file = path.join(dir, DATABASE)
+  if (!fs.existsSync(file)) return false
+  let sqlite: Database.Database | undefined
+  try {
+    // With a -wal file present, only a read-only connection leaves it as it is. Without one, only a
+    // normal connection removes its temporary files again.
+    sqlite = new Database(file, { readonly: fs.existsSync(`${file}-wal`), fileMustExist: true })
+    const table = sqlite
+      .prepare("select 1 from sqlite_master where type = 'table' and name = 'core_project'")
+      .get()
+    return table !== undefined && drizzle(sqlite).select().from(coreProject).get() !== undefined
+  } catch (e) {
+    throw new Error(`Cannot read ${file}: ${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    sqlite?.close()
+  }
 }
 
 /** In a packaged app the sqlite-vec file is unpacked beside `app.asar`; SQLite cannot read inside it. */
@@ -33,7 +59,7 @@ export function openProject(dir: string, modules: ModuleMigrations[]): ProjectHa
   fs.mkdirSync(path.join(dir, 'pdfs'), { recursive: true })
   fs.mkdirSync(path.join(dir, 'experiments'), { recursive: true })
 
-  const sqlite = new Database(path.join(dir, 'project.sqlite'))
+  const sqlite = new Database(path.join(dir, DATABASE))
   try {
     sqlite.pragma('journal_mode = WAL')
     sqlite.pragma('foreign_keys = ON')

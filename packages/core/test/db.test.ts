@@ -3,7 +3,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { unpackedPath } from '../src/db/open'
-import { ModuleMigrationError, openProject, type ProjectHandle } from '../src/index'
+import {
+  coreProject,
+  hasProject,
+  ModuleMigrationError,
+  openProject,
+  type ProjectHandle,
+} from '../src/index'
 
 const fixture = (name: string) => path.join(import.meta.dirname, 'fixtures', name)
 
@@ -117,5 +123,58 @@ describe('openProject', () => {
     // The failed open must not leave the database file locked or half-migrated.
     const h = open(dir, [])
     expect(tableNames(h)).not.toContain('wr_z')
+  })
+})
+
+describe('hasProject', () => {
+  const row = { id: 'prj', name: 'n', topic: '', venue: '', yearFrom: 1, yearTo: 2, createdAt: 3 }
+  const snapshot = (dir: string) =>
+    fs.readdirSync(dir).map((f) => {
+      const file = path.join(dir, f)
+      return [f, fs.statSync(file).isFile() ? fs.readFileSync(file).toString('base64') : '']
+    })
+
+  it('needs a database with a project row', () => {
+    const dir = tmp()
+    expect(hasProject(dir)).toBe(false)
+    expect(hasProject(path.join(dir, 'missing'))).toBe(false)
+    const h = open(dir, [])
+    expect(hasProject(dir)).toBe(false)
+    h.db.insert(coreProject).values(row).run()
+    expect(hasProject(dir)).toBe(true)
+    h.close()
+    expect(hasProject(dir)).toBe(true)
+  })
+
+  it('an empty database file is not a project', () => {
+    const dir = tmp()
+    fs.writeFileSync(path.join(dir, 'project.sqlite'), '')
+    expect(hasProject(dir)).toBe(false)
+  })
+
+  it('changes nothing in the folder, also after a crash', () => {
+    const dir = tmp()
+    const h = open(dir, [])
+    h.db.insert(coreProject).values(row).run()
+    const crashed = tmp()
+    fs.cpSync(dir, crashed, { recursive: true })
+    h.close()
+    const before = snapshot(dir)
+    expect(hasProject(dir)).toBe(true)
+    expect(snapshot(dir)).toEqual(before)
+
+    const data = (d: string) => snapshot(d).filter(([f]) => !f?.endsWith('-shm'))
+    const beforeCrashed = data(crashed)
+    expect(hasProject(crashed)).toBe(true)
+    expect(data(crashed)).toEqual(beforeCrashed)
+  })
+
+  it('says so when the file is not a database', () => {
+    const dir = tmp()
+    fs.writeFileSync(path.join(dir, 'project.sqlite'), 'something else entirely')
+    expect(() => hasProject(dir)).toThrow(/project\.sqlite.*not a database/)
+    expect(fs.readFileSync(path.join(dir, 'project.sqlite'), 'utf8')).toBe(
+      'something else entirely',
+    )
   })
 })
