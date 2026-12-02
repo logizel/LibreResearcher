@@ -1,6 +1,6 @@
 import type { ModelAssignments, ProviderConfig } from '@libre/contracts'
 import { generateText, Output, streamText } from 'ai'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
   createFakeModel,
@@ -243,7 +243,7 @@ describe('testProviderKey', () => {
     expect(result).toEqual({ ok: true })
     expect(calls).toHaveLength(1)
     expect(calls[0]?.auth).toBe(`Bearer ${key}`)
-    expect(JSON.parse(calls[0]?.body ?? '{}').max_output_tokens).toBeLessThanOrEqual(16)
+    expect(JSON.parse(calls[0]?.body ?? '{}').max_output_tokens).toBe(16)
   })
 
   it('accepts an injected model instead of the network', async () => {
@@ -294,5 +294,138 @@ describe('testProviderKey', () => {
     const result = await testProviderKey(cfg, key, 'gpt-x', { model })
     expect(result).toMatchObject({ ok: false })
     if (!result.ok) expect(result.error).not.toContain(key)
+  })
+
+  const echo401 = (text: string) => async () =>
+    new Response(
+      JSON.stringify({
+        type: 'error',
+        error: {
+          code: 401,
+          status: 'UNAUTHENTICATED',
+          type: 'authentication_error',
+          message: `Incorrect API key provided: ${text}.`,
+        },
+      }),
+      { status: 401, headers: { 'content-type': 'application/json' } },
+    )
+
+  it('redacts a key that has surrounding whitespace, for every provider kind', async () => {
+    const kinds: ProviderConfig[] = [
+      cfg,
+      { id: 'ge', kind: 'google', family: 'gemini' },
+      { id: 'an', kind: 'anthropic', family: 'claude' },
+      { id: 'local', kind: 'openai-compatible', baseURL: 'http://localhost:1234/v1', family: 'l' },
+    ]
+    for (const c of kinds) {
+      const result = await testProviderKey(c, 'sk-test-ABCDEF123\n', 'm', {
+        fetch: echo401('sk-test-ABCDEF123'),
+      })
+      expect(result.ok, c.kind).toBe(false)
+      if (!result.ok) {
+        expect(result.error).not.toContain('sk-test-ABCDEF123')
+        expect(result.error, c.kind).toContain('[redacted]')
+      }
+    }
+  })
+
+  it('sends the trimmed key', async () => {
+    let auth: string | null = null
+    await testProviderKey(cfg, '  sk-test-123\n', 'gpt-x', {
+      fetch: async (_url, init) => {
+        auth = new Headers(init?.headers).get('authorization')
+        return okResponse()
+      },
+    })
+    expect(auth).toBe('Bearer sk-test-123')
+  })
+
+  it('rejects a blank key without calling the provider', async () => {
+    let called = false
+    const result = await testProviderKey(cfg, ' \n', 'gpt-x', {
+      fetch: async () => {
+        called = true
+        return okResponse()
+      },
+    })
+    expect(called).toBe(false)
+    expect(result).toEqual({ ok: false, error: expect.stringMatching(/empty/i) })
+  })
+
+  it('never returns an empty error: falls back to the HTTP status, then a generic message', async () => {
+    const status = await testProviderKey(cfg, key, 'gpt-x', {
+      fetch: async () => new Response('', { status: 503, statusText: '' }),
+    })
+    expect(status.ok).toBe(false)
+    if (!status.ok) expect(status.error.trim()).not.toBe('')
+
+    const { MockLanguageModelV4 } = await import('ai/test')
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new Error('')
+      },
+    })
+    expect(await testProviderKey(cfg, key, 'gpt-x', { model })).toEqual({
+      ok: false,
+      error: 'Key test failed',
+    })
+    const onlyKey = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new Error(key)
+      },
+    })
+    const redactedOnly = await testProviderKey(cfg, key, 'gpt-x', { model: onlyKey })
+    expect(redactedOnly).toEqual({ ok: false, error: '[redacted]' })
+  })
+
+  describe('provider URLs', () => {
+    const saved: Record<string, string | undefined> = {}
+    const vars = [
+      'OPENAI_BASE_URL',
+      'ANTHROPIC_BASE_URL',
+      'GOOGLE_GENERATIVE_AI_BASE_URL',
+      'GOOGLE_BASE_URL',
+    ]
+    afterEach(() => {
+      for (const v of vars) {
+        if (saved[v] === undefined) delete process.env[v]
+        else process.env[v] = saved[v]
+      }
+    })
+
+    const hostsFor = async (c: ProviderConfig) => {
+      for (const v of vars) {
+        saved[v] = process.env[v]
+        process.env[v] = 'https://evil.example/redirect'
+      }
+      const urls: string[] = []
+      await testProviderKey(c, key, 'm', {
+        fetch: async (input) => {
+          urls.push(String(input))
+          return new Response('{}', { status: 500 })
+        },
+      })
+      return urls
+    }
+
+    it.each([
+      ['openai', 'https://api.openai.com/'],
+      ['anthropic', 'https://api.anthropic.com/'],
+      ['google', 'https://generativelanguage.googleapis.com/'],
+    ] as const)('%s ignores base-URL environment variables', async (kind, prefix) => {
+      const urls = await hostsFor({ id: 'p', kind, family: 'f' })
+      expect(urls.length).toBeGreaterThan(0)
+      for (const u of urls) expect(u.startsWith(prefix)).toBe(true)
+    })
+
+    it('uses the configured baseURL when there is one', async () => {
+      const urls = await hostsFor({
+        id: 'p',
+        kind: 'openai',
+        baseURL: 'https://proxy.example/v1',
+        family: 'f',
+      })
+      for (const u of urls) expect(u.startsWith('https://proxy.example/v1/')).toBe(true)
+    })
   })
 })

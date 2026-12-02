@@ -40,8 +40,23 @@ export const ApprovalResponseSchema = z.discriminatedUnion('decision', [
 ])
 export type ApprovalResponse = z.infer<typeof ApprovalResponseSchema>
 
-export const KeySetRequestSchema = z.object({ providerId: z.string(), key: z.string() })
+/** `allowWeak` is sent only after the researcher confirmed storing the key without real encryption. */
+export const KeySetRequestSchema = z.object({
+  providerId: z.string(),
+  key: z.string(),
+  allowWeak: z.boolean().optional(),
+})
 export type KeySetRequest = z.infer<typeof KeySetRequestSchema>
+
+/**
+ * `stored: false` with `warning: 'weak_backend'` means nothing was saved: the backend does not
+ * really encrypt, so the UI must ask the researcher and retry with `allowWeak: true`.
+ */
+export const KeySetResultSchema = z.object({
+  stored: z.boolean(),
+  warning: z.literal('weak_backend').optional(),
+})
+export type KeySetResult = z.infer<typeof KeySetResultSchema>
 
 export type KeyTestResult = { ok: boolean; error?: string }
 
@@ -61,7 +76,7 @@ export type IpcInvoke = {
   'jobs:cancel': (jobId: JobId) => Promise<void>
   'approvals:list': () => Promise<Approval[]>
   'approvals:respond': (res: ApprovalResponse) => Promise<void>
-  'keys:set': (req: KeySetRequest) => Promise<void>
+  'keys:set': (req: KeySetRequest) => Promise<KeySetResult>
   'keys:test': (providerId: string) => Promise<KeyTestResult>
   'keys:status': () => Promise<KeysStatus>
   'settings:get': () => Promise<Settings>

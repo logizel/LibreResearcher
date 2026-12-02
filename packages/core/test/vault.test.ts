@@ -8,7 +8,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createKeyVault,
   type KeyVaultCrypto,
@@ -36,7 +36,7 @@ beforeEach(() => {
 describe('createKeyVault', () => {
   it('round-trips a key and file never contains plaintext', () => {
     const vault = createKeyVault({ file, crypto: fakeCrypto() })
-    expect(vault.set('openai', 'sk-test-123')).toEqual({})
+    expect(vault.set('openai', 'sk-test-123')).toEqual({ stored: true })
     expect(vault.get('openai')).toBe('sk-test-123')
     const raw = readFileSync(file, 'utf8')
     expect(raw).not.toContain('sk-test-123')
@@ -47,8 +47,69 @@ describe('createKeyVault', () => {
 
   it('warns when backend is basic_text', () => {
     const vault = createKeyVault({ file, crypto: fakeCrypto({ backend: 'basic_text' }) })
-    expect(vault.set('openai', 'sk-test-123')).toEqual({ warning: 'weak_backend' })
+    expect(vault.set('openai', 'sk-test-123')).toEqual({ stored: false, warning: 'weak_backend' })
+    expect(vault.set('openai', 'sk-test-123', { allowWeak: false })).toEqual({
+      stored: false,
+      warning: 'weak_backend',
+    })
+    expect(existsSync(file)).toBe(false)
+    expect(vault.get('openai')).toBeNull()
     expect(vault.backend()).toBe('basic_text')
+    expect(vault.set('openai', 'sk-test-123', { allowWeak: true })).toEqual({
+      stored: true,
+      warning: 'weak_backend',
+    })
+    expect(vault.get('openai')).toBe('sk-test-123')
+  })
+
+  it('treats backend unknown as weak too', () => {
+    const vault = createKeyVault({ file, crypto: fakeCrypto({ backend: 'unknown' }) })
+    expect(vault.set('openai', 'sk-test-123')).toEqual({ stored: false, warning: 'weak_backend' })
+    expect(existsSync(file)).toBe(false)
+    expect(vault.set('openai', 'sk-test-123', { allowWeak: true })).toEqual({
+      stored: true,
+      warning: 'weak_backend',
+    })
+  })
+
+  it('a refused weak set does not encrypt or change an existing file', () => {
+    const strong = createKeyVault({ file, crypto: fakeCrypto() })
+    strong.set('openai', 'sk-old')
+    const before = readFileSync(file, 'utf8')
+    const encrypt = vi.fn((s: string) => Buffer.from(s))
+    const weak = createKeyVault({
+      file,
+      crypto: { ...fakeCrypto({ backend: 'basic_text' }), encrypt },
+    })
+    expect(weak.set('openai', 'sk-new')).toEqual({ stored: false, warning: 'weak_backend' })
+    expect(encrypt).not.toHaveBeenCalled()
+    expect(readFileSync(file, 'utf8')).toBe(before)
+  })
+
+  it('checks weakness before availability', () => {
+    const vault = createKeyVault({
+      file,
+      crypto: fakeCrypto({ available: false, backend: 'basic_text' }),
+    })
+    expect(vault.set('openai', 'sk-test-123')).toEqual({ stored: false, warning: 'weak_backend' })
+    // once the user confirms, an unavailable backend is still refused
+    expect(() => vault.set('openai', 'sk-test-123', { allowWeak: true })).toThrow(
+      VaultUnavailableError,
+    )
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('trims surrounding whitespace before storing', () => {
+    const vault = createKeyVault({ file, crypto: fakeCrypto() })
+    vault.set('openai', '  sk-test-123\n')
+    expect(vault.get('openai')).toBe('sk-test-123')
+  })
+
+  it('rejects an empty or all-whitespace key', () => {
+    const vault = createKeyVault({ file, crypto: fakeCrypto() })
+    expect(() => vault.set('openai', '')).toThrow(/empty/i)
+    expect(() => vault.set('openai', ' \n\t ')).toThrow(/empty/i)
+    expect(existsSync(file)).toBe(false)
   })
 
   it('refuses when encryption unavailable', () => {

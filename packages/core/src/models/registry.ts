@@ -40,19 +40,37 @@ export interface ModelRegistryOptions {
 
 const FAKE_REF: ModelRef = { providerId: 'fake', modelId: 'fake' }
 
+const DEFAULT_URLS = {
+  openai: 'https://api.openai.com/v1',
+  anthropic: 'https://api.anthropic.com/v1',
+  google: 'https://generativelanguage.googleapis.com/v1beta',
+}
+
 function buildModel(
   cfg: ProviderConfig,
   key: string,
   modelId: string,
   fetch?: typeof globalThis.fetch,
 ): LanguageModel {
+  // baseURL is always explicit: the SDKs would otherwise read OPENAI_BASE_URL and friends from the
+  // environment, which could send a researcher's key to another host.
   switch (cfg.kind) {
     case 'openai':
-      return createOpenAI({ apiKey: key, fetch })(modelId)
+      return createOpenAI({ apiKey: key, baseURL: cfg.baseURL ?? DEFAULT_URLS.openai, fetch })(
+        modelId,
+      )
     case 'anthropic':
-      return createAnthropic({ apiKey: key, fetch })(modelId)
+      return createAnthropic({
+        apiKey: key,
+        baseURL: cfg.baseURL ?? DEFAULT_URLS.anthropic,
+        fetch,
+      })(modelId)
     case 'google':
-      return createGoogleGenerativeAI({ apiKey: key, fetch })(modelId)
+      return createGoogleGenerativeAI({
+        apiKey: key,
+        baseURL: cfg.baseURL ?? DEFAULT_URLS.google,
+        fetch,
+      })(modelId)
     case 'openai-compatible': {
       if (!cfg.baseURL) throw new Error(`Provider "${cfg.id}" needs a baseURL`)
       return createOpenAICompatible({ baseURL: cfg.baseURL, name: cfg.id, apiKey: key, fetch })(
@@ -116,25 +134,35 @@ function redact(text: string, key: string): string {
   return out
 }
 
+/**
+ * OpenAI's Responses API rejects `max_output_tokens` below 16, so every provider gets 16.
+ */
+const TEST_MAX_OUTPUT_TOKENS = 16
+
 /** One tiny call to prove the key works ("Each key is tested with a small call when it's added"). */
 export async function testProviderKey(
   cfg: ProviderConfig,
-  key: string,
+  rawKey: string,
   modelId: string,
   opts: TestProviderKeyOptions = {},
 ): Promise<{ ok: true } | { ok: false; error: string }> {
+  // Providers echo the key they received, so redact the same trimmed value we send.
+  const key = rawKey.trim()
+  if (!key) return { ok: false, error: 'Key must not be empty' }
   try {
     const model = opts.model ?? buildModel(cfg, key, modelId, opts.fetch)
     await generateText({
       model,
       prompt: 'ping',
-      maxOutputTokens: 1,
+      maxOutputTokens: TEST_MAX_OUTPUT_TOKENS,
       maxRetries: 0,
       abortSignal: AbortSignal.timeout(30_000),
     })
     return { ok: true }
   } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
-    return { ok: false, error: redact(message, key) }
+    const message = redact(e instanceof Error ? e.message : String(e), key).trim()
+    if (message) return { ok: false, error: message }
+    const status = (e as { statusCode?: unknown } | null)?.statusCode
+    return { ok: false, error: typeof status === 'number' ? `HTTP ${status}` : 'Key test failed' }
   }
 }

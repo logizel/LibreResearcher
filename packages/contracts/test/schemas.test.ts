@@ -4,6 +4,8 @@ import {
   ApprovalSchema,
   ClaimSchema,
   EvidenceCellSchema,
+  KeySetRequestSchema,
+  KeySetResultSchema,
   PaperSchema,
   PassageSchema,
   PlannerInputSchema,
@@ -74,5 +76,26 @@ describe('schemas', () => {
     expect(
       ApprovalResponseSchema.safeParse({ id, decision: 'rejected', reason: 'no' }).success,
     ).toBe(true)
+  })
+})
+
+describe('key IPC schemas', () => {
+  it('KeySetRequest allowWeak is optional and must be a boolean', () => {
+    expect(KeySetRequestSchema.safeParse({ providerId: 'p', key: 'k' }).success).toBe(true)
+    expect(
+      KeySetRequestSchema.safeParse({ providerId: 'p', key: 'k', allowWeak: true }).success,
+    ).toBe(true)
+    expect(
+      KeySetRequestSchema.safeParse({ providerId: 'p', key: 'k', allowWeak: 'yes' }).success,
+    ).toBe(false)
+  })
+
+  it('KeySetResult needs stored and only allows the weak_backend warning', () => {
+    expect(KeySetResultSchema.safeParse({ stored: true }).success).toBe(true)
+    expect(KeySetResultSchema.safeParse({ stored: false, warning: 'weak_backend' }).success).toBe(
+      true,
+    )
+    expect(KeySetResultSchema.safeParse({ warning: 'weak_backend' }).success).toBe(false)
+    expect(KeySetResultSchema.safeParse({ stored: true, warning: 'other' }).success).toBe(false)
   })
 })

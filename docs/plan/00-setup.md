@@ -154,7 +154,7 @@ expect(checkBoundaries(relRoot)).toEqual([expect.stringContaining('feature-writi
   - `FeatureModule { id: ModuleId; tablePrefix: string; jobs: JobHandler<any>[]; tools?: (ctx: ToolContext) => ToolSet; providePorts?: (db) => Partial<Ports> }`
   - `FeatureUI { id: ModuleId; nav: { label: string; path: string }[]; routes: { path: string; Component: ComponentType }[] }`
 - `ipc.ts`:
-  - `IpcInvoke` map: `project:create`, `project:open`, `jobs:enqueue({module,type,input})`, `jobs:list`, `jobs:cancel`, `approvals:list`, `approvals:respond({id, decision: 'approved'|'edited'|'rejected', value?, reason?})`, `keys:set({providerId,key})`, `keys:test(providerId)`, `keys:status() → { providerId, stored: boolean }[] + backend`, `settings:get`, `settings:set`
+  - `IpcInvoke` map: `project:create`, `project:open`, `jobs:enqueue({module,type,input})`, `jobs:list`, `jobs:cancel`, `approvals:list`, `approvals:respond({id, decision: 'approved'|'edited'|'rejected', value?, reason?})`, `keys:set({providerId,key,allowWeak?}) → KeySetResult { stored: boolean; warning?: 'weak_backend' }`, `keys:test(providerId)`, `keys:status() → { providerId, stored: boolean }[] + backend`, `settings:get`, `settings:set`
   - `IpcEvents` map: `jobs:updated(Job)`, `jobs:progress({jobId,message,data})`, `approvals:created(Approval)`
 - `testing/`: `fixtures` (3 papers, 9 passages including one table passage and one `hiddenTextFlag: true`, 2 runs, 4 evidence cells) and `createFakePorts(overrides?): Ports`. Fake `searchPassages` does case-insensitive substring scoring and never returns hidden-text passages. Fake `searchPapers` filters fixture papers by title substring and year range. Fake `embed` returns deterministic 8-dimension vectors from a character hash, so equal texts get equal vectors.
 
@@ -263,9 +263,9 @@ expect(appRoutes.paper('pap_1' as PaperId, 'pas_2' as PassageId)).toBe('/literat
   - `ModelSettings = { providers: ProviderConfig[]; assignments: ModelAssignment[] }`
   - `forAgent(agentId)` returns one `{ ref, model }` per `ModelRef` (`ref` echoes the assignment; with `fake: true` it is `{ providerId: "fake", modelId: "fake" }`), built with the provider factory for `kind` (`createOpenAI`, `createAnthropic`, `createGoogleGenerativeAI`, `createOpenAICompatible({ baseURL, name: id })`). It throws `MissingKeyError { providerId }` if the key is absent and `UnassignedAgentError { agentId }` if there is no assignment. With `fake: true`, every agent gets `createFakeModel()`.
   - `createFakeModel(script?: string[]): LanguageModel`, built on the AI SDK's mock language model from `ai/test`. It returns the scripted responses in order, defaulting to `'fake response'`, and supports `generateObject` with JSON text.
-  - `testProviderKey(cfg: ProviderConfig, key: string, modelId: string): Promise<{ ok: true } | { ok: false; error: string }>`: one `generateText` with `maxOutputTokens: 1` (PDF: "Each key is tested with a small call when it's added").
+  - `testProviderKey(cfg: ProviderConfig, key: string, modelId: string): Promise<{ ok: true } | { ok: false; error: string }>`: one `generateText` with `maxOutputTokens: 16`, the smallest value OpenAI's Responses API accepts (PDF: "Each key is tested with a small call when it's added").
   - `createKeyVault(opts: { file: string; crypto: { isAvailable(): boolean; backend(): string; encrypt(s): Buffer; decrypt(b): string } }): KeyVault`
-  - `KeyVault { set(providerId, key): { warning?: 'weak_backend' }; get(providerId): string|null; delete(providerId): void; status(): { providerId; stored: boolean }[]; backend(): string }`
+  - `KeyVault { set(providerId, key, opts?: { allowWeak?: boolean }): KeySetResult; get(providerId): string|null; delete(providerId): void; status(): { providerId; stored: boolean }[]; backend(): string }`. On a weak backend, nothing is written unless `allowWeak` is true. `KeySetResult` comes from contracts.
   - The file stores base64 ciphertext only. `set` throws `VaultUnavailableError` when `isAvailable()` is false. Desktop passes Electron `safeStorage` (`getSelectedStorageBackend()` on Linux, otherwise `'os'`).
 
 - [ ] **Step 1: Write failing tests:**
@@ -276,7 +276,7 @@ expect(appRoutes.paper('pap_1' as PaperId, 'pas_2' as PassageId)).toBe('/literat
     - `fake registry returns scripted text via generateText`: `generateText({ model: forAgent('planner')[0].model, prompt: 'x' })`, then `.text === 'hello'`.
   - `vault.test.ts`:
     - `round-trips a key and file never contains plaintext`: read the file and expect it not to contain `sk-test-123`.
-    - `warns when backend is basic_text`: `set` returns `{ warning: 'weak_backend' }`.
+    - `warns when backend is basic_text`: without `allowWeak`, `set` returns `{ stored: false, warning: 'weak_backend' }` and writes nothing; with it, `{ stored: true, warning: 'weak_backend' }`.
     - `refuses when encryption unavailable`
     - `status lists providers without keys`
 - [ ] **Step 2:** Run `pnpm test packages/core`. Expected: the new tests FAIL.
@@ -380,7 +380,7 @@ Also add:
 - [ ] **Step 1: Write failing tests:**
   - `test/ipc.test.ts`: unit test the pure `createIpcRouter({ vault, settings, worker })` from `src/main/ipc.ts`.
     - `keys:status` returns no key material.
-    - `keys:set` returns the weak-backend warning through to the caller.
+    - `keys:set` returns the weak-backend warning through to the caller, and stores the key only after the user confirms (`allowWeak: true`).
     - Unknown channels are rejected.
   - `e2e/smoke.spec.ts` (Playwright `_electron.launch({ args: ['out/main/index.js'], env: { LR_FAKE_PORTS: '1', LR_FAKE_MODELS: '1', LR_E2E_PROJECT_DIR: tmp } })`):
     - The window title contains `LibreResearcher`.

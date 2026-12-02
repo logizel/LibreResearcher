@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { KeySetResult } from '@libre/contracts'
 
 /** The slice of Electron `safeStorage` the vault needs. Injected so core never imports Electron. */
 export interface KeyVaultCrypto {
@@ -11,7 +12,7 @@ export interface KeyVaultCrypto {
 }
 
 export interface KeyVault {
-  set(providerId: string, key: string): { warning?: 'weak_backend' }
+  set(providerId: string, key: string, opts?: { allowWeak?: boolean }): KeySetResult
   get(providerId: string): string | null
   delete(providerId: string): void
   /** Which providers have a key. Never decrypts and never returns key material. */
@@ -34,6 +35,9 @@ export class VaultCorruptError extends Error {
 }
 
 const VERSION = 1
+
+/** `basic_text` stores keys unencrypted; `unknown` gives no guarantee, so it counts as weak. */
+const isWeak = (backend: string) => backend === 'basic_text' || backend === 'unknown'
 
 /** Reads the vault file as providerId -> base64 ciphertext. A missing file is empty. */
 function load(file: string): Map<string, string> {
@@ -83,13 +87,17 @@ function save(file: string, entries: Map<string, string>): void {
 export function createKeyVault(opts: { file: string; crypto: KeyVaultCrypto }): KeyVault {
   const { file, crypto } = opts
   return {
-    set(providerId, key) {
+    set(providerId, key, setOpts) {
+      // Weakness first: on Linux, Electron may report "unavailable" for basic_text until the app opts in.
+      const weak = isWeak(crypto.backend())
+      if (weak && !setOpts?.allowWeak) return { stored: false, warning: 'weak_backend' }
       if (!crypto.isAvailable()) throw new VaultUnavailableError()
-      if (!key) throw new Error('Key must not be empty')
+      const trimmed = key.trim()
+      if (!trimmed) throw new Error('Key must not be empty')
       const entries = load(file)
-      entries.set(providerId, crypto.encrypt(key).toString('base64'))
+      entries.set(providerId, crypto.encrypt(trimmed).toString('base64'))
       save(file, entries)
-      return crypto.backend() === 'basic_text' ? { warning: 'weak_backend' } : {}
+      return weak ? { stored: true, warning: 'weak_backend' } : { stored: true }
     },
     get(providerId) {
       const cipher = load(file).get(providerId)
