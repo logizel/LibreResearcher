@@ -99,6 +99,7 @@ An optional member may become required later, in a PR that also has the owner's 
   ```
 
   If nothing changed it says "No schema changes, nothing to migrate".
+- **Do not replace a table in one step.** If you remove one table and add another in the same run, the tool asks whether you renamed it, and waits for a key. A script or AI assistant cannot answer. Add the new table and run the command. Then remove the old table and run it again.
 - Commit the new files in your package's `drizzle/` folder.
 - **Never edit a generated migration after it has been merged.** Projects on researchers' computers have already applied it. Make a new migration instead.
 - Each module tracks its migrations in its own table, `__drizzle_migrations_<module>`, so migrations from different people never share a journal file.
@@ -175,3 +176,7 @@ From the next PR on, the `ownership` check works for real. None of this has been
 ## Conflict drill log
 
 - 2026-12-02: three branches (one per area, each with a table, a generated migration, a job with a test, and a screen with a nav entry, only in its own package) merged with no conflicts. The branches were small and alike, so this is a sign and not a proof. A new project got all three tables, all three nav entries showed and all three jobs ran. A project made before the merge migrated and kept its data. One finding: the shared e2e found nav links by their text, so a label that contained another label broke it. That is fixed: it finds links by their address, so labels can be anything. The lockfile recipe above worked. A same-file contract conflict does happen (rule 6 above).
+- 2026-12-02, second drill (harder): three branches, P1 experiments, P2 literature and P3 writing. Each one deleted its demo and its demo table, added a table with migrations, a query, a screen that reads its own table through `feature:call`, and a job that starts a second job with `ctx.enqueue`. P2's branch also added a schema to contracts. **They merged with no conflicts.** On the merged code, the frozen install, lint, types, all 575 tests and the build passed. In the app, each screen showed its own row, ranked by the second job. A project made before the merge opened with the new tables, and its finished job was still listed.
+  - **One e2e test failed once** on the merged code ("the page is locked down", with the message "Execution context was destroyed"). It could not be made to fail again: 33 more runs on the merged code and 33 on the code before the merge all passed. The cause is not known. It is on P1's list.
+  - **Replacing a table in one step stops the migration tool with a question** ("created or renamed?"). Do it in two steps: see [Database migrations](#database-migrations).
+  - The branches were alike and touched only their own folders and contracts. All of it ran on one Linux computer.

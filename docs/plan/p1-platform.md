@@ -65,6 +65,7 @@ Known gaps from the setup. Check each against the code before you start, in case
 - [ ] **M1: `sharp` on Linux.** It prints a warning that it may not fit Electron's own libraries. Importing it works. Processing an image was not tried. Text embeddings do not need it.
 - [ ] **M1: PDF.js with JBIG2 images** (scanned papers) was not tried under our page rules. Text and JPEG 2000 work. Ask P2 for a scanned PDF.
 - [ ] **M1: heavy work in the worker.** Queries and jobs share one thread, so a long calculation (embeddings of a whole library) holds up every screen. Measure it, and move such work to its own thread or process if needed.
+- [ ] **M1: an e2e test that failed once.** "the page is locked down" failed 1 time in 34 runs on the second drill's merged code, and 0 times in 33 runs before the merge. Playwright's message ("Execution context was destroyed") also stands for any error it does not know, so the cause is not known. If it happens again in CI, find out what `app.evaluate` really got.
 - [ ] **M4: more Electron switches.** The packaged app still allows `RunAsNode`, `NODE_OPTIONS` and the inspector. Check what the updater needs, then switch off the rest in `electronFuses`.
 
 ## PDF components covered here
