@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { ApprovalIdSchema, type JobId, JobIdSchema } from './ids'
-import { ModuleIdSchema } from './module'
+import { type ModuleId, ModuleIdSchema } from './module'
 import { type Approval, type AuditEntry, type Job, ModelAssignmentsSchema } from './platform'
 import type { Project } from './project'
+import { AppSettingsSchema, SECRET_VAULT_PREFIX, type SecretId, SecretIdSchema } from './sources'
 
 export const ProjectCreateRequestSchema = z.object({
   /** Folder that will hold project.sqlite, pdfs/ and experiments/. */
@@ -31,6 +32,14 @@ export const EnqueueJobRequestSchema = z.object({
   input: z.unknown(),
 })
 export type EnqueueJobRequest = z.infer<typeof EnqueueJobRequestSchema>
+
+/** Calls a query of a feature module. See `FeatureModule.queries`. */
+export const FeatureCallRequestSchema = z.object({
+  module: ModuleIdSchema,
+  name: z.string(),
+  input: z.unknown().optional(),
+})
+export type FeatureCallRequest = z.infer<typeof FeatureCallRequestSchema>
 
 export const ApprovalResponseSchema = z.discriminatedUnion('decision', [
   z.object({
@@ -74,8 +83,32 @@ export type KeyTestResult = { ok: boolean; error?: string }
 /** `backend` is the safeStorage backend name; `basic_text` means keys are NOT encrypted. */
 export type KeysStatus = { keys: { providerId: string; stored: boolean }[]; backend: string }
 
-/** Settings are the providers plus per-agent model assignments. No API keys, ever. */
-export const SettingsSchema = ModelAssignmentsSchema
+/** Stores a source key, such as the CORE key. Same rules as `keys:set`. */
+export const SecretSetRequestSchema = z.object({
+  id: SecretIdSchema,
+  key: z.string(),
+  allowWeak: z.boolean().optional(),
+})
+export type SecretSetRequest = z.infer<typeof SecretSetRequestSchema>
+
+/** Which source keys are stored. Never the keys themselves. */
+export type SecretsStatus = { secrets: { id: SecretId; stored: boolean }[]; backend: string }
+
+/** Providers, models per agent, and `app` (everything else). No API keys, ever. */
+export const SettingsSchema = ModelAssignmentsSchema.safeExtend({
+  /** Left out by an older settings file. `settings:set` without it keeps what is stored. */
+  app: AppSettingsSchema.optional(),
+}).superRefine((settings, ctx) => {
+  settings.providers.forEach((p, i) => {
+    if (p.id.startsWith(SECRET_VAULT_PREFIX)) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['providers', i, 'id'],
+        message: `a provider name must not start with "${SECRET_VAULT_PREFIX}"`,
+      })
+    }
+  })
+})
 export type Settings = z.infer<typeof SettingsSchema>
 
 /** Renderer -> main requests. Key is the channel; value is the handler signature. */
@@ -95,21 +128,30 @@ export type IpcInvoke = {
   'approvals:respond': (res: ApprovalResponse) => Promise<void>
   /** The open project's audit log, oldest first. */
   'audit:list': () => Promise<AuditEntry[]>
+  /** Answers with whatever the query returned. Binary data arrives as `Uint8Array`. */
+  'feature:call': (req: FeatureCallRequest) => Promise<unknown>
   'keys:set': (req: KeySetRequest) => Promise<KeySetResult>
   'keys:test': (req: KeyTestRequest) => Promise<KeyTestResult>
   'keys:status': () => Promise<KeysStatus>
+  'secrets:set': (req: SecretSetRequest) => Promise<KeySetResult>
+  'secrets:delete': (id: SecretId) => Promise<void>
+  'secrets:status': () => Promise<SecretsStatus>
   'settings:get': () => Promise<Settings>
   'settings:set': (settings: Settings) => Promise<void>
 }
 
 /** Main -> renderer pushes. Key is the channel; value is the payload. */
 export type IpcEvents = {
+  /** Another project is open now, or none is. `reason` says why a project is no longer open. */
+  'project:changed': { project: Project | null; reason?: string }
   'jobs:updated': Job
   'jobs:progress': { jobId: JobId; message: string; data?: unknown }
   /** A new approval is waiting for the researcher. */
   'approvals:created': Approval
-  /** An approval was answered, or closed because its job was cancelled. */
+  /** An approval was answered, or closed because its job was cancelled or failed. */
   'approvals:updated': Approval
+  /** A module's data changed, so screens that show it should load it again. */
+  'data:changed': { module: ModuleId; topic?: string }
 }
 
 export type IpcInvokeChannel = keyof IpcInvoke
@@ -130,9 +172,13 @@ export const IpcRequestSchemas = {
   'approvals:list': NoArgument,
   'approvals:respond': ApprovalResponseSchema,
   'audit:list': NoArgument,
+  'feature:call': FeatureCallRequestSchema,
   'keys:set': KeySetRequestSchema,
   'keys:test': KeyTestRequestSchema,
   'keys:status': NoArgument,
+  'secrets:set': SecretSetRequestSchema,
+  'secrets:delete': SecretIdSchema,
+  'secrets:status': NoArgument,
   'settings:get': NoArgument,
   'settings:set': SettingsSchema,
 } satisfies Record<IpcInvokeChannel, z.ZodType>

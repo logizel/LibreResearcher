@@ -15,6 +15,19 @@ export const AgentIdSchema = z.enum([
 ])
 export type AgentId = z.infer<typeof AgentIdSchema>
 
+/** What the Settings screen calls each agent. */
+export const AGENT_LABELS: Record<AgentId, string> = {
+  planner: 'Planner',
+  research: 'Research',
+  screening: 'Screening',
+  gapFinder: 'Gap finder',
+  ideaDebate: 'Idea debate',
+  experiment: 'Experiment',
+  drafting: 'Drafting',
+  mockReviewer: 'Mock reviewers',
+  claimChecker: 'Claim checker',
+}
+
 export const ProviderConfigSchema = z.object({
   id: z.string(),
   kind: z.enum(['openai', 'anthropic', 'google', 'openai-compatible']),
@@ -99,6 +112,8 @@ export type JobStatus = z.infer<typeof JobStatusSchema>
 
 export const JobSchema = z.object({
   id: JobIdSchema,
+  /** The job that started this one, if a job did. */
+  parentJobId: JobIdSchema.nullish(),
   module: ModuleIdSchema,
   type: z.string(),
   status: JobStatusSchema,

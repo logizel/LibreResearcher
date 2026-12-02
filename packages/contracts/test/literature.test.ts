@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { paperDedupKey } from '../src'
+import { EvidenceCellSchema, PaperSchema, PassageSchema, paperDedupKey } from '../src'
+import { fixtures } from '../src/testing'
 
 const base = { title: 'X', year: 2020, authors: ['A B'] }
 
@@ -40,5 +41,19 @@ describe('paperDedupKey', () => {
 
   it('handles a paper with no authors', () => {
     expect(paperDedupKey({ title: 'Solo', year: 2021, authors: [] })).toBe('tyfa:solo|2021|')
+  })
+})
+
+describe('literature schemas', () => {
+  it('fixtures conform', () => {
+    for (const p of fixtures.papers) expect(PaperSchema.parse(p)).toEqual(p)
+    for (const p of fixtures.passages) expect(PassageSchema.parse(p)).toEqual(p)
+    for (const c of fixtures.evidence) expect(EvidenceCellSchema.parse(c)).toEqual(c)
+  })
+
+  it('Passage bbox must be four numbers or null', () => {
+    const p = fixtures.passages[0]
+    expect(PassageSchema.safeParse({ ...p, bbox: [1, 2, 3] }).success).toBe(false)
+    expect(PassageSchema.safeParse({ ...p, bbox: null }).success).toBe(true)
   })
 })

@@ -1,4 +1,5 @@
 import type { Run } from './experiments'
+import type { Gap } from './ideas'
 import type { PaperId, PassageId, RunId } from './ids'
 import type { EvidenceCell, Paper, Passage, PassageHit } from './literature'
 
@@ -28,6 +29,13 @@ export interface RunsPort {
   listRuns(): Promise<Run[]>
 }
 
+/** Provided by ideas, used by writing and experiments. */
+export interface IdeasPort {
+  /** The gap the researcher chose, or null while none is chosen. */
+  getChosenGap(): Promise<Gap | null>
+  listGaps(): Promise<Gap[]>
+}
+
 /** Provided by literature, used by the idea debate's novelty checker. */
 export interface SearchPort {
   searchPapers(q: {
@@ -50,7 +58,20 @@ export type Ports = {
   runs: RunsPort
   search: SearchPort
   embed: EmbedPort
+  ideas: IdeasPort
 }
+
+const portNames: Record<keyof Ports, true> = {
+  passages: true,
+  papers: true,
+  evidence: true,
+  runs: true,
+  search: true,
+  embed: true,
+  ideas: true,
+}
+/** Every port, for code that wires them. */
+export const PORT_NAMES = Object.keys(portNames) as (keyof Ports)[]
 
 /** Thrown when code uses a port that no module provided. */
 export class PortUnavailableError extends Error {

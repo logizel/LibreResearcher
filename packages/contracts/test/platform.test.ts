@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ModelAssignmentsSchema } from '../src'
+import { ApprovalSchema, ModelAssignmentsSchema } from '../src'
 
 const providers = [
   { id: 'oa', kind: 'openai', family: 'gpt' },
@@ -89,5 +89,22 @@ describe('ModelAssignmentsSchema', () => {
       assignments: [{ agentId: 'planner', models: [{ providerId: 'missing', modelId: 'a' }] }],
     }
     expect(ModelAssignmentsSchema.safeParse(cfg).success).toBe(false)
+  })
+})
+
+describe('ApprovalSchema', () => {
+  it('accepts unknown payloads', () => {
+    const a = {
+      id: 'apr_00000000-0000-4000-8000-000000000001',
+      jobId: 'job_00000000-0000-4000-8000-000000000001',
+      key: 'plan',
+      kind: 'plan',
+      payload: { anything: 1 },
+      status: 'pending',
+      response: null,
+      createdAt: 1,
+      respondedAt: null,
+    }
+    expect(ApprovalSchema.safeParse(a).success).toBe(true)
   })
 })

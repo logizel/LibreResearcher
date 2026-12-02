@@ -1,35 +1,22 @@
 import { describe, expect, it } from 'vitest'
 import {
-  type IpcInvoke,
+  ApprovalResponseSchema,
+  EVENT_CHANNELS,
+  INVOKE_CHANNELS,
   IpcRequestSchemas,
+  KeySetRequestSchema,
+  KeySetResultSchema,
   KeyTestRequestSchema,
   newId,
   ProjectPickDirResultSchema,
   RecentProjectSchema,
 } from '../src'
 
-const CHANNELS = [
-  'project:create',
-  'project:open',
-  'project:pickDir',
-  'project:recent',
-  'project:current',
-  'jobs:enqueue',
-  'jobs:list',
-  'jobs:cancel',
-  'approvals:list',
-  'approvals:respond',
-  'audit:list',
-  'keys:set',
-  'keys:test',
-  'keys:status',
-  'settings:get',
-  'settings:set',
-] satisfies (keyof IpcInvoke)[]
-
 describe('IpcRequestSchemas', () => {
-  it('has one request schema per channel', () => {
-    expect(Object.keys(IpcRequestSchemas).sort()).toEqual([...CHANNELS].sort())
+  it('every channel is in the plain list and has a request schema', () => {
+    expect([...INVOKE_CHANNELS].sort()).toEqual(Object.keys(IpcRequestSchemas).sort())
+    expect(INVOKE_CHANNELS).toEqual(expect.arrayContaining(['project:open', 'feature:call']))
+    expect(EVENT_CHANNELS).toEqual(expect.arrayContaining(['jobs:updated', 'data:changed']))
   })
 
   it.each([
@@ -40,6 +27,7 @@ describe('IpcRequestSchemas', () => {
     'approvals:list',
     'audit:list',
     'keys:status',
+    'secrets:status',
     'settings:get',
   ] as const)('%s takes no argument', (channel) => {
     expect(IpcRequestSchemas[channel].safeParse(undefined).success).toBe(true)
@@ -50,6 +38,20 @@ describe('IpcRequestSchemas', () => {
     expect(IpcRequestSchemas['project:open'].safeParse({ dir: 3 }).success).toBe(false)
     expect(IpcRequestSchemas['jobs:cancel'].safeParse(newId('job')).success).toBe(true)
     expect(IpcRequestSchemas['jobs:cancel'].safeParse('nope').success).toBe(false)
+  })
+
+  it('feature:call needs a known module; the input may be left out', () => {
+    const parse = (v: unknown) => IpcRequestSchemas['feature:call'].safeParse(v).success
+    expect(parse({ module: 'ideas', name: 'list' })).toBe(true)
+    expect(parse({ module: 'ideas', name: 'list', input: { a: 1 } })).toBe(true)
+    expect(parse({ module: 'nope', name: 'list' })).toBe(false)
+    expect(parse({ module: 'ideas' })).toBe(false)
+  })
+
+  it('secrets:set accepts only the known source keys', () => {
+    const parse = (v: unknown) => IpcRequestSchemas['secrets:set'].safeParse(v).success
+    expect(parse({ id: 'core', key: 'k' })).toBe(true)
+    expect(parse({ id: 'my-openai', key: 'k' })).toBe(false)
   })
 })
 
@@ -68,5 +70,34 @@ describe('R9 schemas', () => {
   it('picking a folder gives a path, or null when cancelled', () => {
     expect(ProjectPickDirResultSchema.parse('/a')).toBe('/a')
     expect(ProjectPickDirResultSchema.parse(null)).toBeNull()
+  })
+})
+
+describe('ApprovalResponse', () => {
+  it('requires a value only for edits', () => {
+    const id = 'apr_00000000-0000-4000-8000-000000000001'
+    const parse = (v: object) => ApprovalResponseSchema.safeParse({ id, ...v }).success
+    expect(parse({ decision: 'edited' })).toBe(false)
+    expect(parse({ decision: 'edited', value: { a: 1 } })).toBe(true)
+    expect(parse({ decision: 'approved' })).toBe(true)
+    expect(parse({ decision: 'rejected', reason: 'no' })).toBe(true)
+  })
+})
+
+describe('key schemas', () => {
+  it('KeySetRequest allowWeak is optional and must be a boolean', () => {
+    const parse = (v: object) =>
+      KeySetRequestSchema.safeParse({ providerId: 'p', key: 'k', ...v }).success
+    expect(parse({})).toBe(true)
+    expect(parse({ allowWeak: true })).toBe(true)
+    expect(parse({ allowWeak: 'yes' })).toBe(false)
+  })
+
+  it('KeySetResult needs stored and only allows the weak_backend warning', () => {
+    const parse = (v: object) => KeySetResultSchema.safeParse(v).success
+    expect(parse({ stored: true })).toBe(true)
+    expect(parse({ stored: false, warning: 'weak_backend' })).toBe(true)
+    expect(parse({ warning: 'weak_backend' })).toBe(false)
+    expect(parse({ stored: true, warning: 'other' })).toBe(false)
   })
 })

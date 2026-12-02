@@ -1,5 +1,7 @@
 import {
   type EvidenceCell,
+  type Gap,
+  GapIdSchema,
   type Paper,
   PaperIdSchema,
   type Passage,
@@ -16,6 +18,9 @@ const passageId = (n: number) =>
   PassageIdSchema.parse(`pas_00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
 const runId = (n: number) =>
   RunIdSchema.parse(`run_00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
+
+const gapId = (n: number) =>
+  GapIdSchema.parse(`gap_00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
 
 const papers: Paper[] = [
   {
@@ -206,4 +211,22 @@ const decisions: ScreeningDecision[] = [
   { paperId: paperId(3), decision: 'exclude', reason: 'Off topic', by: 'researcher' },
 ]
 
-export const fixtures = { papers, passages, runs, evidence, decisions }
+/** The first one is the gap the researcher chose. */
+const gaps: Gap[] = [
+  {
+    id: gapId(1),
+    kind: 'unexplored_future_work',
+    description: 'Nobody studied scaling laws when training data is limited.',
+    evidence: [passageId(9)],
+    proposedBy: { providerId: 'fake', modelId: 'fake' },
+  },
+  {
+    id: gapId(2),
+    kind: 'empty_cell',
+    description: 'No included paper reports a dataset for BERT.',
+    evidence: [passageId(5)],
+    proposedBy: { providerId: 'fake', modelId: 'fake' },
+  },
+]
+
+export const fixtures = { papers, passages, runs, evidence, decisions, gaps }
