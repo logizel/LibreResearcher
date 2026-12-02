@@ -1,0 +1,113 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createTickPump } from '../src/worker/pump'
+
+/** A tick that only finishes when told to. */
+function manualTicks() {
+  const waiting: (() => void)[] = []
+  let running = 0
+  let maxRunning = 0
+  let started = 0
+  return {
+    tick: () => {
+      started++
+      running++
+      maxRunning = Math.max(maxRunning, running)
+      return new Promise<void>((resolve) => {
+        waiting.push(() => {
+          running--
+          resolve()
+        })
+      })
+    },
+    finish: async () => {
+      waiting.shift()?.()
+      await new Promise((r) => setTimeout(r, 0))
+    },
+    stats: () => ({ started, maxRunning }),
+  }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 0))
+
+describe('tick pump', () => {
+  it('runs one tick at a time', async () => {
+    const ticks = manualTicks()
+    const pump = createTickPump({ tick: ticks.tick, onError: () => {} })
+    pump.wake()
+    pump.wake()
+    pump.wake()
+    await settle()
+    expect(ticks.stats()).toEqual({ started: 1, maxRunning: 1 })
+    await ticks.finish()
+    expect(ticks.stats()).toEqual({ started: 2, maxRunning: 1 })
+    await ticks.finish()
+    await pump.idle()
+    expect(ticks.stats()).toEqual({ started: 2, maxRunning: 1 })
+  })
+
+  it('does not lose a wake-up that arrives during a tick', async () => {
+    const ticks = manualTicks()
+    const pump = createTickPump({ tick: ticks.tick, onError: () => {} })
+    pump.wake()
+    await settle()
+    pump.wake()
+    await ticks.finish()
+    expect(ticks.stats().started).toBe(2)
+    await ticks.finish()
+    await pump.idle()
+  })
+
+  it('does not lose a wake-up that arrives in the same turn a tick ends', async () => {
+    let started = 0
+    const pump = createTickPump({
+      tick: async () => {
+        started++
+      },
+      onError: () => {},
+    })
+    pump.wake()
+    const first = pump.idle()
+    void first.then(() => pump.wake())
+    await first
+    await settle()
+    expect(started).toBe(2)
+  })
+
+  it('waits for `before` (key prefetch) ahead of every tick', async () => {
+    const order: string[] = []
+    const pump = createTickPump({
+      before: async () => {
+        await settle()
+        order.push('before')
+      },
+      tick: async () => {
+        order.push('tick')
+      },
+      onError: () => {},
+    })
+    pump.wake()
+    await pump.idle()
+    expect(order).toEqual(['before', 'tick'])
+  })
+
+  it('reports an error and keeps working', async () => {
+    const onError = vi.fn()
+    const tick = vi.fn().mockRejectedValueOnce(new Error('boom')).mockResolvedValue(undefined)
+    const pump = createTickPump({ tick, onError })
+    pump.wake()
+    await pump.idle()
+    expect(onError).toHaveBeenCalledOnce()
+    pump.wake()
+    await pump.idle()
+    expect(tick).toHaveBeenCalledTimes(2)
+  })
+
+  it('does nothing after stop', async () => {
+    const tick = vi.fn(async () => {})
+    const pump = createTickPump({ tick, onError: () => {} })
+    pump.stop()
+    pump.wake()
+    await pump.idle()
+    expect(tick).not.toHaveBeenCalled()
+  })
+})

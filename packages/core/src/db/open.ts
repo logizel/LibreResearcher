@@ -18,10 +18,16 @@ export interface ModuleMigrations {
   migrationsFolder: string
 }
 
+/** In a packaged app the sqlite-vec file is unpacked beside `app.asar`; SQLite cannot read inside it. */
+export function unpackedPath(file: string): string {
+  return file.replace(/app\.asar(?=[\\/])/, 'app.asar.unpacked')
+}
+
 /**
  * Opens (creating if needed) the project in `dir`: `project.sqlite`, `pdfs/` and `experiments/`.
- * Migrates `core` first, then each module in the given order. If any migration fails the database
- * is closed and a `ModuleMigrationError` naming the module is thrown.
+ * Migrates `core` first, then each module in the given order. The `core` entry says where core's
+ * migrations are; without one, this package's own folder is used (wrong once core is bundled). If any
+ * migration fails the database is closed and a `ModuleMigrationError` naming the module is thrown.
  */
 export function openProject(dir: string, modules: ModuleMigrations[]): ProjectHandle {
   fs.mkdirSync(path.join(dir, 'pdfs'), { recursive: true })
@@ -31,11 +37,12 @@ export function openProject(dir: string, modules: ModuleMigrations[]): ProjectHa
   try {
     sqlite.pragma('journal_mode = WAL')
     sqlite.pragma('foreign_keys = ON')
-    sqliteVec.load(sqlite)
+    sqlite.loadExtension(unpackedPath(sqliteVec.getLoadablePath()))
 
     const db = drizzle(sqlite)
-    migrateModule(db, 'core', coreMigrationsFolder)
-    for (const m of modules) migrateModule(db, m.id, m.migrationsFolder)
+    const core = modules.find((m) => m.id === 'core')
+    migrateModule(db, 'core', core?.migrationsFolder ?? coreMigrationsFolder)
+    for (const m of modules) if (m !== core) migrateModule(db, m.id, m.migrationsFolder)
 
     return { dir, sqlite, db, close: () => sqlite.close() }
   } catch (e) {

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { unpackedPath } from '../src/db/open'
 import { ModuleMigrationError, openProject, type ProjectHandle } from '../src/index'
 
 const fixture = (name: string) => path.join(import.meta.dirname, 'fixtures', name)
@@ -52,6 +53,21 @@ describe('openProject', () => {
     const h = open(tmp(), [])
     const row = h.sqlite.prepare('select vec_version() as v').get() as { v: unknown }
     expect(typeof row.v).toBe('string')
+  })
+
+  it('uses the core migrations folder it is given instead of its own', () => {
+    const h = open(tmp(), [{ id: 'core', migrationsFolder: fixture('mod-a') }])
+    expect(tableNames(h)).not.toContain('core_project')
+  })
+
+  it('looks for the sqlite-vec file next to app.asar, where native code can read it', () => {
+    expect(unpackedPath('/opt/app.asar/node_modules/sqlite-vec-linux-x64/vec0.so')).toBe(
+      '/opt/app.asar.unpacked/node_modules/sqlite-vec-linux-x64/vec0.so',
+    )
+    expect(unpackedPath('C:\\app.asar\\vec0.dll')).toBe('C:\\app.asar.unpacked\\vec0.dll')
+    for (const p of ['/repo/node_modules/vec0.so', '/opt/app.asar.unpacked/vec0.so']) {
+      expect(unpackedPath(p)).toBe(p)
+    }
   })
 
   it('migrates each module with its own tracking table', () => {

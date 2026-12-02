@@ -1,0 +1,35 @@
+appId: org.libreresearcher.app
+productName: LibreResearcher
+executableName: libreresearcher
+directories:
+  output: release
+files:
+  - out/**
+  - package.json
+# Each module's SQL migrations. `resolveMigrations` reads them from resources/migrations/<id>.
+extraResources:
+  - from: ../../packages/core/drizzle
+    to: migrations/core
+  - from: ../../packages/feature-literature/drizzle
+    to: migrations/literature
+  - from: ../../packages/feature-ideas/drizzle
+    to: migrations/ideas
+  - from: ../../packages/feature-writing/drizzle
+    to: migrations/writing
+  - from: ../../packages/feature-experiments/drizzle
+    to: migrations/experiments
+# Native files cannot be loaded from inside app.asar.
+asarUnpack:
+  - '**/node_modules/{better-sqlite3,sqlite-vec*}/**'
+# The root postinstall already builds native modules for Electron.
+npmRebuild: false
+win:
+  target: nsis
+mac:
+  target: dmg
+linux:
+  category: Education
+  target:
+    - AppImage
+    - deb
+publish: github

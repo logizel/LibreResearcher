@@ -1,0 +1,75 @@
+import type { MessagePortMain } from 'electron'
+import { workerModules } from '../modules.worker'
+import type { MainToWorker, WorkerInit, WorkerToMain } from '../shared/protocol'
+import { createMigrationResolver } from './migrations'
+import { createWorkerSession } from './session'
+
+// Runs in an Electron utility process. Says it is ready, then gets its settings and a private port.
+
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+function run(init: WorkerInit, port: MessagePortMain): void {
+  const send = (message: WorkerToMain) => port.postMessage(message)
+  const waitingForKey = new Map<
+    number,
+    { resolve(key: string | null): void; reject(e: Error): void }
+  >()
+  let nextId = 1
+
+  const session = createWorkerSession({
+    modules: workerModules,
+    migrationsFor: createMigrationResolver(init),
+    fakePorts: init.fakePorts,
+    fakeModels: init.fakeModels,
+    requestKey: (providerId) =>
+      new Promise((resolve, reject) => {
+        const id = nextId++
+        waitingForKey.set(id, { resolve, reject })
+        send({ kind: 'getKey', id, providerId })
+      }),
+    emit: (channel, payload) => send({ kind: 'event', channel, payload } as WorkerToMain),
+    log: (message) => console.error(`[worker] ${message}`),
+  })
+
+  async function onMessage(message: MainToWorker): Promise<void> {
+    switch (message.kind) {
+      case 'request': {
+        const { id } = message
+        try {
+          const value = await session.handle(message.channel, message.arg as never)
+          send({ kind: 'response', id, ok: true, value })
+        } catch (e) {
+          send({ kind: 'response', id, ok: false, error: messageOf(e) })
+        }
+        return
+      }
+      case 'configure':
+        return session.configure(message.settings)
+      case 'key': {
+        const waiting = waitingForKey.get(message.id)
+        waitingForKey.delete(message.id)
+        if (message.error === undefined) waiting?.resolve(message.key)
+        else waiting?.reject(new Error(message.error))
+        return
+      }
+      case 'close':
+        return exit()
+    }
+  }
+
+  function exit(): never {
+    session.close()
+    process.exit(0)
+  }
+
+  port.on('message', (e) => void onMessage(e.data as MainToWorker))
+  // Main is gone, so nobody can use this worker any more.
+  port.on('close', exit)
+  port.start()
+}
+
+process.parentPort.once('message', (e) => {
+  const port = e.ports[0]
+  if (port) run(e.data as WorkerInit, port)
+})
+process.parentPort.postMessage('ready')

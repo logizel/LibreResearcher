@@ -1,0 +1,100 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createDesktopVault, type SafeStorageLike } from '../src/main/vault'
+
+const tmpDirs: string[] = []
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+})
+
+/** Behaves like Electron on Linux: without a keyring nothing works until plain text is allowed. */
+function linuxSafeStorage(backend: string) {
+  let plainText = false
+  const usable = () => backend !== 'basic_text' || plainText
+  const storage = {
+    isEncryptionAvailable: () => usable(),
+    getSelectedStorageBackend: () => backend,
+    setUsePlainTextEncryption: vi.fn((on: boolean) => {
+      plainText = on
+    }),
+    encryptString: (s: string) => {
+      if (!usable()) throw new Error('not available')
+      return Buffer.from(`v10${s}`)
+    },
+    decryptString: (b: Buffer) => {
+      if (!usable()) throw new Error('not available')
+      return b.toString().slice(3)
+    },
+  }
+  return storage satisfies SafeStorageLike
+}
+
+const vaultFile = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libre-vault-'))
+  tmpDirs.push(dir)
+  return path.join(dir, 'keys.json')
+}
+
+describe('desktop key vault on Linux without a keyring', () => {
+  it('never enables plain text storage before the researcher agreed', () => {
+    const storage = linuxSafeStorage('basic_text')
+    const vault = createDesktopVault({ file: vaultFile(), safeStorage: storage, platform: 'linux' })
+    expect(vault.backend()).toBe('basic_text')
+    expect(vault.set('oa', 'k')).toEqual({ stored: false, warning: 'weak_backend' })
+    expect(vault.get('oa')).toBeNull()
+    vault.status()
+    expect(storage.setUsePlainTextEncryption).not.toHaveBeenCalled()
+  })
+
+  it('stores after the confirmation, and reads it back after a restart', () => {
+    const file = vaultFile()
+    const first = linuxSafeStorage('basic_text')
+    const vault = createDesktopVault({ file, safeStorage: first, platform: 'linux' })
+    expect(vault.set('oa', 'k', { allowWeak: true })).toMatchObject({ stored: true })
+    expect(first.setUsePlainTextEncryption).toHaveBeenCalledWith(true)
+
+    const second = linuxSafeStorage('basic_text')
+    const restarted = createDesktopVault({ file, safeStorage: second, platform: 'linux' })
+    expect(restarted.get('oa')).toBe('k')
+  })
+
+  it('a later key still needs its own confirmation', () => {
+    const storage = linuxSafeStorage('basic_text')
+    const vault = createDesktopVault({ file: vaultFile(), safeStorage: storage, platform: 'linux' })
+    vault.set('oa', 'k', { allowWeak: true })
+    expect(vault.set('an', 'k2')).toEqual({ stored: false, warning: 'weak_backend' })
+    expect(vault.status()).toEqual([{ providerId: 'oa', stored: true }])
+  })
+})
+
+describe('desktop key vault with a real keyring', () => {
+  it('never touches the plain text switch', () => {
+    const storage = linuxSafeStorage('gnome_libsecret')
+    const vault = createDesktopVault({ file: vaultFile(), safeStorage: storage, platform: 'linux' })
+    expect(vault.set('oa', 'k', { allowWeak: true })).toEqual({ stored: true })
+    expect(vault.get('oa')).toBe('k')
+    expect(storage.setUsePlainTextEncryption).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['darwin', 'keychain'],
+    ['win32', 'dpapi'],
+  ] as const)('%s reports %s and does not call the Linux-only backend API', (platform, name) => {
+    const storage = linuxSafeStorage('basic_text')
+    storage.setUsePlainTextEncryption(true)
+    const vault = createDesktopVault({
+      file: vaultFile(),
+      safeStorage: {
+        ...storage,
+        getSelectedStorageBackend: () => {
+          throw new Error('Linux only')
+        },
+      },
+      platform,
+    })
+    expect(vault.backend()).toBe(name)
+    expect(vault.set('oa', 'k')).toEqual({ stored: true })
+  })
+})

@@ -11,3 +11,5 @@ allowBuilds:
   # run, which keeps `pnpm install` exiting 0. P2 revisits this when real embeddings are wired.
   onnxruntime-node: false
   protobufjs: false
+  # Pulled in by electron-builder for the Squirrel.Windows target, which we do not build (nsis only).
+  electron-winstaller: false

@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { ApprovalIdSchema, type JobId } from './ids'
+import { ApprovalIdSchema, type JobId, JobIdSchema } from './ids'
 import { ModuleIdSchema } from './module'
-import { type Approval, type Job, ModelAssignmentsSchema } from './platform'
+import { type Approval, type AuditEntry, type Job, ModelAssignmentsSchema } from './platform'
 import type { Project } from './project'
 
 export const ProjectCreateRequestSchema = z.object({
@@ -17,6 +17,13 @@ export type ProjectCreateRequest = z.infer<typeof ProjectCreateRequestSchema>
 
 export const ProjectOpenRequestSchema = z.object({ dir: z.string() })
 export type ProjectOpenRequest = z.infer<typeof ProjectOpenRequestSchema>
+
+/** The folder the researcher picked, or null if they closed the dialog. */
+export const ProjectPickDirResultSchema = z.string().nullable()
+export type ProjectPickDirResult = z.infer<typeof ProjectPickDirResultSchema>
+
+export const RecentProjectSchema = z.object({ dir: z.string(), name: z.string() })
+export type RecentProject = z.infer<typeof RecentProjectSchema>
 
 export const EnqueueJobRequestSchema = z.object({
   module: ModuleIdSchema,
@@ -58,6 +65,10 @@ export const KeySetResultSchema = z.object({
 })
 export type KeySetResult = z.infer<typeof KeySetResultSchema>
 
+/** Testing a key makes one tiny call, so it needs a model to call. */
+export const KeyTestRequestSchema = z.object({ providerId: z.string(), modelId: z.string() })
+export type KeyTestRequest = z.infer<typeof KeyTestRequestSchema>
+
 export type KeyTestResult = { ok: boolean; error?: string }
 
 /** `backend` is the safeStorage backend name; `basic_text` means keys are NOT encrypted. */
@@ -71,13 +82,21 @@ export type Settings = z.infer<typeof SettingsSchema>
 export type IpcInvoke = {
   'project:create': (req: ProjectCreateRequest) => Promise<Project>
   'project:open': (req: ProjectOpenRequest) => Promise<Project>
+  /** Opens the native folder dialog. */
+  'project:pickDir': () => Promise<ProjectPickDirResult>
+  /** Most recently opened first. */
+  'project:recent': () => Promise<RecentProject[]>
+  /** The open project, or null if none is open. */
+  'project:current': () => Promise<Project | null>
   'jobs:enqueue': (req: EnqueueJobRequest) => Promise<Job>
   'jobs:list': () => Promise<Job[]>
   'jobs:cancel': (jobId: JobId) => Promise<void>
   'approvals:list': () => Promise<Approval[]>
   'approvals:respond': (res: ApprovalResponse) => Promise<void>
+  /** The open project's audit log, oldest first. */
+  'audit:list': () => Promise<AuditEntry[]>
   'keys:set': (req: KeySetRequest) => Promise<KeySetResult>
-  'keys:test': (providerId: string) => Promise<KeyTestResult>
+  'keys:test': (req: KeyTestRequest) => Promise<KeyTestResult>
   'keys:status': () => Promise<KeysStatus>
   'settings:get': () => Promise<Settings>
   'settings:set': (settings: Settings) => Promise<void>
@@ -87,8 +106,33 @@ export type IpcInvoke = {
 export type IpcEvents = {
   'jobs:updated': Job
   'jobs:progress': { jobId: JobId; message: string; data?: unknown }
+  /** A new approval is waiting for the researcher. */
   'approvals:created': Approval
+  /** An approval was answered, or closed because its job was cancelled. */
+  'approvals:updated': Approval
 }
 
 export type IpcInvokeChannel = keyof IpcInvoke
 export type IpcEventChannel = keyof IpcEvents
+
+const NoArgument = z.undefined()
+
+/** Validates each request in main before it is handled. One schema per channel. */
+export const IpcRequestSchemas = {
+  'project:create': ProjectCreateRequestSchema,
+  'project:open': ProjectOpenRequestSchema,
+  'project:pickDir': NoArgument,
+  'project:recent': NoArgument,
+  'project:current': NoArgument,
+  'jobs:enqueue': EnqueueJobRequestSchema,
+  'jobs:list': NoArgument,
+  'jobs:cancel': JobIdSchema,
+  'approvals:list': NoArgument,
+  'approvals:respond': ApprovalResponseSchema,
+  'audit:list': NoArgument,
+  'keys:set': KeySetRequestSchema,
+  'keys:test': KeyTestRequestSchema,
+  'keys:status': NoArgument,
+  'settings:get': NoArgument,
+  'settings:set': SettingsSchema,
+} satisfies Record<IpcInvokeChannel, z.ZodType>

@@ -1,0 +1,267 @@
+import { newId, type Project, ProjectIdSchema, type Settings } from '@libre/contracts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createWorkerHost, type WorkerConnection } from '../src/main/workerHost'
+import type { MainToWorker, WorkerToMain } from '../src/shared/protocol'
+
+const project: Project = {
+  id: ProjectIdSchema.parse(newId('prj')),
+  name: 'P',
+  topic: '',
+  venue: '',
+  yearFrom: 2020,
+  yearTo: 2025,
+  createdAt: 1,
+}
+const settings: Settings = { providers: [], assignments: [] }
+
+type Reply = { ok: true; value: unknown } | { ok: false; error: string } | 'hang' | 'crash'
+
+class FakeWorker implements WorkerConnection {
+  posted: MainToWorker[] = []
+  killed = false
+  exited = false
+  #message: (m: WorkerToMain) => void = () => {}
+  #exit: () => void = () => {}
+
+  constructor(
+    private reply: (channel: string, arg: unknown) => Reply,
+    private closes = true,
+  ) {}
+
+  post(m: MainToWorker): void {
+    this.posted.push(m)
+    queueMicrotask(() => {
+      if (m.kind === 'close' && this.closes) return this.exit()
+      if (m.kind !== 'request') return
+      const r = this.reply(m.channel, m.arg)
+      if (r === 'crash') this.exit()
+      else if (r !== 'hang') this.send({ kind: 'response', id: m.id, ...r })
+    })
+  }
+  onMessage(cb: (m: WorkerToMain) => void): void {
+    this.#message = cb
+  }
+  onExit(cb: () => void): void {
+    this.#exit = cb
+  }
+  kill(): void {
+    this.killed = true
+    this.exit()
+  }
+  send(m: WorkerToMain): void {
+    this.#message(m)
+  }
+  exit(): void {
+    if (this.exited) return
+    this.exited = true
+    this.#exit()
+  }
+  kinds(): string[] {
+    return this.posted.map((m) => (m.kind === 'request' ? m.channel : m.kind))
+  }
+}
+
+const answer = (channel: string): Reply =>
+  channel === 'jobs:list' ? { ok: true, value: [{ id: 'j1' }] } : { ok: true, value: project }
+
+function setup(makeWorker: (n: number) => FakeWorker = () => new FakeWorker(answer)) {
+  const workers: FakeWorker[] = []
+  const onEvent = vi.fn()
+  const onError = vi.fn()
+  const getKey = vi.fn((): string | null => 'k')
+  const host = createWorkerHost({
+    spawn: () => {
+      const w = makeWorker(workers.length)
+      workers.push(w)
+      return w
+    },
+    getSettings: () => settings,
+    getKey,
+    onEvent,
+    onError,
+    stopTimeoutMs: 20,
+  })
+  return { host, workers, onEvent, onError, getKey }
+}
+
+const settle = () => new Promise((r) => setTimeout(r, 5))
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+describe('worker host', () => {
+  it('opens a project, configuring the worker first', async () => {
+    const { host, workers } = setup()
+    expect(host.current()).toBeNull()
+    expect(await host.open({ dir: '/a' })).toEqual(project)
+    expect(host.current()).toEqual(project)
+    expect(workers[0]?.kinds()).toEqual(['configure', 'project:open'])
+  })
+
+  it('refuses calls while no project is open', async () => {
+    const { host } = setup()
+    await expect(host.call('jobs:list', undefined)).rejects.toThrow(/open a project/i)
+  })
+
+  it('opening another project closes the first worker cleanly', async () => {
+    const { host, workers, onError } = setup()
+    await host.open({ dir: '/a' })
+    await host.open({ dir: '/b' })
+    expect(workers).toHaveLength(2)
+    expect(workers[0]?.kinds()).toContain('close')
+    expect(workers[0]?.exited).toBe(true)
+    expect(workers[0]?.killed).toBe(false)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('two opens at once run one after the other', async () => {
+    const { host, workers } = setup()
+    await Promise.all([host.open({ dir: '/a' }), host.open({ dir: '/b' })])
+    expect(workers.map((w) => w.exited)).toEqual([true, false])
+  })
+
+  it('goes back to the previous project when the new one fails to open', async () => {
+    const { host, workers } = setup(
+      (n) =>
+        new FakeWorker((channel, arg) =>
+          n === 1 && (arg as { dir?: string })?.dir === '/bad'
+            ? { ok: false, error: 'Migration failed for module "ideas"' }
+            : answer(channel),
+        ),
+    )
+    await host.open({ dir: '/a' })
+    await expect(host.open({ dir: '/bad' })).rejects.toThrow('Migration failed for module "ideas"')
+    expect(host.current()).toEqual(project)
+    expect(workers.at(-1)?.posted.at(-1)).toMatchObject({ arg: { dir: '/a' } })
+  })
+
+  it('a crash while opening is an error, not a restart loop', async () => {
+    const { host, workers } = setup(() => new FakeWorker(() => 'crash'))
+    await expect(host.open({ dir: '/a' })).rejects.toThrow(/stopped unexpectedly/)
+    await settle()
+    expect(workers).toHaveLength(1)
+    expect(host.current()).toBeNull()
+  })
+
+  it('after a crash: rejects pending calls, restarts once, reopens, refreshes jobs', async () => {
+    const { host, workers, onEvent, onError } = setup(
+      (n) =>
+        new FakeWorker((channel) =>
+          n === 0 && channel === 'audit:list' ? 'hang' : answer(channel),
+        ),
+    )
+    await host.open({ dir: '/a' })
+    const pending = host.call('audit:list', undefined)
+    await settle()
+    workers[0]?.exit()
+    await expect(pending).rejects.toThrow(/stopped unexpectedly/)
+    await settle()
+    expect(workers).toHaveLength(2)
+    expect(workers[1]?.kinds()).toEqual(['configure', 'project:open', 'jobs:list'])
+    expect(onEvent).toHaveBeenCalledWith('jobs:updated', { id: 'j1' })
+    expect(host.current()).toEqual(project)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('a call made during the restart waits for it', async () => {
+    const { host, workers } = setup()
+    await host.open({ dir: '/a' })
+    workers[0]?.exit()
+    expect(await host.call('audit:list', undefined)).toEqual(project)
+    expect(workers[1]?.kinds()).toEqual(['configure', 'project:open', 'jobs:list', 'audit:list'])
+  })
+
+  it('a second crash shows one error and does not restart; opening again works', async () => {
+    const { host, workers, onError } = setup()
+    await host.open({ dir: '/a' })
+    workers[0]?.exit()
+    await settle()
+    workers[1]?.exit()
+    await settle()
+    expect(workers).toHaveLength(2)
+    expect(onError).toHaveBeenCalledOnce()
+    expect(host.current()).toBeNull()
+    await expect(host.call('jobs:list', undefined)).rejects.toThrow(/stopped/)
+    await host.open({ dir: '/a' })
+    expect(host.current()).toEqual(project)
+  })
+
+  it('a crash while reopening is the second crash: one error, no third worker', async () => {
+    const { host, workers, onError } = setup(
+      (n) => new FakeWorker(n === 0 ? answer : () => 'crash'),
+    )
+    await host.open({ dir: '/a' })
+    workers[0]?.exit()
+    await settle()
+    expect(workers).toHaveLength(2)
+    expect(onError).toHaveBeenCalledOnce()
+    expect(host.current()).toBeNull()
+  })
+
+  it('reports once when the project cannot be reopened after a crash', async () => {
+    const { host, workers, onError } = setup(
+      (n) => new FakeWorker(n === 0 ? answer : () => ({ ok: false, error: 'disk gone' })),
+    )
+    await host.open({ dir: '/a' })
+    workers[0]?.exit()
+    await settle()
+    expect(onError).toHaveBeenCalledOnce()
+    expect(onError.mock.calls[0]?.[0]).toContain('disk gone')
+    expect(host.current()).toBeNull()
+  })
+
+  it('answers key requests only over the worker port, and survives a vault error', async () => {
+    const { host, workers, getKey, onEvent } = setup()
+    await host.open({ dir: '/a' })
+    workers[0]?.send({ kind: 'getKey', id: 7, providerId: 'oa' })
+    expect(workers[0]?.posted.at(-1)).toEqual({ kind: 'key', id: 7, key: 'k' })
+    getKey.mockImplementation(() => {
+      throw new Error('locked')
+    })
+    workers[0]?.send({ kind: 'getKey', id: 8, providerId: 'oa' })
+    expect(workers[0]?.posted.at(-1)).toEqual({ kind: 'key', id: 8, key: null, error: 'locked' })
+    expect(onEvent).not.toHaveBeenCalled()
+  })
+
+  it('sends new settings to the running worker', async () => {
+    const { host, workers } = setup()
+    host.configChanged()
+    await host.open({ dir: '/a' })
+    host.configChanged()
+    expect(workers[0]?.posted.at(-1)).toEqual({ kind: 'configure', settings })
+  })
+
+  it('forwards events, but not from a worker that was stopped', async () => {
+    const { host, workers, onEvent } = setup()
+    await host.open({ dir: '/a' })
+    workers[0]?.send({ kind: 'event', channel: 'jobs:updated', payload: { id: 'x' } as never })
+    expect(onEvent).toHaveBeenCalledOnce()
+    await host.stop()
+    workers[0]?.send({ kind: 'event', channel: 'jobs:updated', payload: { id: 'x' } as never })
+    expect(onEvent).toHaveBeenCalledOnce()
+  })
+
+  it('stop kills a worker that does not close in time', async () => {
+    const { host, workers, onError } = setup(() => new FakeWorker(answer, false))
+    await host.open({ dir: '/a' })
+    await host.stop()
+    expect(workers[0]?.killed).toBe(true)
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('stop does not wait for a project that hangs while opening, and starts nothing new', async () => {
+    const { host, workers } = setup(
+      (n) => new FakeWorker((channel) => (n === 1 ? 'hang' : answer(channel))),
+    )
+    await host.open({ dir: '/a' })
+    const stuck = host.open({ dir: '/b' }).catch((e: Error) => e.message)
+    await settle()
+    await host.stop()
+    expect(await stuck).toMatch(/closed/)
+    await settle()
+    expect(workers).toHaveLength(2)
+    expect(workers.every((w) => w.exited)).toBe(true)
+    await expect(host.open({ dir: '/a' })).rejects.toThrow(/closing/)
+    expect(workers).toHaveLength(2)
+  })
+})
