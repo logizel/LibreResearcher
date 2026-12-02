@@ -1,0 +1,49 @@
+{
+  "name": "@libre/desktop",
+  "productName": "LibreResearcher",
+  "version": "0.0.0",
+  "description": "Desktop app for AI-assisted research, from reading papers to writing.",
+  "private": true,
+  "type": "module",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit -p .",
+    "e2e": "playwright test",
+    "package": "electron-vite build && electron-builder --publish never"
+  },
+  "dependencies": {
+    "@huggingface/transformers": "catalog:",
+    "better-sqlite3": "catalog:",
+    "electron-updater": "^6.8.11",
+    "sqlite-vec": "catalog:"
+  },
+  "devDependencies": {
+    "@libre/contracts": "workspace:*",
+    "@libre/core": "workspace:*",
+    "@libre/feature-experiments": "workspace:*",
+    "@libre/feature-ideas": "workspace:*",
+    "@libre/feature-literature": "workspace:*",
+    "@libre/feature-writing": "workspace:*",
+    "@libre/ui": "workspace:*",
+    "@playwright/test": "~1.65.1",
+    "@testing-library/dom": "catalog:",
+    "@testing-library/react": "catalog:",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "@types/react-dom": "catalog:",
+    "@vitejs/plugin-react": "^6.3.0",
+    "ai": "catalog:",
+    "drizzle-orm": "catalog:",
+    "electron": "catalog:",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "jsdom": "catalog:",
+    "react": "catalog:",
+    "react-dom": "catalog:",
+    "react-router": "catalog:",
+    "vite": "catalog:",
+    "zod": "catalog:"
+  }
+}

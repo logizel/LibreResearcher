@@ -1,0 +1,41 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { coreProject, openProject } from '@libre/core'
+import { afterEach, describe, expect, it } from 'vitest'
+import { checkProjectFolder } from '../src/shared/projectFolder'
+
+const tmpDirs: string[] = []
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+})
+const row = { id: 'prj', name: 'n', topic: '', venue: '', yearFrom: 1, yearTo: 2, createdAt: 3 }
+function folder(content: 'nothing' | 'unfinished' | 'project'): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libre folder ü-'))
+  tmpDirs.push(dir)
+  if (content === 'nothing') return dir
+  const handle = openProject(dir, [])
+  if (content === 'project') handle.db.insert(coreProject).values(row).run()
+  handle.close()
+  return dir
+}
+
+describe('checkProjectFolder', () => {
+  it('opening needs a finished project in the folder', () => {
+    expect(() => checkProjectFolder('project:open', folder('project'))).not.toThrow()
+    expect(() => checkProjectFolder('project:open', folder('nothing'))).toThrow(/no project/)
+    expect(() => checkProjectFolder('project:open', folder('unfinished'))).toThrow(/no project/)
+    expect(() => checkProjectFolder('project:open', '/does/not/exist')).toThrow(/no project/)
+  })
+
+  it('creating works in an empty folder or on an unfinished project, never on a finished one', () => {
+    expect(() => checkProjectFolder('project:create', folder('nothing'))).not.toThrow()
+    expect(() => checkProjectFolder('project:create', folder('unfinished'))).not.toThrow()
+    expect(() => checkProjectFolder('project:create', folder('project'))).toThrow(/already/)
+  })
+
+  it('needs a full path', () => {
+    expect(() => checkProjectFolder('project:create', 'relative')).toThrow(/full path/)
+    expect(() => checkProjectFolder('project:open', 'relative')).toThrow(/full path/)
+  })
+})

@@ -1,0 +1,27 @@
+{
+  "name": "@libre/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./channels": "./src/channels.ts",
+    "./testing": "./src/testing/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "zod": "catalog:"
+  },
+  "peerDependencies": {
+    "@types/react": "*",
+    "ai": "*",
+    "drizzle-orm": "*"
+  },
+  "devDependencies": {
+    "@types/react": "catalog:",
+    "ai": "catalog:",
+    "drizzle-orm": "catalog:"
+  }
+}

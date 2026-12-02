@@ -1,0 +1,36 @@
+# SETUP, before the first real PR:
+#   1. Replace @P1-handle, @P2-handle and @P3-handle everywhere below with the three real GitHub
+#      usernames. Use individual users: the ownership check does not support teams or emails.
+#      P1 = platform, P2 = literature, P3 = ideas and writing.
+#   2. Protect `main` like this, and no more:
+#        - Require a pull request before merging, with required approvals set to 0.
+#        - Require status checks: `check (ubuntu-latest)`, `check (windows-latest)`,
+#          `check (macos-latest)` and `ownership`.
+#        - "Require review from Code Owners": OFF.
+#        - "Require branches to be up to date before merging": OFF.
+#      Why: GitHub's own code-owner rule takes ONE owner's approval and nobody can approve their
+#      own PR, so it would block people from merging in their own folders. The `ownership` status
+#      (.github/workflows/ownership.yml) asks for the real approvals from this file. Requiring
+#      up-to-date branches would make every update a new commit, which cancels earlier approvals.
+#
+# The last matching line wins.
+
+*                                       @P1-handle
+
+/packages/contracts/                    @P1-handle @P2-handle @P3-handle
+
+/packages/feature-literature/           @P2-handle
+/packages/feature-ideas/                @P3-handle
+/packages/feature-writing/              @P3-handle
+
+/apps/                                  @P1-handle
+/packages/core/                         @P1-handle
+/packages/ui/                           @P1-handle
+/packages/feature-experiments/          @P1-handle
+/.github/                               @P1-handle
+
+/docs/plan/p2-literature.md             @P2-handle
+/docs/plan/p3-ideas-writing.md          @P3-handle
+
+# No owner: adding a dependency in your own folder changes the lockfile and must not need P1.
+/pnpm-lock.yaml

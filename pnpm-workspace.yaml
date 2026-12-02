@@ -1,0 +1,35 @@
+packages:
+  - apps/*
+  - packages/*
+# One version of each shared package for everyone. In a package.json, write "catalog:" as the version.
+catalog:
+  '@huggingface/transformers': ^4.3.2
+  '@testing-library/dom': ^10.4.2
+  '@testing-library/react': ^16.3.3
+  '@types/node': ^24.0.0
+  '@types/react': ^19.3.3
+  '@types/react-dom': ^19.3.0
+  ai: ^7.0.181
+  better-sqlite3: ^13.2.0
+  drizzle-kit: ^0.31.11
+  drizzle-orm: ^0.45.4
+  electron: ^45.5.0
+  jsdom: ^31.0.1
+  react: ^19.3.1
+  react-dom: ^19.3.1
+  react-router: ^7.18.7
+  sqlite-vec: ^0.1.7
+  vite: ^8.4.0
+  zod: ^4.6.7
+# pnpm 12 replaced `onlyBuiltDependencies` with `allowBuilds`.
+allowBuilds:
+  better-sqlite3: true
+  electron: true
+  esbuild: true
+  lefthook: true
+  # Pulled in by @huggingface/transformers (embeddings). Their install scripts are not run, and are
+  # not needed: the CPU programs are already in the package. The script only adds graphics card files.
+  onnxruntime-node: false
+  protobufjs: false
+  # Pulled in by electron-builder for the Squirrel.Windows target, which we do not build (nsis only).
+  electron-winstaller: false

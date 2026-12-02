@@ -1,0 +1,30 @@
+{
+  "name": "libreresearcher",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "pnpm@12.23.0",
+  "scripts": {
+    "prepare": "lefthook install",
+    "postinstall": "electron-rebuild -o better-sqlite3 -m packages/core",
+    "dev": "pnpm --filter @libre/desktop dev",
+    "dev:fake": "cross-env LR_FAKE_PORTS=1 LR_FAKE_MODELS=1 pnpm dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "biome check . && node scripts/check-boundaries.mjs",
+    "test": "cross-env ELECTRON_RUN_AS_NODE=1 electron node_modules/vitest/vitest.mjs run",
+    "db:generate": "pnpm -r --if-present db:generate"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@electron/rebuild": "^4.2.1",
+    "cross-env": "^10.1.0",
+    "electron": "catalog:",
+    "lefthook": "^2.2.4",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

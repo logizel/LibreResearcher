@@ -1,0 +1,59 @@
+appId: org.libreresearcher.app
+productName: LibreResearcher
+executableName: libreresearcher
+directories:
+  output: release
+files:
+  - out/**
+  # The desktop app's own test module is not for researchers.
+  - '!out/main/testModule*'
+  # Embeddings: the browser build of ONNX Runtime is not used, and its Node build comes with the
+  # programs for every system. Only the one for this system is needed.
+  - '!**/node_modules/onnxruntime-web/**'
+  - '!**/node_modules/onnxruntime-node/bin/napi-v*/!(${platform})/**'
+  - '!**/node_modules/onnxruntime-node/bin/napi-v*/*/!(${arch})/**'
+  - package.json
+# Each module's SQL migrations. `resolveMigrations` reads them from resources/migrations/<id>.
+extraResources:
+  - from: ../../packages/core/drizzle
+    to: migrations/core
+  - from: ../../packages/feature-literature/drizzle
+    to: migrations/literature
+  - from: ../../packages/feature-ideas/drizzle
+    to: migrations/ideas
+  - from: ../../packages/feature-writing/drizzle
+    to: migrations/writing
+  - from: ../../packages/feature-experiments/drizzle
+    to: migrations/experiments
+# Native files cannot be loaded from inside app.asar.
+asarUnpack:
+  - '**/node_modules/{better-sqlite3,sqlite-vec*,onnxruntime-node,sharp,@img}/**'
+# The page comes from app://, so pages from file:// need no extra rights.
+electronFuses:
+  grantFileProtocolExtraPrivileges: false
+# The root postinstall already builds native modules for Electron.
+npmRebuild: false
+win:
+  target: nsis
+mac:
+  target: dmg
+linux:
+  category: Education
+  # The deb needs a maintainer. A role, not a person: no personal name or email in the package.
+  maintainer: LibreResearcher contributors <noreply@libreresearcher.invalid>
+  # The default name comes from the scoped package name (`@libre/desktop`), which is not a valid
+  # deb package name and puts the file in an `@libre/` folder.
+  artifactName: libreresearcher-${version}-${arch}.${ext}
+  target:
+    - AppImage
+    - deb
+deb:
+  packageName: libreresearcher
+# electron-builder does not read GITHUB_REPOSITORY, so the repository is spelled out here.
+publish:
+  provider: github
+  owner: logizel
+  repo: LibreResearcher
+# The deb needs a project URL. Update it if the repository moves.
+extraMetadata:
+  homepage: https://github.com/logizel/LibreResearcher
