@@ -7,7 +7,10 @@ Status: approved 2026-12-01. Source requirements: [`docs/LibreResearcher.pdf`](.
 - Approvals are enforced by an `ownership` commit status (`.github/workflows/ownership.yml`, `scripts/check-ownership.mjs`), not by GitHub's code-owner review. Your own folder needs no approval, someone else's folder needs its owner, and `packages/contracts` needs both other people.
 - The import rule is `scripts/check-boundaries.mjs`, run by `pnpm lint`, not a Biome or ESLint rule.
 - Two more ports exist: `SearchPort` and `EmbedPort`, both provided by literature.
-- `pnpm dev:fake` runs the app with `LR_FAKE_PORTS=1` and `LR_FAKE_MODELS=1`.
+- `pnpm dev:fake` runs the app with `LR_FAKE_PORTS=1` (every port is a fake) and `LR_FAKE_MODELS=1`.
+- Contracts round 2, before the split starts: screens read data through `feature:call` and `FeatureModule.queries`, handlers start jobs with `ctx.enqueue`, source keys and settings reach worker code, `IdeasPort` exists, and jobs that one area starts in another have fixed names. See `docs/team/contracts.md`.
+- Lists that used to be repeated in P1's code (channels, ports, agents, source keys) are taken from contracts, so a contract PR passes CI alone. See `docs/team/workflow.md`.
+- The page is served from `app://libre/`, not from a file. Development has its own profile.
 
 ## Context
 `docs/LibreResearcher.pdf` describes an open-source Electron desktop app that takes a researcher from topic → submission-ready paper with 8 agents, local SQLite storage, on-device PDF processing, sandboxed experiments, and strict "nothing fabricated" checks. The repo is empty (README, LICENSE).
@@ -41,11 +44,13 @@ Chosen because it meets the no-conflict condition. Each person owns whole featur
    - `RunsPort`: provided by experiments, used by writing
    - `SearchPort` (searchPapers) and `EmbedPort` (embed): provided by literature, used by ideas (novelty checker) and writing (similarity)
 
+   - `IdeasPort` (getChosenGap, listGaps): provided by ideas, used by writing and experiments
+
    Core connects the ports at startup. `@libre/contracts/testing` ships **fake ports + fixture data**, so P3 can build the claim checker before P2's library search exists. Enforced by `scripts/check-boundaries.mjs`, which `pnpm lint` runs, so CI fails on a violation.
 4. **The database is split by owner.** Table names are prefixed (`core_`, `lit_`, `idea_`, `wr_`, `exp_`). Each package has its own `src/db/schema.ts`, its own `drizzle.config.ts` and its own migrations folder, with a separate migrations-tracking table (`__drizzle_migrations_<module>`). This removes the shared `_journal.json` conflict. There are no foreign keys across areas: references are IDs only, checked by the checks.
 5. **Repo hygiene.**
    - Biome formats code automatically before every commit (lefthook), so there are no whitespace or formatting diffs.
-   - All dependencies the PDF names are installed in the right package during scaffolding, so changes to `pnpm-lock.yaml` are rare. If it does conflict, take `main`'s version of the lockfile and run `pnpm install`.
+   - The packages that M1 needs are installed in the right package during scaffolding, with shared versions in a pnpm catalog, so changes to `pnpm-lock.yaml` are rare. If it does conflict, take `main`'s version of the lockfile and run `pnpm install`.
    - Short-lived branches `p1/…`, `p2/…`, `p3/…`, squash-merged and rebased on `main` daily. CI and the `ownership` check must pass. Your own folder needs no approval, someone else's folder needs its owner, and `packages/contracts` needs both other people.
 
 ## Repo layout (created by scaffolding)
@@ -73,6 +78,7 @@ docs/
   team/contracts.md           every schema + port, who provides/consumes it
   team/setup.md               install, per-system toolchain, commands
   team/writing-jobs.md        rules for job handlers
+  team/queries-and-screens.md how screens read data
   plan/roadmap.md             milestones + integration checkpoints
   plan/00-setup.md  plan/p1-platform.md  plan/p2-literature.md  plan/p3-ideas-writing.md   (one file per person)
                               per-area: scope, tasks in order, acceptance criteria, ports provided/consumed

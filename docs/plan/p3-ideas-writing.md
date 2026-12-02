@@ -22,7 +22,7 @@ pnpm test packages/feature-writing packages/feature-ideas   # your tests (or --p
 pnpm lint && pnpm typecheck && pnpm test    # must pass before every PR
 ```
 
-Read `CLAUDE.md`, [workflow](../team/workflow.md), [writing-jobs](../team/writing-jobs.md) (**read this before your first job**) and the [roadmap](roadmap.md).
+Read `CLAUDE.md`, [workflow](../team/workflow.md), [writing-jobs](../team/writing-jobs.md) (**read this before your first job**), [queries and screens](../team/queries-and-screens.md) (**read this before your first screen**) and the [roadmap](roadmap.md).
 
 Your entry points are `src/worker.ts` and `src/renderer.tsx` in each package. Never edit `apps/desktop/src/modules.worker.ts` or `modules.ui.ts`, and **never import from `feature-literature` or `feature-experiments`**: `pnpm lint` and CI fail if you do. Use the ports.
 
@@ -33,9 +33,11 @@ Your entry points are `src/worker.ts` and `src/renderer.tsx` in each package. Ne
 | `packages/feature-ideas/src/worker.ts`, `renderer.tsx` | `ideasModule` and `ideasUI`: a demo job, a nav entry "Ideas" at `/ideas`, a `Home` screen |
 | `packages/feature-writing/src/worker.ts`, `renderer.tsx` | `writingModule` and `writingUI`: a demo job, a nav entry "Writing" at `/writing`, a `Home` screen |
 | `packages/feature-writing/src/checks/loadPassages.ts` | `loadClaimPassages(ports, ids)`: reads the passages a claim cites through the port. The pattern for your checks. Its test uses `createFakePorts()` and no literature code |
-| `src/jobs/demo.ts` (both) | A demo job that asks for an approval, stores a row, audits it. Copy the pattern, then delete it |
+| `src/jobs/demo.ts` (both) | A demo job that asks for an approval, stores a row, audits it. Copy the pattern, then delete it (with `test/demo.test.ts`, its entry in `worker.ts` and the `demo` line in `renderer.tsx`). Nothing outside your packages needs it |
 | `src/db/schema.ts` (both) | A placeholder table each (`idea_` and `wr_` prefixes). Replace them |
-| `package.json` of `feature-writing` | `@tiptap/react`, `@tiptap/starter-kit` and `@tiptap/pm` already installed |
+| `package.json` of `feature-writing` | `@tiptap/react`, `@tiptap/starter-kit`, `@tiptap/pm`, `ai` and `react-router` are installed |
+| `feature-ideas` `providePorts` | A **fake** `IdeasPort`, marked `TODO(P3)`. Replace it at M3 |
+| `test/setup.ts` (both) | A project with your jobs and queries, for your tests |
 
 ## What you get from others (all have fakes from day one)
 
@@ -53,12 +55,17 @@ Your entry points are `src/worker.ts` and `src/renderer.tsx` in each package. Ne
 How the fakes reach you:
 
 - **In tests:** `createFakePorts()`, with overrides if you want.
-- **Running the app:** today the stubs of `feature-literature` and `feature-experiments` already provide fake ports, so `pnpm dev` and `pnpm dev:fake` both give you fake papers, passages, evidence, search, embeddings and runs. When P2 and P1 replace a stub with a real port, the real one is used, **even with `LR_FAKE_PORTS=1`**: that flag only fills ports nobody provides. After M2, test against fixtures with `createFakePorts()` in your tests.
+- **Running the app:** with `pnpm dev:fake`, every port is a fake, also one that P2 or P1 has already made real. With `pnpm dev`, the real ports are used (today they are stubs with fake data).
 - Passages marked `hiddenTextFlag` are never returned by `PassagesPort`.
 
 ## What you give others
 
-Nothing that others wait on. Mock reviewers send work back to other areas by **enqueuing jobs** (`research`, `experiment`, `drafting`), not by importing code.
+| Thing | Used by | Real by |
+|---|---|---|
+| `IdeasPort` (`getChosenGap`, `listGaps`) | P1 (experiments), your writing area | M3. A fake until then |
+| The job `writing.draft` | other areas, through `ctx.enqueue` | M4 |
+
+Use the type and input schema from `sharedJobs` in contracts for `writing.draft`. Mock reviewers send work back to other areas by **starting jobs**, not by importing code: `ctx.enqueue(key, sharedJob('literature.research', ...))`, `sharedJob('experiments.experiment', { gapId, request })`. Until the owner has built such a job, it fails by itself with "not available yet", and yours goes on.
 
 ## PDF components covered here
 
@@ -111,11 +118,12 @@ Use `generateText` with `Output.object` for model output. `generateObject` is de
 - [ ] **Gap finder (agent 4).** Reads the confirmed evidence table (`EvidencePort`). Finds empty cells, contradicting results, and future work nobody did. **Several model families propose gaps, then review each other anonymously** (`forAgent('gapFinder')` returns several models). No approval step. Use `GapFinderInput` and `GapFinderOutput`.
 - [ ] **Idea debate (agent 5).** For the strongest gaps: an **advocate**, a **skeptic**, and a **novelty checker** that searches again for prior work through `SearchPort`. The output is shown **as an argument map rather than a score** (`ArgumentMap`). **The researcher picks the gap** (`approval kind: 'chosen_gap'`).
 - [ ] Screens: gap list and argument map.
+- [ ] **Real `IdeasPort`.** Replace the fake in `ideasModule.providePorts` with your `idea_` tables.
 
 ## M4: draft, review, final checks, export
 
 - [ ] **Drafting agent (agent 7).** Reads the gap, evidence table, runs and venue structure. Writes section by section, **every claim carrying a passage id and every number a run id**. The researcher approves through the editor.
-- [ ] **Mock reviewers (agent 8).** Several reviewer agents plus an **area chair** critique the draft against the venue's review criteria. The researcher picks which points to act on. Weak points are sent back to research agents, the experiment agent or drafting (enqueue jobs).
+- [ ] **Mock reviewers (agent 8).** Several reviewer agents plus an **area chair** critique the draft against the venue's review criteria. The researcher picks which points to act on. Weak points are sent back to research agents, the experiment agent or drafting (`ctx.enqueue`).
 - [ ] **Before-export checks:**
   - **DOI check.** Look up every reference on Crossref to confirm it exists and its details match. Every reference must also be cited in the text.
   - **Similarity.** Compare the draft with every collected paper: exact word overlap catches copied phrasing, and embeddings (`EmbedPort`) catch close paraphrase. **Say plainly that it covers the project's papers, not the whole web the way iThenticate does.**
@@ -125,7 +133,7 @@ Use `generateText` with `Output.object` for model output. `generateObject` is de
   - Runs only after the checks pass and the researcher signs off (`approval kind: 'submission'`).
   - **Pandoc** produces Word, LaTeX or PDF using the venue's template, with citations through citeproc (IEEE, APA).
   - **BibTeX and CSL**: the reference list is written from stored paper records, **never from model text**.
-- [ ] **Zotero API.** Sync the project's references into the researcher's Zotero library, and import papers they already have there.
+- [ ] **Zotero API.** Sync the project's references into the researcher's Zotero library (key: `ctx.secret('zotero')`), and import papers they already have there.
 
 ## Decisions left to you
 

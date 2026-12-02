@@ -30,6 +30,8 @@ The shared setup ([00-setup.md](00-setup.md)) is built before anyone starts. Nob
 | `ensurePython()` / `runPython()` (Docling) | P1 | M1 (early: P1 does this first) | System Python + `pip install docling` on your machine |
 | `PassagesPort`, `PapersPort`, `EvidencePort` | P2 | M2 | The stubs already provide fakes (`pnpm dev`). In tests: `createFakePorts()` |
 | `SearchPort`, `EmbedPort` | P2 | M2 | fakes |
+| `IdeasPort` | P3 | M3 | fakes |
 | `RunsPort` | P1 | M3 | fakes |
+| Jobs of another area (`literature.research`, `experiments.experiment`, `writing.draft`, `literature.plan`) | their owner | M1 to M4 | `ctx.enqueue(key, sharedJob(...))` works now. The new job fails with "not available yet" until its owner builds it |
 
-Nobody blocks anybody. Every port has a fake from day one. Note that `pnpm dev:fake` only fills ports **no module provides**. When P2 or P1 ships a real port, that port is used, so your own tests should call `createFakePorts()`.
+Nobody blocks anybody. Every port has a fake from day one. With `pnpm dev:fake`, **every** port is a fake, also one that is already real. With `pnpm dev`, the real ports are used. Your own tests should call `createFakePorts()`.

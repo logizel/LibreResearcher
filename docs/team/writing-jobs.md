@@ -2,7 +2,9 @@
 
 A **job** is one long piece of work, such as "search all sources for this sub-question". You write a `JobHandler` (see [contracts.md](contracts.md#module-and-job-types)). The runner in `@libre/core` runs it in the background worker.
 
-Read `src/jobs/demo.ts` in any feature package first. It is a small, correct example. Delete it when you have real jobs.
+Read `src/jobs/demo.ts` in any feature package first. It is a small, correct example. Delete it when you have real jobs: `src/jobs/demo.ts`, `test/demo.test.ts`, its entry in `src/worker.ts`, and the `demo` line in `src/renderer.tsx`. Nothing outside your package depends on it.
+
+For quick reads and small changes from a screen, write a query instead: [queries-and-screens.md](queries-and-screens.md).
 
 ## The one thing to understand: handlers run again from the start
 
@@ -40,9 +42,33 @@ async run(ctx, input) {
 3. **A crash can still duplicate an audit row.** If the app crashes after `ctx.audit(...)` but before `ctx.checkpoint(...)`, the next run audits again. Audit entries have random ids, so you get two rows. Put `audit` and `checkpoint` right next to each other, and accept that a rare duplicate is possible. Do not rely on the audit log being free of duplicates.
 4. **Do not catch the pause.** `ctx.approval` throws a special signal to stop your handler. Never wrap it in a `try/catch` that swallows errors. If you must catch, rethrow what you did not expect.
 5. **A rejected approval key cannot be asked again.** Each approval has a `key` (the first argument). Once it is answered, the same key always returns the same answer, even `rejected`. To ask the researcher again, use a **new key**, such as `plan#2`.
-6. **Check what comes back from an edit.** When the outcome is `edited`, its `value` is untyped. Parse it with a Zod schema before you use it. The demo job shows how.
+6. **Check what comes back from an edit.** When the outcome is `edited`, its `value` is untyped. Parse it with a Zod schema before you use it. If it is wrong, throw a clear error. Never fall back to the old value silently. The demo job shows how.
 7. **Pass `ctx.signal`.** It is aborted when the researcher cancels, when the time limit passes, or when the project closes. Give it to every model call (`abortSignal: ctx.signal`) and to anything else that can be cancelled, such as `fetch` or a child process. Ports do not take a signal yet, so check `ctx.signal.aborted` between port calls in a long loop.
-8. **After your run has ended, `ctx` stops working.** A handler that ignores its signal can keep running after a time-out or a cancel. Its calls to `ctx.progress`, `ctx.checkpoint` and the rest then throw. Do not keep a `ctx` for later.
+8. **After your run has ended, most of `ctx` stops working.** A handler that ignores its signal can keep running after a time-out or a cancel. Its calls to `ctx.progress`, `ctx.checkpoint`, `ctx.enqueue` and the rest then throw. **`ctx.db` still works**, so such a handler could go on writing. Stop when `ctx.signal` is aborted: check `ctx.signal.aborted` before each write in a long loop. Do not keep a `ctx` for later.
+
+## Starting another job
+
+```ts
+import { sharedJob } from '@libre/contracts'
+
+// A job of your own area.
+ctx.enqueue('screen', { module: 'literature', type: 'literature.screen', input: { paperId } })
+
+// A job of another area. A wrong name or input does not compile.
+ctx.enqueue('redraft', sharedJob('writing.draft', { gapId, request: point.text }))
+```
+
+- `ctx.enqueue(key, request)` returns the new job's id. Because your handler runs again from the top, the `key` names the request: **the same key in the same job always means the same new job.** Use a key that stays the same, such as `screen:${paper.id}`.
+- If the input differs the next time, the first one counts.
+- The new job runs after the jobs that are already waiting. It does not wait for you, and you cannot wait for it. It stays when your job fails or is cancelled.
+- An unknown type or a wrong input throws at once. The one exception is a job of another area that its owner has not built yet. It is stored and then fails by itself with "not available yet".
+- The jobs that areas start in each other are listed in [contracts.md](contracts.md#jobs-that-one-area-starts-in-another). Agree on new ones there.
+
+A screen starts a job with `invoke('jobs:enqueue', ...)`, with the same kind of request.
+
+## When a job fails
+
+Its open approvals are closed: they become `rejected` with the reason "Job failed". An audit entry `job.failed` lists them. Cancelling does the same with "Job cancelled".
 
 ## Limits and retries
 
@@ -98,7 +124,9 @@ A model or network error can contain the researcher's API key (inside a request 
 
 ## Other habits
 
+- After you write to your tables, call `ctx.dataChanged(topic?)`, so open screens load again.
+- Folders: `ctx.projectDir` (the project) and `ctx.dataDir` (downloaded models and tools, shared by all projects). Source keys: [queries-and-screens.md](queries-and-screens.md#source-keys-and-settings).
 - `ctx.progress(message, data?)` is what the researcher sees live. Say which source, which paper, which experiment.
 - Read other areas only through `ctx.ports`. Never import another feature package.
 - Table names start with your prefix. No foreign keys to another area's tables. See [workflow.md](workflow.md#database-migrations).
-- Test a handler by running it through `createJobRunner` with a real project from `openProject` in a temp folder. `packages/feature-literature/test/module.test.ts` shows how.
+- Test a handler by running it through `createJobRunner` with a real project from `openProject` in a temp folder. `test/setup.ts` and `test/demo.test.ts` in your package show how.

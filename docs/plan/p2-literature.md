@@ -22,9 +22,9 @@ pnpm test packages/feature-literature       # your tests (also: pnpm test --proj
 pnpm lint && pnpm typecheck && pnpm test    # must pass before every PR
 ```
 
-Read `CLAUDE.md`, [workflow](../team/workflow.md), [writing-jobs](../team/writing-jobs.md) (**read this before your first job**) and the [roadmap](roadmap.md).
+Read `CLAUDE.md`, [workflow](../team/workflow.md), [writing-jobs](../team/writing-jobs.md) (**read this before your first job**), [queries and screens](../team/queries-and-screens.md) (**read this before your first screen**) and the [roadmap](roadmap.md).
 
-Your entry points are `packages/feature-literature/src/worker.ts` (jobs, tools, ports) and `src/renderer.tsx` (screens and nav). Never edit `apps/desktop/src/modules.worker.ts` or `modules.ui.ts`: they already include you.
+Your entry points are `packages/feature-literature/src/worker.ts` (jobs, queries, tools, ports) and `src/renderer.tsx` (screens and nav). Never edit `apps/desktop/src/modules.worker.ts` or `modules.ui.ts`: they already include you.
 
 ## What the setup already built
 
@@ -32,11 +32,11 @@ Your entry points are `packages/feature-literature/src/worker.ts` (jobs, tools, 
 |---|---|
 | `src/worker.ts` | `literatureModule` (a `FeatureModule`): one demo job and **fake ports** (`passages`, `papers`, `evidence`, `search`, `embed`), marked `TODO(P2)` |
 | `src/renderer.tsx` | `literatureUI` (a `FeatureUI`): one nav entry "Literature" at `/literature` and a `Home` screen |
-| `src/jobs/demo.ts` | `literature.demo`: asks for an approval, stores a row, audits it. A pattern to copy, then delete |
+| `src/jobs/demo.ts` | `literature.demo`: asks for an approval, stores a row, audits it. A pattern to copy, then delete (with `test/demo.test.ts`, its entry in `worker.ts` and the `demo` line in `renderer.tsx`). Nothing outside your package needs it |
 | `src/db/schema.ts` | One placeholder table, `lit_demo_items`. Replace it with the real tables |
 | `src/migrations.ts` and `drizzle/` | Migration path and the first generated migration |
-| `test/` | A module test and a test that the renderer imports nothing from Node |
-| `package.json` | `@huggingface/transformers` and `pdfjs-dist` already installed |
+| `test/` | `setup.ts` (a project with your jobs and queries, for your tests), a module test, a screen test, and a test that the renderer imports nothing from Node |
+| `package.json` | `@huggingface/transformers`, `pdfjs-dist`, `ai` and `react-router` are installed |
 
 ## What you get from others
 
@@ -48,7 +48,7 @@ Your entry points are `packages/feature-literature/src/worker.ts` (jobs, tools, 
 
 ## What you give others
 
-All six are in `packages/contracts/src/ports.ts`. The fakes in `src/worker.ts` stand in until you replace them in `literatureModule.providePorts`.
+The ports are in `packages/contracts/src/ports.ts`. The fakes in `src/worker.ts` stand in until you replace them in `literatureModule.providePorts`.
 
 | Port | Methods | Used by | Real by |
 |---|---|---|---|
@@ -62,7 +62,7 @@ All six are in `packages/contracts/src/ports.ts`. The fakes in `src/worker.ts` s
 Two rules for the ports:
 
 - `getPassage` returns `null` for a passage with `hiddenTextFlag`, and `searchPassages` never returns one. If your own screens need hidden text, add a separate accessor in your package.
-- Once your real port is provided, `LR_FAKE_PORTS` no longer replaces it. Teammates test against fixtures with `createFakePorts()` in their own tests.
+- `pnpm dev:fake` uses fakes for every port, also when yours is real. So a half-finished port cannot stop a teammate. Use `pnpm dev` to try your own ports.
 
 ## PDF components covered here
 
@@ -83,7 +83,7 @@ Every box of the requirements diagram is in exactly one person's file. These are
 | Crossref | 9 | Not started (M1) |
 | PubMed | 9 | Not started (M1) |
 | Unpaywall | 9 | Not started (M1). Lookup by DOI only |
-| CORE | 9 | Not started (M1). Needs a key from settings |
+| CORE | 9 | Not started (M1). Needs a key: `ctx.secret('core')` |
 | DBLP | 9 | Not started (M1) |
 | Docling | 10 | Not started (M1). Needs P1's `ensurePython()` |
 | PDF.js fallback | 10 | Not started (M1) |
@@ -92,7 +92,13 @@ Every box of the requirements diagram is in exactly one person's file. These are
 | Reranker | 10 | Not started (M1) |
 | Screening ranker | 10 | Not started (M1) |
 
-**Note on embeddings.** `@huggingface/transformers` pulls in `onnxruntime-node` and `protobufjs`. Their install scripts are **blocked on purpose** in `pnpm-workspace.yaml` (`allowBuilds`), which keeps `pnpm install` clean. If real embeddings need them, you decide: change those two lines to `true` and test `pnpm install` on all three systems. That file is P1's, so ask P1 to approve.
+**Note on embeddings.** The library runs in development and in the packaged Linux app (checked on 2026-12-02 without downloading a model). No install script is needed: the blocked ones only add files for graphics cards. Put downloaded models in `ctx.dataDir`. Do not add `onnxruntime-node` or `sharp` yourself.
+
+**Note on PDFs.** [Files and PDFs](../team/queries-and-screens.md#files-and-pdfs) has the code that shows a PDF in the window. PDF.js's helper files are already beside the page.
+
+**Note on source keys.** `ctx.secret('core')`, `ctx.secret('semanticScholar')` and `ctx.settings.unpaywallEmail` work now. The Settings screen has the fields.
+
+**Jobs others start.** Onboarding starts `literature.plan` and reviewers start `literature.research`. Use exactly these types, with the input schemas from `sharedJobs` in contracts.
 
 ## M1: v0.1 (literature review)
 

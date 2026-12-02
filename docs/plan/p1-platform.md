@@ -33,11 +33,12 @@ Read `CLAUDE.md`, [workflow](../team/workflow.md), [writing-jobs](../team/writin
 | `apps/desktop/src/main/` | The window (context isolation and sandbox on), the worker host (restarts the worker once after a crash), IPC routing with request checks, settings file, key vault on Electron `safeStorage`, auto-updater (runs only when packaged) |
 | `apps/desktop/src/preload/index.ts` | `window.libre.invoke(channel, arg)` and `window.libre.on(channel, callback)`, limited to the channels in `packages/contracts/src/ipc.ts` |
 | `apps/desktop/src/worker/` | The worker process: opens a project, runs migrations for core and every module, wires ports, runs the job runner, fetches the keys it needs from main |
-| `apps/desktop/src/renderer/` | Screens: Projects, Jobs (live progress, audit log, a "Run demo" button per module, cancel), Approvals, Settings (providers, a model per agent, keys with a Test button, weak-storage warning, privacy note) |
+| `apps/desktop/src/renderer/` | Screens: Projects, Jobs (live progress, audit log, a "Run demo" button for each module that declares one, cancel), Approvals, Settings (providers, a model per agent, keys with a Test button, source keys and the Unpaywall email, weak-storage warning, privacy note) |
 | `apps/desktop/src/modules.worker.ts`, `modules.ui.ts` | The lists of the four feature modules. **Written once. Nobody edits them.** |
-| `apps/desktop/e2e/smoke.spec.ts` | Four end-to-end tests (demo job, locked-down page, weak key confirmation, worker crash) |
-| `packages/core` | `openProject`, per-module migrations, `createJobRunner`, approvals, `listAudit`/`writeAudit`, `createModelRegistry`, `createFakeModel`, `testProviderKey`, `createKeyVault`, key redaction, `wirePorts`, `assembleContext` |
-| `packages/ui` | `AppShell`, `ApprovalCard`, `Button`, `ProgressLog`, design tokens |
+| `apps/desktop/testing/` | The app's own test module (jobs, queries, a table) for desktop tests and the e2e. Loaded with `LR_TEST_MODULE=1`, never in a packaged app. Use it instead of any area's jobs |
+| `apps/desktop/e2e/smoke.spec.ts` | Eight end-to-end tests (demo job, every screen, feature calls, real ports, locked-down page, no file access, weak key confirmation, worker crash). It finds links by address, so labels can change |
+| `packages/core` | `openProject`, per-module migrations, `createJobRunner`, approvals, `listAudit`/`writeAudit`, `createQueryRunner`, `readProjectFile`, `createModelRegistry`, `createFakeModel`, `testProviderKey`, `createKeyVault`, key redaction, `wirePorts`, `assembleContext` |
+| `packages/ui` | `invoke`, `featureCall`, `useFeatureCall`, `useJobs`, `useApprovals`, `AppShell`, `ApprovalCard`, `Button`, `ProgressLog`, design tokens |
 | `.github/` | CI on three systems, the ownership check, tagged release builds into a draft release, PR template, CODEOWNERS |
 
 Entry points to know: `apps/desktop/src/main/index.ts`, `apps/desktop/src/worker/index.ts`, `apps/desktop/src/renderer/App.tsx`, `packages/core/src/index.ts`.
@@ -57,12 +58,14 @@ Nothing. Your work never waits on P2 or P3.
 
 ## Fix these first
 
-Known problems from the build. Check each against the code before you start, in case it was fixed since:
+Known gaps from the setup. Check each against the code before you start, in case it was fixed since:
 
-- [ ] **`hasProject` in `packages/core/src/db/open.ts`** reads every column of `core_project` before migrations run. The next column added to `core_project` would make older projects unopenable. Change it to select only `1`.
-- [ ] **Pending approvals stay open** when a job fails by hitting its time limit or when crash recovery runs out of attempts. Cancelling a job closes its approvals; failing does not.
-- [ ] **macOS build is for the runner's chip only** (no Intel build), and the first dmg must be tested on a real Mac.
-- [ ] `busy_timeout` is not set on the database connection.
+- [ ] **M1: macOS.** The build is for the runner's chip only (no Intel build), and the first dmg must be tested on a real Mac.
+- [ ] **M1: embeddings on Windows and macOS.** The library loads and runs in the packaged Linux app. Check the same in a packaged Windows and macOS app: start a project and import `@huggingface/transformers` in the worker. `electron-builder.yml` leaves out the ONNX Runtime programs of other systems.
+- [ ] **M1: `sharp` on Linux.** It prints a warning that it may not fit Electron's own libraries. Importing it works. Processing an image was not tried. Text embeddings do not need it.
+- [ ] **M1: PDF.js with JBIG2 images** (scanned papers) was not tried under our page rules. Text and JPEG 2000 work. Ask P2 for a scanned PDF.
+- [ ] **M1: heavy work in the worker.** Queries and jobs share one thread, so a long calculation (embeddings of a whole library) holds up every screen. Measure it, and move such work to its own thread or process if needed.
+- [ ] **M4: more Electron switches.** The packaged app still allows `RunAsNode`, `NODE_OPTIONS` and the inspector. Check what the updater needs, then switch off the rest in `electronFuses`.
 
 ## PDF components covered here
 
@@ -98,8 +101,8 @@ Every box of the requirements diagram is in exactly one person's file. These are
 
 - [ ] **Python bootstrap.** Download `uv` into the app's data folder on first use, then use it to install a pinned Python and run scripts, with a progress bar. No admin rights. *Do this first, because P2 needs it for Docling.* Offer `ensurePython()` and `runPython()` from `@libre/core`.
 - [ ] **Model settings.** Providers, a model per agent, a Test button, and the "two families for the claim checker" note are **already done**. Left: make adding a key test it automatically, and polish.
-- [ ] **Scholarly-source settings.** CORE API key (stored in the vault), Unpaywall email, optional Semantic Scholar key.
-- [ ] **First-run onboarding.** Add a key, create a project (topic, venue, time window), and the planner starts.
+- [ ] **Scholarly-source settings.** The fields, the vault and `ctx.secret` are **already done**. Left: help texts that say where to get each key.
+- [ ] **First-run onboarding.** Add a key, create a project (topic, venue, time window), and the planner starts: `invoke('jobs:enqueue', sharedJob('literature.plan', {...}))`.
 - [ ] **Parallel jobs.** Research agents (one per sub-question) run in parallel, with a concurrency limit setting. The runner today runs one job at a time.
 - [ ] **Live progress.** Show which source, which paper, which experiment, per job.
 - [ ] **Auto-update** from GitHub Releases. Tag `v0.1.0`. Test it on a real published release.
@@ -114,7 +117,7 @@ Every box of the requirements diagram is in exactly one person's file. These are
 - [ ] **Experiment image** from GitHub's container registry, pulled on the first run.
 - [ ] **uv and Python per experiment.** Exact versions recorded on every `Run` (`pythonVersion`, `packages`).
 - [ ] **Sandbox rules.** No network unless allowed; time and memory limit per run. The **dataset, evaluation code and metric are locked** (hashes in `ExperimentSetup`). The agent can only change the method.
-- [ ] **Experiment agent (agent 6).** Proposes method changes, runs them, keeps or discards each one, and logs every run. The researcher approves the setup (`approval kind: 'experiment_setup'`). Use `ExperimentInput` and `ExperimentOutput` from contracts.
+- [ ] **Experiment agent (agent 6).** Proposes method changes, runs them, keeps or discards each one, and logs every run. The researcher approves the setup (`approval kind: 'experiment_setup'`). Use `ExperimentInput` and `ExperimentOutput` from contracts. Other areas start it as `experiments.experiment` (`sharedJobs` in contracts). Read the chosen gap through `ctx.ports.ideas`.
 - [ ] **Real `RunsPort`.** Replace the fake in `experimentsModule.providePorts` (`packages/feature-experiments/src/worker.ts`, marked `TODO(P1)`) with your `exp_` tables.
 - [ ] Screen: experiment log (runs, metrics, kept or discarded).
 - [ ] Limits shown in the UI: no GPU in Docker on macOS; large experiments may need a GPU the laptop lacks.

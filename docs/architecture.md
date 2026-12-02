@@ -103,9 +103,10 @@ This is the only thing the researcher installs and the only part they interact w
 - React + Vite: the shell has Projects, Jobs, Approvals and Settings screens, plus the nav entries of the four feature packages. Chat, paper list, evidence table and experiment log are not built.
 - TipTap and PDF.js are installed in `feature-writing` and `feature-literature`. Neither is used yet.
 - Drizzle: each package has its own schema, config and migrations. See [team/workflow.md](team/workflow.md).
+- The window gets its page from `app://libre/`, so it cannot read files of the computer. A screen gets project files only as bytes, through a query.
 - Zod and every shared type live in `packages/contracts`. See [team/contracts.md](team/contracts.md).
 - Vercel AI SDK: `ai` is version 7. Use `generateText` with `Output.object` for structured output, because `generateObject` is deprecated in this version.
-- Key vault: keys are stored in the app's own data folder through Electron `safeStorage`. On Linux without a keyring, safeStorage falls back to storing keys without real encryption (`basic_text`). The app then warns and asks before storing a key. API keys are hidden only in error messages. A server that echoes a key inside a successful answer would not be caught.
+- Key vault: keys are stored in the app's own data folder through Electron `safeStorage`. On Linux without a keyring, safeStorage falls back to storing keys without real encryption (`basic_text`). The app then warns and asks before storing a key. API keys are hidden only in error messages. Source keys (CORE, Semantic Scholar, Zotero) are in the same vault, and are also removed from what jobs and queries save or show through their context. A server that echoes a key inside a successful answer would not be caught.
 
 ## 2. Export
 
@@ -274,7 +275,7 @@ This turns downloaded papers into citable passages on the laptop. No paper text 
 | Reranker | A small model run with transformers.js re-orders search results so agents see the best 8–15 passages |
 | Screening ranker | A simple TypeScript model that learns from include/exclude decisions and moves likely-relevant papers to the top |
 
-**As built.** Nothing yet. `Passage` has `page`, `bbox` and `hiddenTextFlag`, and the passages port never returns a flagged passage. `@huggingface/transformers` is installed in `feature-literature`, but the install scripts of its `onnxruntime-node` and `protobufjs` dependencies are blocked on purpose in `pnpm-workspace.yaml`. P2 revisits that when embeddings are built.
+**As built.** Nothing yet. `Passage` has `page`, `bbox` and `hiddenTextFlag`, and the passages port never returns a flagged passage. `@huggingface/transformers` loads in development and in the packaged Linux app. The blocked install scripts of `onnxruntime-node` and `protobufjs` are not needed for that. PDF.js draws pages under the window's security rules.
 
 ## 11. Local storage (the shared memory)
 

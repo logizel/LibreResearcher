@@ -11,7 +11,7 @@ You need Node.js 24 or newer, pnpm, and a C++ compiler. The first install compil
 ```bash
 pnpm install     # install everything
 pnpm dev         # open the app
-pnpm dev:fake    # open the app with fake AI models and fake papers: no API keys needed
+pnpm dev:fake    # open the app with fake AI models and fake data: no API keys needed
 ```
 
 Check your setup with `pnpm lint && pnpm typecheck && pnpm test`.
@@ -26,6 +26,7 @@ Check your setup with `pnpm lint && pnpm typecheck && pnpm test`.
 | [docs/team/workflow.md](docs/team/workflow.md) | Branches, pull requests, approvals, migrations, releases |
 | [docs/team/contracts.md](docs/team/contracts.md) | The shared data shapes and ports |
 | [docs/team/writing-jobs.md](docs/team/writing-jobs.md) | How to write a background job |
+| [docs/team/queries-and-screens.md](docs/team/queries-and-screens.md) | How a screen reads data, and how to use files, PDFs and source keys |
 | [docs/plan/roadmap.md](docs/plan/roadmap.md) | Milestones, and the plan for each person |
 | [CLAUDE.md](CLAUDE.md) | Rules for AI assistants working in this repo |
 
