@@ -1,6 +1,5 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
-import { pathToFileURL } from 'node:url'
 import { createFakeModel, testProviderKey } from '@libre/core'
 import {
   app,
@@ -8,11 +7,13 @@ import {
   dialog,
   type IpcMainInvokeEvent,
   ipcMain,
+  protocol,
   safeStorage,
   session,
 } from 'electron'
 import { checkProjectFolder } from '../shared/projectFolder'
 import type { WorkerInit } from '../shared/protocol'
+import { APP_PAGE, APP_SCHEME, createAppHandler } from './appProtocol'
 import { readFlags } from './flags'
 import { createIpcRouter, registerIpc } from './ipc'
 import { appName } from './profile'
@@ -31,7 +32,12 @@ if (!app.commandLine.hasSwitch('user-data-dir')) {
 const outDir = path.join(import.meta.dirname, '..')
 const flags = readFlags(process.env, app.isPackaged)
 const devServer = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
-const pageUrl = devServer ?? pathToFileURL(path.join(outDir, 'renderer/index.html')).href
+const pageUrl = devServer ?? APP_PAGE
+
+// Must be set before the app is ready. `standard` and `secure` make it behave like an https page.
+protocol.registerSchemesAsPrivileged([
+  { scheme: APP_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true } },
+])
 
 let window: BrowserWindow | null = null
 
@@ -92,6 +98,7 @@ function showError(message: string): void {
 async function main(): Promise<void> {
   await app.whenReady()
   lockDownPages()
+  protocol.handle(APP_SCHEME, createAppHandler(path.join(outDir, 'renderer')))
 
   const userData = app.getPath('userData')
   const settings = createSettingsStore(path.join(userData, 'settings.json'))

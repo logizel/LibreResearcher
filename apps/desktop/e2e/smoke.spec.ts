@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { _electron, type ElectronApplication, expect, type Page, test } from '@playwright/test'
 
 const desktopDir = path.join(import.meta.dirname, '..')
@@ -213,7 +214,63 @@ test('the page is locked down', async () => {
     return { wasPrevented, url: contents.getURL() }
   })
   expect(after.wasPrevented).toBe(true)
-  expect(after.url).toMatch(/^file:.*index\.html/)
+  expect(after.url).toMatch(/^app:\/\/libre\/index\.html/)
+})
+
+test('the page cannot read files of the computer', async () => {
+  const secret = path.join(tmp, 'private.txt')
+  fs.writeFileSync(secret, 'private')
+  fs.writeFileSync(path.join(tmp, 'private.js'), 'window.privateRan = true')
+  await expect(nav('/jobs')).toBeVisible()
+  const found = await page.evaluate(
+    async ([secretUrl, scriptUrl]) => {
+      const tryFetch = (url: string) =>
+        fetch(url).then(
+          async (r) => `${r.status} ${await r.text()}`,
+          () => 'failed',
+        )
+      const tryScript = (url: string) =>
+        new Promise<string>((resolve) => {
+          const script = document.createElement('script')
+          script.src = url
+          script.onload = () => resolve('loaded')
+          script.onerror = () => resolve('failed')
+          document.body.append(script)
+        })
+      const request = new XMLHttpRequest()
+      const viaXhr = await new Promise<string>((resolve) => {
+        request.onload = () => resolve(request.responseText)
+        request.onerror = () => resolve('failed')
+        try {
+          request.open('GET', secretUrl)
+          request.send()
+        } catch {
+          resolve('failed')
+        }
+      })
+      return {
+        fetched: await tryFetch(secretUrl),
+        viaXhr,
+        script: await tryScript(scriptUrl),
+        ran: 'privateRan' in window,
+        outside: await tryFetch('app://libre/..%2f..%2fpackage.json'),
+        otherHost: await tryFetch('app://other/index.html'),
+        own: (await tryFetch('app://libre/index.html')).slice(0, 3),
+        protocol: location.protocol,
+      }
+    },
+    [pathToFileURL(secret).href, pathToFileURL(path.join(tmp, 'private.js')).href],
+  )
+  expect(found).toEqual({
+    fetched: 'failed',
+    viaXhr: 'failed',
+    script: 'failed',
+    ran: false,
+    outside: '404 ',
+    otherHost: 'failed',
+    own: '200',
+    protocol: 'app:',
+  })
 })
 
 test('a weakly stored key needs a confirmation, and never reaches files or the page', async () => {
