@@ -1,15 +1,13 @@
-import { builtinModules } from 'node:module'
+import { isBuiltin } from 'node:module'
 import type { Plugin } from 'vite'
 
 const FORBIDDEN = ['@libre/core', 'better-sqlite3', 'drizzle-orm', 'sqlite-vec', 'electron']
-const BUILTINS = new Set(builtinModules)
 
-function isForbidden(source: string): boolean {
-  if (source.startsWith('node:')) return true
-  const parts = source.split('/')
-  const name = parts.slice(0, source.startsWith('@') ? 2 : 1).join('/')
-  return BUILTINS.has(name) || FORBIDDEN.includes(name)
-}
+const packageName = (source: string) =>
+  source
+    .split('/')
+    .slice(0, source.startsWith('@') ? 2 : 1)
+    .join('/')
 
 /** Fails the renderer build when anything in it imports code that needs Node or the database. */
 export function rendererOnly(): Plugin {
@@ -17,11 +15,17 @@ export function rendererOnly(): Plugin {
     name: 'libre:renderer-only',
     enforce: 'pre',
     apply: 'build',
-    resolveId(source, importer) {
-      if (importer && isForbidden(source)) {
+    async resolveId(source, importer) {
+      if (!importer) return null
+      const refuse = () =>
         this.error(`The renderer must not import "${source}" (imported by ${importer})`)
-      }
-      return null
+
+      if (source.startsWith('node:') || FORBIDDEN.includes(packageName(source))) refuse()
+      if (!isBuiltin(source)) return null
+      // An npm package may share its name with a builtin, such as `events`. That one is fine.
+      const resolved = await this.resolve(source, importer, { skipSelf: true })
+      if (!resolved?.id.includes('/node_modules/')) refuse()
+      return resolved
     },
   }
 }

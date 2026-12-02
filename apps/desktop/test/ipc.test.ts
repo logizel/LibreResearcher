@@ -19,6 +19,7 @@ import { EVENT_CHANNELS, INVOKE_CHANNELS } from '../src/shared/channels'
 const KEY = 'sk-super-secret-123'
 const tmpDirs: string[] = []
 afterEach(() => {
+  vi.restoreAllMocks()
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
 
@@ -205,6 +206,64 @@ describe('settings', () => {
       ],
     })
     expect(vault.status()).toEqual([{ providerId: 'an', stored: true }])
+  })
+})
+
+describe('keys when providers change', () => {
+  const moved = {
+    ...settings,
+    providers: [{ ...settings.providers[0], baseURL: 'https://other.example' }],
+  }
+
+  it('when the key cannot be deleted, the old server stays', async () => {
+    const { router, vault, vaultFile, store, worker } = setup()
+    vault.set('oa', KEY)
+    const before = fs.readFileSync(vaultFile)
+    fs.writeFileSync(vaultFile, '{ corrupt')
+    await expect(router.handle('settings:set', moved)).rejects.toThrow(/vault/i)
+    expect(store.get()).toEqual(settings)
+    fs.writeFileSync(vaultFile, before)
+    expect(vault.get('oa')).toBe(KEY)
+    expect(worker.configChanged).toHaveBeenCalledOnce()
+  })
+
+  it('a key deleted before saving failed is also dropped by the worker', async () => {
+    const { router, vault, store, worker } = setup()
+    vault.set('oa', KEY)
+    vi.spyOn(store, 'set').mockImplementation(() => {
+      throw new Error('disk full')
+    })
+    await expect(router.handle('settings:set', moved)).rejects.toThrow('disk full')
+    expect(vault.get('oa')).toBeNull()
+    expect(worker.configChanged).toHaveBeenCalledOnce()
+  })
+
+  it('a newly added provider does not inherit a leftover key', async () => {
+    const { router, vault } = setup()
+    vault.set('later', KEY)
+    vault.set('oa', KEY)
+    const later = { id: 'later', kind: 'openai' as const, family: 'gpt' }
+    await router.handle('settings:set', { ...settings, providers: [...settings.providers, later] })
+    expect(vault.status()).toEqual([{ providerId: 'oa', stored: true }])
+  })
+
+  it('after settings were reset, providers added again do not inherit old keys', async () => {
+    const { vault, settingsFile, vaultFile, worker, testKey } = setup()
+    vault.set('oa', KEY)
+    fs.writeFileSync(settingsFile, '{ broken')
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const store = createSettingsStore(settingsFile)
+    expect(fs.existsSync(`${settingsFile}.bad`)).toBe(true)
+    const router = createIpcRouter({
+      vault,
+      settings: store,
+      worker,
+      pickDir: async () => null,
+      testKey,
+    })
+    await router.handle('settings:set', moved)
+    expect(vault.status()).toEqual([])
+    expect(fs.readFileSync(vaultFile, 'utf8')).not.toContain('"oa"')
   })
 })
 

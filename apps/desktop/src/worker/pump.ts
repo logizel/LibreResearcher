@@ -6,21 +6,31 @@ export interface TickPump {
   stop(): void
 }
 
-/** Runs ticks one at a time. `before` finishes ahead of every tick. */
+/** Runs ticks one at a time, each only once `ready` has settled. */
 export function createTickPump(opts: {
   tick(): Promise<void>
-  before?(): Promise<void>
+  /** What must settle before a tick. It may be replaced by something newer at any time. */
+  ready?(): Promise<void>
   onError(e: unknown): void
 }): TickPump {
   let wanted = false
   let stopped = false
   let running: Promise<void> | null = null
 
+  /** Returns only when nothing newer appeared while waiting. */
+  async function untilReady(): Promise<void> {
+    let waitedFor: Promise<void> | undefined
+    while (waitedFor !== opts.ready?.()) {
+      waitedFor = opts.ready?.()
+      await waitedFor
+    }
+  }
+
   async function run(): Promise<void> {
     while (wanted && !stopped) {
       wanted = false
       try {
-        await opts.before?.()
+        await untilReady()
         if (!stopped) await opts.tick()
       } catch (e) {
         if (!stopped) opts.onError(e)

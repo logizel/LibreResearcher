@@ -1,7 +1,10 @@
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { inspect } from 'node:util'
 import type {
   Approval,
   AuditEntry,
@@ -10,6 +13,8 @@ import type {
   JobHandler,
   Settings,
 } from '@libre/contracts'
+import { coreJobs, openProject } from '@libre/core'
+import { generateText, type LanguageModel, streamText } from 'ai'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { workerModules } from '../src/modules.worker'
@@ -18,9 +23,11 @@ import { createWorkerSession, type WorkerSessionDeps } from '../src/worker/sessi
 
 const packagesDir = fileURLToPath(new URL('../../../packages', import.meta.url))
 const tmpDirs: string[] = []
-const sessions: { close(): void }[] = []
-afterEach(() => {
-  for (const s of sessions.splice(0)) s.close()
+const servers: http.Server[] = []
+const sessions: { close(): Promise<void> }[] = []
+afterEach(async () => {
+  for (const s of sessions.splice(0)) await s.close()
+  for (const s of servers.splice(0)) s.close()
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
 
@@ -59,7 +66,7 @@ describe('worker session', () => {
     const created = await call<{ id: string }>(first, 'project:create', { dir, ...details })
     expect(created).toMatchObject({ name: 'P', topic: 't' })
     expect(fs.existsSync(path.join(dir, 'pdfs'))).toBe(true)
-    first.close()
+    await first.close()
     const reopened = await call(setup().session, 'project:open', { dir })
     expect(reopened).toEqual(created)
   })
@@ -74,7 +81,7 @@ describe('worker session', () => {
     const dir = tmpDir()
     const first = setup().session
     await call(first, 'project:create', { dir, ...details })
-    first.close()
+    await first.close()
     await expect(
       call(setup().session, 'project:create', { dir, ...details, name: 'Other' }),
     ).rejects.toThrow(/already/i)
@@ -135,36 +142,83 @@ describe('worker session', () => {
     expect(events.map((e) => e.channel)).toContain('approvals:updated')
   })
 
-  it('recovers jobs left running before the first tick', async () => {
-    const dir = tmpDir()
-    let release: () => void = () => {}
-    let runs = 0
-    const slow: JobHandler<unknown> = {
+  /** A job that saves a checkpoint and then runs until it is aborted or `release` is called. */
+  function slowJob(limits: JobHandler<unknown>['limits'] = {}) {
+    const started: unknown[] = []
+    let release = () => {}
+    const handler: JobHandler<unknown> = {
       type: 'slow',
       input: z.unknown(),
-      run: async () => {
-        runs++
-        if (runs === 1) await new Promise<void>((r) => (release = r))
+      limits,
+      run: (ctx) => {
+        started.push(ctx.getCheckpoint())
+        ctx.checkpoint(started.length)
+        return new Promise<void>((resolve, reject) => {
+          release = resolve
+          ctx.signal.addEventListener('abort', () => reject(ctx.signal.reason))
+        })
       },
     }
     const modules: FeatureModule[] = workerModules.map((m) =>
-      m.id === 'ideas' ? { ...m, jobs: [...m.jobs, slow] } : m,
+      m.id === 'ideas' ? { ...m, jobs: [...m.jobs, handler] } : m,
     )
+    return { modules, started, release: () => release() }
+  }
+
+  it('closing stops a running job without using an attempt; it resumes in the next session', async () => {
+    const { modules, started, release } = slowJob({ maxAttempts: 1 })
+    const dir = tmpDir()
     const first = setup({ modules }).session
     await call(first, 'project:create', { dir, ...details })
     await call(first, 'jobs:enqueue', { module: 'ideas', type: 'slow', input: {} })
-    await vi.waitFor(() => expect(runs).toBe(1))
-    first.close()
+    await vi.waitFor(() => expect(started).toHaveLength(1))
+    await first.close()
+    await expect(call(first, 'jobs:list')).rejects.toThrow(/open a project/i)
+
+    const second = setup({ modules }).session
+    await call(second, 'project:open', { dir })
+    await vi.waitFor(() => expect(started).toEqual([null, 1]))
+    release()
+    await second.idle()
+    expect(await call<Job[]>(second, 'jobs:list')).toMatchObject([
+      { status: 'succeeded', attempts: 1 },
+    ])
+  })
+
+  it('recovers jobs left running by a crash before the first tick, using an attempt', async () => {
+    const { modules, started, release } = slowJob()
+    const dir = tmpDir()
+    const first = setup({ modules }).session
+    await call(first, 'project:create', { dir, ...details })
+    await call(first, 'jobs:enqueue', { module: 'ideas', type: 'slow', input: {} })
+    await vi.waitFor(() => expect(started).toHaveLength(1))
+    await first.close()
+    // A clean close re-queues the job; a crash would have left it running.
+    const good = createMigrationResolver({ packaged: false, resourcesPath: '', packagesDir })
+    const db = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
+    db.db.update(coreJobs).set({ status: 'running' }).run()
+    db.close()
 
     const second = setup({ modules })
     await call(second.session, 'project:open', { dir })
-    await second.session.idle()
+    await vi.waitFor(() => expect(started).toHaveLength(2))
     release()
-    const jobs = await call<Job[]>(second.session, 'jobs:list')
-    expect(jobs.map((j) => j.status)).toEqual(['succeeded'])
+    await second.session.idle()
     expect(second.events[0]).toMatchObject({
       channel: 'jobs:updated',
-      payload: { status: 'queued' },
+      payload: { status: 'queued', attempts: 2 },
+    })
+    expect(await call<Job[]>(second.session, 'jobs:list')).toMatchObject([{ status: 'succeeded' }])
+  })
+
+  it('a project that could not be created leaves no database behind, so it can be tried again', async () => {
+    const good = createMigrationResolver({ packaged: false, resourcesPath: '', packagesDir })
+    const dir = tmpDir()
+    const bad = setup({ migrationsFor: (id) => (id === 'ideas' ? '/missing' : good(id)) }).session
+    await expect(call(bad, 'project:create', { dir, ...details })).rejects.toThrow()
+    expect(fs.readdirSync(dir).filter((f) => f.startsWith('project.sqlite'))).toEqual([])
+    expect(await call(setup().session, 'project:create', { dir, ...details })).toMatchObject({
+      name: 'P',
     })
   })
 })
@@ -211,7 +265,7 @@ describe('worker session keys', () => {
     expect(seen).toEqual(['m'])
     expect(requestKey.mock.calls).toEqual([['oa']])
     expect(JSON.stringify([events, errors])).not.toContain('secret-key')
-    session.close()
+    await session.close()
     for (const f of fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile())) {
       expect(fs.readFileSync(path.join(dir, f.name)).includes('secret-key')).toBe(false)
     }
@@ -247,5 +301,240 @@ describe('worker session keys', () => {
     const { session } = setup({ requestKey })
     await session.configure(settings)
     expect(requestKey).not.toHaveBeenCalled()
+  })
+})
+
+describe('worker session and servers', () => {
+  const KEY = 'sk-live-secret/+"quoted'
+
+  /** A server that records the keys it gets, and answers with `respond`. */
+  async function serve(respond: (auth: string, res: http.ServerResponse) => void) {
+    const seen: string[] = []
+    const server = http.createServer((req, res) => {
+      const auth = req.headers.authorization ?? ''
+      seen.push(auth)
+      req.resume().on('end', () => respond(auth, res))
+    })
+    servers.push(server)
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    return { seen, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` }
+  }
+
+  const settingsFor = (baseURL: string): Settings => ({
+    providers: [{ id: 'oa', kind: 'openai-compatible', baseURL, family: 'gpt' }],
+    assignments: [{ agentId: 'planner', models: [{ providerId: 'oa', modelId: 'm' }] }],
+  })
+
+  const withJob = (run: JobHandler<unknown>['run']): FeatureModule[] =>
+    workerModules.map((m) =>
+      m.id === 'ideas'
+        ? { ...m, jobs: [{ type: 'model', input: z.unknown(), limits: { maxAttempts: 1 }, run }] }
+        : m,
+    )
+
+  const runModelJob = async (session: ReturnType<typeof setup>['session']) => {
+    await call(session, 'jobs:enqueue', { module: 'ideas', type: 'model', input: {} })
+    await session.idle()
+  }
+
+  const dump = (value: unknown) =>
+    inspect(value, { depth: Infinity, showHidden: true, maxStringLength: Infinity })
+
+  const forms = (key: string) => [key, encodeURIComponent(key), JSON.stringify(key).slice(1, -1)]
+
+  const ask: Record<string, (model: LanguageModel) => Promise<unknown>> = {
+    generate: (model) => generateText({ model, prompt: 'p', maxRetries: 0 }),
+    stream: async (model) => {
+      let failure: unknown
+      const result = streamText({
+        model,
+        prompt: 'p',
+        maxRetries: 0,
+        onError: ({ error }) => {
+          failure = error
+        },
+      })
+      for await (const _ of result.fullStream);
+      throw failure
+    },
+  }
+
+  const replies: Record<string, (auth: string, res: http.ServerResponse) => void> = {
+    'an error status': (auth, res) => {
+      res.writeHead(401, { 'content-type': 'application/json', 'x-echo': encodeURIComponent(auth) })
+      res.end(JSON.stringify({ error: { message: `Bad key ${auth}`, type: 't', code: auth } }))
+    },
+    'an unreadable answer': (auth, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(`{ "you sent": ${JSON.stringify(auth)}`)
+    },
+    'a broken stream': (auth, res) => {
+      res.writeHead(200, { 'content-type': 'text/event-stream' })
+      res.end(`data: ${JSON.stringify({ error: { message: `Bad key ${auth}` } })}\n\n`)
+    },
+  }
+
+  for (const [mode, request] of Object.entries(ask)) {
+    for (const [name, respond] of Object.entries(replies)) {
+      it(`${mode}: ${name} that repeats the key leaks it nowhere`, async () => {
+        const { url, seen } = await serve(respond)
+        let caught: unknown
+        const { session, events, errors } = setup({
+          fakeModels: false,
+          requestKey: async () => KEY,
+          modules: withJob(async (ctx) => {
+            try {
+              await request(ctx.models.forAgent('planner')[0]?.model as LanguageModel)
+            } catch (e) {
+              caught = e
+              const detail = { message: (e as Error).message, all: dump(e) }
+              ctx.audit({
+                actor: 'system',
+                action: 'model.failed',
+                model: null,
+                promptHash: null,
+                detail,
+              })
+              ctx.progress('failed', detail)
+              throw e
+            }
+          }),
+        })
+        await session.configure(settingsFor(url))
+        const dir = tmpDir()
+        await call(session, 'project:create', { dir, ...details })
+        await runModelJob(session)
+
+        expect(seen).toEqual([`Bearer ${KEY}`])
+        const [job] = await call<Job[]>(session, 'jobs:list')
+        const audit = await call<AuditEntry[]>(session, 'audit:list')
+        expect(job).toMatchObject({ status: 'failed' })
+        expect(audit.map((a) => a.action)).toEqual(['model.failed'])
+        await session.close()
+        const file = fs.readFileSync(path.join(dir, 'project.sqlite'), 'latin1')
+        for (const form of forms(KEY)) {
+          for (const place of [
+            dump(caught),
+            dump(job),
+            dump(audit),
+            dump(events),
+            errors.join(),
+            file,
+          ]) {
+            expect(place).not.toContain(form)
+          }
+        }
+      })
+    }
+  }
+
+  it('a replaced key is still removed from errors', async () => {
+    let key = 'first-key-1'
+    const { session } = setup({
+      fakeModels: false,
+      requestKey: async () => key,
+      modules: withJob(() => Promise.reject(new Error('both first-key-1 and second-key-2'))),
+    })
+    await session.configure(settingsFor('http://127.0.0.1:1'))
+    key = 'second-key-2'
+    await session.configure(settingsFor('http://127.0.0.1:1'))
+    await call(session, 'project:create', { dir: tmpDir(), ...details })
+    await runModelJob(session)
+    const [job] = await call<Job[]>(session, 'jobs:list')
+    expect(job?.error).toBe('both [redacted] and [redacted]')
+  })
+
+  const fail = (_auth: string, res: http.ServerResponse) => void res.writeHead(400).end('{}')
+  const tryModel = (model: LanguageModel) =>
+    generateText({ model, prompt: 'p', maxRetries: 0 }).catch(() => {})
+
+  it('while new keys are on their way, jobs keep the old server with the old key', async () => {
+    const oldServer = await serve(fail)
+    const newServer = await serve(fail)
+    let answer: (key: string) => void = () => {}
+    let requestKey: () => Promise<string> = async () => 'old-key'
+    const started: (() => void)[] = []
+    const { session } = setup({
+      fakeModels: false,
+      requestKey: () => requestKey(),
+      modules: withJob(async (ctx) => {
+        const model = () => ctx.models.forAgent('planner')[0]?.model as LanguageModel
+        await new Promise<void>((resolve) => started.push(resolve))
+        await tryModel(model())
+      }),
+    })
+    await session.configure(settingsFor(oldServer.url))
+    await call(session, 'project:create', { dir: tmpDir(), ...details })
+    const running = runModelJob(session)
+    await vi.waitFor(() => expect(started).toHaveLength(1))
+
+    requestKey = () => new Promise((resolve) => (answer = resolve))
+    const configured = session.configure(settingsFor(newServer.url))
+    started[0]?.()
+    await vi.waitFor(() => expect(oldServer.seen).toEqual(['Bearer old-key']))
+    expect(newServer.seen).toEqual([])
+
+    answer('new-key')
+    await configured
+    await running
+    const next = runModelJob(session)
+    await vi.waitFor(() => expect(started).toHaveLength(2))
+    started[1]?.()
+    await next
+    expect(oldServer.seen).toEqual(['Bearer old-key'])
+    expect(newServer.seen).toEqual(['Bearer new-key'])
+  })
+
+  it('a model that was already handed out keeps its own server and key', async () => {
+    const oldServer = await serve(fail)
+    const newServer = await serve(fail)
+    let key = 'old-key'
+    let proceed: () => void = () => {}
+    let ready = false
+    const { session } = setup({
+      fakeModels: false,
+      requestKey: async () => key,
+      modules: withJob(async (ctx) => {
+        const model = ctx.models.forAgent('planner')[0]?.model as LanguageModel
+        await new Promise<void>((resolve) => {
+          proceed = resolve
+          ready = true
+        })
+        await tryModel(model)
+      }),
+    })
+    await session.configure(settingsFor(oldServer.url))
+    await call(session, 'project:create', { dir: tmpDir(), ...details })
+    const running = runModelJob(session)
+    await vi.waitFor(() => expect(ready).toBe(true))
+    key = 'new-key'
+    await session.configure(settingsFor(newServer.url))
+    proceed()
+    await running
+    expect(oldServer.seen).toEqual(['Bearer old-key'])
+    expect(newServer.seen).toEqual([])
+  })
+
+  it('an older settings change that answers late never replaces a newer one', async () => {
+    const oldServer = await serve(fail)
+    const newServer = await serve(fail)
+    const answers: ((key: string) => void)[] = []
+    const { session } = setup({
+      fakeModels: false,
+      requestKey: () => new Promise((resolve) => answers.push(resolve)),
+      modules: withJob((ctx) =>
+        tryModel(ctx.models.forAgent('planner')[0]?.model as LanguageModel),
+      ),
+    })
+    const older = session.configure(settingsFor(oldServer.url))
+    const newer = session.configure(settingsFor(newServer.url))
+    answers[1]?.('new-key')
+    await newer
+    answers[0]?.('old-key')
+    await older
+    await call(session, 'project:create', { dir: tmpDir(), ...details })
+    await runModelJob(session)
+    expect(newServer.seen).toEqual(['Bearer new-key'])
+    expect(oldServer.seen).toEqual([])
   })
 })

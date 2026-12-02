@@ -13,16 +13,19 @@ import {
 import {
   coreProject,
   createJobRunner,
+  createKeyRedactor,
   createModelRegistry,
   type JobRunner,
   listAudit,
   openProject,
   type ProjectHandle,
   type RunnerEvent,
+  redactModel,
   wirePorts,
 } from '@libre/core'
+import { checkProjectFolder } from '../shared/projectFolder'
 import type { WorkerArg, WorkerChannel, WorkerResult } from '../shared/protocol'
-import { createKeyCache } from './keyCache'
+import { fetchKeys } from './keys'
 import type { MigrationResolver } from './migrations'
 import { createTickPump, type TickPump } from './pump'
 
@@ -43,7 +46,8 @@ export interface WorkerSession {
   configure(settings: Settings): Promise<void>
   /** Resolves when no job is running or queued to run. */
   idle(): Promise<void>
-  close(): void
+  /** Stops the running job without using an attempt, then closes the database. */
+  close(): Promise<void>
 }
 
 type Handlers = {
@@ -54,19 +58,50 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /** Everything the worker does for one project. Opens at most one. */
 export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
-  let settings: Settings = { providers: [], assignments: [] }
+  /** Settings and their keys change together, so a key is never used with another server. */
+  let active: { settings: Settings; keys: ReadonlyMap<string, string> } = {
+    settings: { providers: [], assignments: [] },
+    keys: new Map(),
+  }
+  /** The newest `configure` call. */
+  let latest = 0
+  /** Settles when the newest settings and their keys are in use. */
+  let configured: Promise<void> = Promise.resolve()
   let project: ProjectHandle | null = null
   let runner: JobRunner | null = null
   let pump: TickPump | null = null
-  /** Settles when the keys for the current settings have arrived. */
-  let keysReady: Promise<void> = Promise.resolve()
 
-  const keys = createKeyCache({ request: deps.requestKey, warn: deps.log })
+  /** Knows every key this worker ever received. */
+  const redactor = createKeyRedactor()
+  const log = (message: string) => deps.log(redactor.redact(message))
 
-  /** Reads settings and keys at call time, so changes apply to the next model request. */
   const models: ModelRegistry = {
-    forAgent: (agentId) =>
-      createModelRegistry({ settings, getKey: keys.get, fake: deps.fakeModels }).forAgent(agentId),
+    forAgent(agentId) {
+      const { settings, keys } = active
+      const registry = createModelRegistry({
+        settings,
+        getKey: (id) => keys.get(id) ?? null,
+        fake: deps.fakeModels,
+      })
+      return registry
+        .forAgent(agentId)
+        .map(({ ref, model }) => ({ ref, model: redactModel(model, redactor) }))
+    },
+  }
+
+  async function configure(settings: Settings): Promise<void> {
+    const mine = ++latest
+    const assigned = settings.assignments.flatMap((a) => a.models.map((m) => m.providerId))
+    const keys = await fetchKeys(deps.fakeModels ? [] : assigned, {
+      warn: log,
+      async request(providerId) {
+        const key = await deps.requestKey(providerId)
+        if (key !== null) redactor.add(key)
+        return key
+      },
+    })
+    // Newer settings arrived meanwhile; theirs are the right keys.
+    if (mine === latest) active = { settings, keys }
   }
 
   function emit(e: RunnerEvent): void {
@@ -110,14 +145,15 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
         ),
         models,
         emit,
+        redact: redactor.redact,
       })
       jobs.recover()
       project = handle
       runner = jobs
       pump = createTickPump({
-        before: () => keysReady,
+        ready: () => configured,
         tick: () => jobs.tick(),
-        onError: (e) => deps.log(`Running jobs failed: ${messageOf(e)}`),
+        onError: (e) => log(`Running jobs failed: ${messageOf(e)}`),
       })
       pump.wake()
       return identity
@@ -127,22 +163,27 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
     }
   }
 
-  const databaseFile = (dir: string) => path.join(dir, 'project.sqlite')
-
   function create(req: ProjectCreateRequest): Project {
-    if (!path.isAbsolute(req.dir)) throw new Error('The project folder must be a full path.')
     const { dir, ...details } = req
-    return start(dir, (handle) => {
-      if (readProject(handle)) throw new Error(`There is already a project in ${dir}. Open it.`)
-      const row = { ...details, id: ProjectIdSchema.parse(newId('prj')), createdAt: Date.now() }
-      handle.db.insert(coreProject).values(row).run()
-      return row
-    })
+    checkProjectFolder('project:create', dir)
+    try {
+      return start(dir, (handle) => {
+        const row = { ...details, id: ProjectIdSchema.parse(newId('prj')), createdAt: Date.now() }
+        handle.db.insert(coreProject).values(row).run()
+        return row
+      })
+    } catch (e) {
+      // This call created the database, so it may remove it. Then creating can be tried again.
+      for (const suffix of ['', '-wal', '-shm']) {
+        fs.rmSync(path.join(dir, `project.sqlite${suffix}`), { force: true })
+      }
+      throw e
+    }
   }
 
   function open(dir: string): Project {
     // Checked first, because opening the database would create it.
-    if (!fs.existsSync(databaseFile(dir))) throw new Error(`There is no project in ${dir}.`)
+    checkProjectFolder('project:open', dir)
     return start(dir, (handle) => {
       const existing = readProject(handle)
       if (!existing) throw new Error(`There is no project in ${dir}.`)
@@ -179,26 +220,31 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
 
   return {
     async handle<K extends WorkerChannel>(channel: K, arg: WorkerArg<K>) {
-      const result = await handlers[channel](arg)
-      return result as WorkerResult<K>
-    },
-    configure(next) {
-      settings = next
-      if (!deps.fakeModels) {
-        const assigned = next.assignments.flatMap((a) => a.models.map((m) => m.providerId))
-        keysReady = keys.refresh(assigned)
+      try {
+        const result = await handlers[channel](arg)
+        return result as WorkerResult<K>
+      } catch (e) {
+        throw new Error(redactor.redact(messageOf(e)))
       }
-      return keysReady
+    },
+    configure(settings) {
+      configured = configure(settings)
+      return configured
     },
     async idle() {
       await pump?.idle()
     },
-    close() {
+    async close() {
+      const open = { project, runner }
       pump?.stop()
-      project?.close()
       project = null
       runner = null
       pump = null
+      try {
+        await open.runner?.stop()
+      } finally {
+        open.project?.close()
+      }
     },
   }
 }

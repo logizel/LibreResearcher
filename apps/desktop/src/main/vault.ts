@@ -13,8 +13,8 @@ export interface SafeStorageLike {
  * The key vault on top of Electron's `safeStorage`.
  *
  * On Linux without a keyring the backend is `basic_text`, and Electron refuses to store or read
- * anything until plain text storage is switched on. We switch it on only when the researcher agreed
- * (`allowWeak`), or to read back a key. A stored key means they agreed earlier.
+ * anything until plain text storage is switched on. We switch it on only while storing a key the
+ * researcher agreed to store that way (`allowWeak`), or while reading such a key back.
  */
 export function createDesktopVault(opts: {
   file: string
@@ -26,8 +26,14 @@ export function createDesktopVault(opts: {
     if (platform === 'linux') return safeStorage.getSelectedStorageBackend()
     return platform === 'darwin' ? 'keychain' : 'dpapi'
   }
-  const allowPlainText = () => {
-    if (backend() === 'basic_text') safeStorage.setUsePlainTextEncryption(true)
+  function withPlainText<T>(allowed: boolean, action: () => T): T {
+    if (!allowed || backend() !== 'basic_text') return action()
+    safeStorage.setUsePlainTextEncryption(true)
+    try {
+      return action()
+    } finally {
+      safeStorage.setUsePlainTextEncryption(false)
+    }
   }
 
   const vault = createKeyVault({
@@ -41,13 +47,8 @@ export function createDesktopVault(opts: {
   })
   return {
     ...vault,
-    set(providerId, key, setOpts) {
-      if (setOpts?.allowWeak) allowPlainText()
-      return vault.set(providerId, key, setOpts)
-    },
-    get(providerId) {
-      if (vault.status().some((k) => k.providerId === providerId)) allowPlainText()
-      return vault.get(providerId)
-    },
+    set: (providerId, key, setOpts) =>
+      withPlainText(setOpts?.allowWeak === true, () => vault.set(providerId, key, setOpts)),
+    get: (providerId) => withPlainText(vault.storedWeakly(providerId), () => vault.get(providerId)),
   }
 }

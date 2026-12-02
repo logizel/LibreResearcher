@@ -18,6 +18,7 @@ import {
   coreJobs,
   createJobRunner,
   type JobRunner,
+  type JobRunnerOptions,
   listAudit,
   openProject,
   type ProjectHandle,
@@ -47,6 +48,7 @@ function setup(
   jobs: JobHandler<any>[],
   dir: string = tmp(),
   onEvent?: (e: RunnerEvent) => void,
+  extra: Partial<JobRunnerOptions> = {},
 ) {
   const project = openProject(dir, [])
   handles.push(project)
@@ -67,6 +69,7 @@ function setup(
       sleeps.push(ms)
     },
     now: () => clock++,
+    ...extra,
   })
   return { dir, project, runner, events, sleeps }
 }
@@ -677,5 +680,228 @@ describe('job runner', () => {
       'project.opened',
     ])
     expect(listAudit(project.db)).toHaveLength(2)
+  })
+})
+
+describe('redact', () => {
+  it('is applied to the stored error and to the events', async () => {
+    const leaky: JobHandler<unknown> = {
+      type: 'leaky',
+      input: z.unknown(),
+      limits: { maxAttempts: 1 },
+      run: () => Promise.reject(new Error('bad key sk-secret')),
+    }
+    const { runner, events } = setup([leaky], undefined, undefined, {
+      redact: (text) => text.replaceAll('sk-secret', '[redacted]'),
+    })
+    const id = runner.enqueue('literature', 'leaky', {})
+    await runner.tick()
+    expect(jobOf(runner, id).error).toBe('bad key [redacted]')
+    expect(JSON.stringify(events)).not.toContain('sk-secret')
+  })
+})
+
+describe('stop', () => {
+  /** Saves a checkpoint, then waits until it is aborted, or finishes when `release` is called. */
+  function stoppable(limits: JobHandler<unknown>['limits'] = {}) {
+    const started: unknown[] = []
+    let release = () => {}
+    const handler: JobHandler<unknown> = {
+      type: 'slow',
+      input: z.unknown(),
+      limits,
+      run(ctx) {
+        started.push(ctx.getCheckpoint())
+        ctx.checkpoint({ runs: started.length })
+        return new Promise<void>((resolve, reject) => {
+          release = resolve
+          ctx.signal.addEventListener('abort', () => reject(ctx.signal.reason))
+        })
+      },
+    }
+    return { handler, started, release: () => release() }
+  }
+
+  const runsReached = async (started: unknown[], n: number) => {
+    while (started.length < n) await new Promise((r) => setTimeout(r, 1))
+  }
+
+  it('five clean stops use no attempts, and the job resumes from its checkpoint', async () => {
+    const { handler, started, release } = stoppable()
+    const dir = tmp()
+    let id: JobId | undefined
+    for (let n = 1; n <= 5; n++) {
+      const session = setup([handler], dir)
+      session.runner.recover()
+      id ??= session.runner.enqueue('literature', 'slow', {})
+      const ticking = session.runner.tick()
+      await runsReached(started, n)
+      await session.runner.stop()
+      await ticking
+      expect(jobOf(session.runner, id)).toMatchObject({
+        status: 'queued',
+        attempts: 1,
+        error: null,
+        checkpoint: { runs: n },
+      })
+      expect(statusesOf(session.events, id).at(-1)).toBe('queued')
+      session.project.close()
+    }
+    const last = setup([handler], dir)
+    last.runner.recover()
+    const ticking = last.runner.tick()
+    await runsReached(started, 6)
+    release()
+    await ticking
+    expect(started).toEqual([null, ...[1, 2, 3, 4, 5].map((runs) => ({ runs }))])
+    expect(jobOf(last.runner, id as JobId)).toMatchObject({ status: 'succeeded', attempts: 1 })
+  })
+
+  it('a stopped job resumes even with one attempt, but a crash then uses it up', async () => {
+    const { handler, started } = stoppable({ maxAttempts: 1 })
+    const dir = tmp()
+    const first = setup([handler], dir)
+    const id = first.runner.enqueue('literature', 'slow', {})
+    void first.runner.tick()
+    await runsReached(started, 1)
+    await first.runner.stop()
+    first.project.close()
+
+    const second = setup([handler], dir)
+    second.runner.recover()
+    void second.runner.tick()
+    await runsReached(started, 2)
+    expect(jobOf(second.runner, id)).toMatchObject({ status: 'running', attempts: 1 })
+
+    // A crash: nobody stopped the runner, so the job is found `running` by the next session.
+    const third = setup([handler], dir)
+    third.runner.recover()
+    expect(jobOf(third.runner, id)).toMatchObject({ status: 'failed', attempts: 1 })
+    await second.runner.stop()
+  })
+
+  it('a crash after a clean stop uses an attempt', async () => {
+    const { handler, started } = stoppable({ maxAttempts: 3 })
+    const dir = tmp()
+    const first = setup([handler], dir)
+    const id = first.runner.enqueue('literature', 'slow', {})
+    void first.runner.tick()
+    await runsReached(started, 1)
+    await first.runner.stop()
+    const second = setup([handler], dir)
+    void second.runner.tick()
+    await runsReached(started, 2)
+    const third = setup([handler], dir)
+    third.runner.recover()
+    expect(jobOf(third.runner, id)).toMatchObject({ status: 'queued', attempts: 2 })
+    await second.runner.stop()
+  })
+
+  it('waits for a handler that is still cleaning up', async () => {
+    const gate = deferred()
+    const begun = deferred()
+    let cleanedUp = false
+    const tidy: JobHandler<unknown> = {
+      type: 'tidy',
+      input: z.unknown(),
+      async run(ctx) {
+        begun.resolve()
+        await new Promise<void>((resolve) => ctx.signal.addEventListener('abort', () => resolve()))
+        await gate.promise
+        cleanedUp = true
+      },
+    }
+    const { runner } = setup([tidy])
+    const id = runner.enqueue('literature', 'tidy', {})
+    void runner.tick()
+    await begun.promise
+    const stopping = runner.stop()
+    setTimeout(gate.resolve, 20)
+    await stopping
+    expect(cleanedUp).toBe(true)
+    expect(jobOf(runner, id).status).toBe('queued')
+  })
+
+  it('does not wait forever for a handler that ignores its signal, and drops its late result', async () => {
+    const gate = deferred()
+    const begun = deferred()
+    let lateError: unknown
+    const stubborn: JobHandler<unknown> = {
+      type: 'stubborn',
+      input: z.unknown(),
+      async run(ctx) {
+        begun.resolve()
+        await gate.promise
+        try {
+          ctx.checkpoint({ late: true })
+        } catch (e) {
+          lateError = e
+        }
+      },
+    }
+    const { runner } = setup([stubborn], undefined, undefined, { stopWaitMs: 20 })
+    const id = runner.enqueue('literature', 'stubborn', {})
+    const ticking = runner.tick()
+    await begun.promise
+    await runner.stop()
+    await ticking
+    const stopped = jobOf(runner, id)
+    expect(stopped).toMatchObject({ status: 'queued', attempts: 1, checkpoint: null })
+    gate.resolve()
+    await new Promise((r) => setTimeout(r, 5))
+    expect(lateError).toBeInstanceOf(Error)
+    expect(jobOf(runner, id)).toEqual(stopped)
+  })
+
+  it('interrupts the wait between retries', async () => {
+    const waiting = deferred()
+    const flaky: JobHandler<unknown> = {
+      type: 'flaky',
+      input: z.unknown(),
+      run: () => Promise.reject(new Error('503')),
+    }
+    const { runner } = setup([flaky], undefined, undefined, {
+      sleep: () => {
+        waiting.resolve()
+        return new Promise(() => {})
+      },
+    })
+    const id = runner.enqueue('literature', 'flaky', {})
+    const ticking = runner.tick()
+    await waiting.promise
+    await runner.stop()
+    await ticking
+    expect(jobOf(runner, id)).toMatchObject({ status: 'queued', attempts: 1 })
+  })
+
+  it('keeps a cancelled job cancelled and leaves waiting approvals alone', async () => {
+    const { handler, started } = stoppable()
+    const { runner } = setup([handler, askHandler(new Map())])
+    const waiting = runner.enqueue('literature', 'ask', { label: 'a' })
+    await runner.tick()
+    const id = runner.enqueue('literature', 'slow', {})
+    void runner.tick()
+    await runsReached(started, 1)
+    runner.cancel(id)
+    await runner.stop()
+    expect(jobOf(runner, id).status).toBe('cancelled')
+    expect(jobOf(runner, waiting).status).toBe('waiting_approval')
+    expect(pendingApproval(runner, waiting)).toBeTruthy()
+  })
+
+  it('nothing runs on a stopped runner', async () => {
+    const { handler, started } = stoppable()
+    const { runner } = setup([handler])
+    const queued = runner.enqueue('literature', 'slow', {})
+    const other = runner.enqueue('literature', 'slow', {})
+    void runner.tick()
+    await runsReached(started, 1)
+    await Promise.all([runner.stop(), runner.stop()])
+    await runner.tick()
+    expect(started).toHaveLength(1)
+    expect([queued, other].map((id) => jobOf(runner, id).status)).toEqual(['queued', 'queued'])
+    expect(() => runner.enqueue('literature', 'slow', {})).toThrow(/stopped/)
+    expect(() => runner.cancel(queued)).toThrow(/stopped/)
+    expect(() => runner.recover()).toThrow(/stopped/)
   })
 })

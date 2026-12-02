@@ -94,13 +94,19 @@ export function createIpcRouter(deps: IpcRouterDeps): IpcRouter {
     'settings:get': async () => settings.get(),
     'settings:set': async (next) => {
       const before = settings.get().providers
-      settings.set(next)
-      // A key belongs to the server it was entered for.
-      for (const old of before) {
-        const now = next.providers.find((p) => p.id === old.id)
-        if (!now || destination(now) !== destination(old)) vault.delete(old.id)
+      try {
+        // A key belongs to the server it was entered for. It is deleted before the new server is
+        // saved, so a failure here leaves the old server in place.
+        for (const id of new Set([...before, ...next.providers].map((p) => p.id))) {
+          const old = before.find((p) => p.id === id)
+          const now = next.providers.find((p) => p.id === id)
+          // A provider without an earlier entry must not inherit a leftover key.
+          if (!old || !now || destination(now) !== destination(old)) vault.delete(id)
+        }
+        settings.set(next)
+      } finally {
+        worker.configChanged()
       }
-      worker.configChanged()
     },
   }
 

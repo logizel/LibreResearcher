@@ -53,4 +53,33 @@ describe('renderer bundle', () => {
   ])('the build fails on %s', async (source) => {
     await expect(bundle(fixture(`${source}\nexport {}\n`))).rejects.toThrow(/renderer/)
   })
+
+  function withPackage(name: string, source: string): string {
+    const entryFile = fixture(source)
+    const dir = path.join(path.dirname(entryFile), 'node_modules', name)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, main: 'index.js' }))
+    fs.writeFileSync(path.join(dir, 'index.js'), 'export const marker = Math.random()\n')
+    return entryFile
+  }
+
+  it.each(['events', 'buffer'])(
+    'allows the npm package "%s", named like a builtin',
+    async (name) => {
+      const modules = await bundle(
+        withPackage(name, `import { marker } from '${name}'\nconsole.log(marker)\n`),
+      )
+      expect(modules.some((id) => id.includes(`node_modules/${name}/index.js`))).toBe(true)
+    },
+  )
+
+  it.each(['events', 'buffer'])('the build fails on the builtin "%s"', async (name) => {
+    await expect(bundle(fixture(`import '${name}'\nexport {}\n`))).rejects.toThrow(/renderer/)
+  })
+
+  it('node: always means the builtin, even beside such a package', async () => {
+    await expect(
+      bundle(withPackage('events', "import 'node:events'\nexport {}\n")),
+    ).rejects.toThrow(/renderer/)
+  })
 })

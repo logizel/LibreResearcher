@@ -64,7 +64,10 @@ class FakeWorker implements WorkerConnection {
 const answer = (channel: string): Reply =>
   channel === 'jobs:list' ? { ok: true, value: [{ id: 'j1' }] } : { ok: true, value: project }
 
-function setup(makeWorker: (n: number) => FakeWorker = () => new FakeWorker(answer)) {
+function setup(
+  makeWorker: (n: number) => FakeWorker = () => new FakeWorker(answer),
+  checkTarget: (channel: string, dir: string) => void = () => {},
+) {
   const workers: FakeWorker[] = []
   const onEvent = vi.fn()
   const onError = vi.fn()
@@ -79,6 +82,7 @@ function setup(makeWorker: (n: number) => FakeWorker = () => new FakeWorker(answ
     getKey,
     onEvent,
     onError,
+    checkTarget,
     stopTimeoutMs: 20,
   })
   return { host, workers, onEvent, onError, getKey }
@@ -133,6 +137,27 @@ describe('worker host', () => {
     await expect(host.open({ dir: '/bad' })).rejects.toThrow('Migration failed for module "ideas"')
     expect(host.current()).toEqual(project)
     expect(workers.at(-1)?.posted.at(-1)).toMatchObject({ arg: { dir: '/a' } })
+  })
+
+  it('a wrong folder leaves the open project and its worker alone', async () => {
+    const { host, workers, onEvent } = setup(undefined, (_channel, dir) => {
+      if (dir === '/wrong') throw new Error('There is no project in /wrong.')
+    })
+    await host.open({ dir: '/a' })
+    const posted = workers[0]?.posted.length
+    await expect(host.open({ dir: '/wrong' })).rejects.toThrow('no project in /wrong')
+    await expect(
+      host.create({ dir: '/wrong', name: '', topic: '', venue: '', yearFrom: 1, yearTo: 2 }),
+    ).rejects.toThrow('no project in /wrong')
+    expect(workers).toHaveLength(1)
+    expect(workers[0]?.posted).toHaveLength(posted ?? -1)
+    expect(host.current()).toEqual(project)
+    workers[0]?.send({ kind: 'event', channel: 'jobs:updated', payload: { id: 'x' } as never })
+    expect(onEvent).toHaveBeenCalledOnce()
+    // The restart budget is untouched too: a crash still restarts the worker.
+    workers[0]?.exit()
+    await settle()
+    expect(workers).toHaveLength(2)
   })
 
   it('a crash while opening is an error, not a restart loop', async () => {

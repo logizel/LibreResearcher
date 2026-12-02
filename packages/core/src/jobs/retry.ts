@@ -34,12 +34,27 @@ export class JobCancelledError extends Error {
   }
 }
 
-/** Limits, cancellation and approval pauses end a run for good; anything else may be transient. */
+/**
+ * The runner was stopped while the job ran. It is `ctx.signal.reason` then. The job goes back to
+ * `queued` and continues the same attempt in the next session.
+ */
+export class JobStoppedError extends Error {
+  readonly jobId: JobId
+
+  constructor(jobId: JobId) {
+    super(`Job ${jobId} was interrupted because the project was closed`)
+    this.name = 'JobStoppedError'
+    this.jobId = jobId
+  }
+}
+
+/** Limits, cancellation, stopping and approval pauses end a run for good; anything else may be transient. */
 export function isRetryable(e: unknown): boolean {
   return !(
     e instanceof StepLimitError ||
     e instanceof TimeLimitError ||
     e instanceof JobCancelledError ||
+    e instanceof JobStoppedError ||
     e instanceof PauseForApproval
   )
 }

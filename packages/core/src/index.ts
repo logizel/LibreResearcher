@@ -6,6 +6,7 @@ export * from './db/schema'
 export { type ApprovalAnswer, PauseForApproval } from './jobs/approvals'
 export {
   JobCancelledError,
+  JobStoppedError,
   StepLimitError,
   TimeLimitError,
   withRetry,
@@ -17,6 +18,7 @@ export {
   type JobRunnerOptions,
   type RunnerEvent,
 } from './jobs/runner'
+export { createKeyRedactor, type KeyRedactor } from './keys/redact'
 export {
   createKeyVault,
   type KeyVault,
@@ -25,6 +27,7 @@ export {
   VaultUnavailableError,
 } from './keys/vault'
 export { createFakeModel } from './models/fake'
+export { redactModel } from './models/redact'
 export {
   createModelRegistry,
   MissingKeyError,

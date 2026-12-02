@@ -69,6 +69,32 @@ describe('desktop key vault on Linux without a keyring', () => {
   })
 })
 
+describe('desktop key vault when the keyring disappears', () => {
+  it('a key stored on a real keyring never turns plain text storage on', () => {
+    const file = vaultFile()
+    const strong = linuxSafeStorage('gnome_libsecret')
+    createDesktopVault({ file, safeStorage: strong, platform: 'linux' }).set('oa', 'k')
+
+    const gone = linuxSafeStorage('basic_text')
+    const vault = createDesktopVault({ file, safeStorage: gone, platform: 'linux' })
+    expect(() => vault.get('oa')).toThrow(/not available/)
+    expect(gone.setUsePlainTextEncryption).not.toHaveBeenCalled()
+  })
+
+  it('reading a key stored with consent does not open the door for the other one', () => {
+    const file = vaultFile()
+    const strong = linuxSafeStorage('gnome_libsecret')
+    createDesktopVault({ file, safeStorage: strong, platform: 'linux' }).set('strong', 'k')
+
+    const gone = linuxSafeStorage('basic_text')
+    const vault = createDesktopVault({ file, safeStorage: gone, platform: 'linux' })
+    vault.set('weak', 'w', { allowWeak: true })
+    expect(vault.get('weak')).toBe('w')
+    expect(() => vault.get('strong')).toThrow(/not available/)
+    expect(gone.setUsePlainTextEncryption).toHaveBeenLastCalledWith(false)
+  })
+})
+
 describe('desktop key vault with a real keyring', () => {
   it('never touches the plain text switch', () => {
     const storage = linuxSafeStorage('gnome_libsecret')

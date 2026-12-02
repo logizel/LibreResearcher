@@ -73,13 +73,11 @@ describe('tick pump', () => {
     expect(started).toBe(2)
   })
 
-  it('waits for `before` (key prefetch) ahead of every tick', async () => {
+  it('waits until it is ready ahead of every tick', async () => {
     const order: string[] = []
+    const ready = settle().then(() => void order.push('ready'))
     const pump = createTickPump({
-      before: async () => {
-        await settle()
-        order.push('before')
-      },
+      ready: () => ready,
       tick: async () => {
         order.push('tick')
       },
@@ -87,7 +85,26 @@ describe('tick pump', () => {
     })
     pump.wake()
     await pump.idle()
-    expect(order).toEqual(['before', 'tick'])
+    expect(order).toEqual(['ready', 'tick'])
+  })
+
+  it('starts waiting again when something newer to wait for appears meanwhile', async () => {
+    const order: string[] = []
+    const newer = settle().then(() => void order.push('newer'))
+    let ready: Promise<void> = Promise.resolve().then(() => {
+      order.push('older')
+      ready = newer
+    })
+    const pump = createTickPump({
+      ready: () => ready,
+      tick: async () => {
+        order.push('tick')
+      },
+      onError: () => {},
+    })
+    pump.wake()
+    await pump.idle()
+    expect(order).toEqual(['older', 'newer', 'tick'])
   })
 
   it('reports an error and keeps working', async () => {

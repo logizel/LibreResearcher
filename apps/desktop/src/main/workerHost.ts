@@ -21,6 +21,8 @@ export interface WorkerHostOptions {
   getSettings(): Settings
   getKey(providerId: string): string | null
   onEvent<K extends keyof IpcEvents>(channel: K, payload: IpcEvents[K]): void
+  /** Throws if the folder cannot work. Called before the open project is closed. */
+  checkTarget(channel: 'project:open' | 'project:create', dir: string): void
   /** Something went wrong that no request can report. Shown to the researcher. */
   onError(message: string): void
   /** How long a worker may take to close before it is killed. */
@@ -193,6 +195,7 @@ export function createWorkerHost(opts: WorkerHostOptions): WorkerHost {
     req: ProjectOpenRequest | ProjectCreateRequest,
   ): Promise<Project> {
     return inOrder(async () => {
+      opts.checkTarget(channel, req.dir)
       const previous = opened
       switching = true
       try {

@@ -11,6 +11,7 @@ import {
   safeStorage,
   session,
 } from 'electron'
+import { checkProjectFolder } from '../shared/projectFolder'
 import type { WorkerInit } from '../shared/protocol'
 import { readFlags } from './flags'
 import { createIpcRouter, registerIpc } from './ipc'
@@ -107,6 +108,7 @@ async function main(): Promise<void> {
     getSettings: settings.get,
     getKey: vault.get,
     onEvent: (channel, payload) => window?.webContents.send(channel, payload),
+    checkTarget: checkProjectFolder,
     onError: showError,
   })
 

@@ -212,4 +212,35 @@ describe('createKeyVault', () => {
     expect(vault.get('toString')).toBeNull()
     expect(({} as Record<string, unknown>).k1).toBeUndefined()
   })
+
+  it('remembers which keys were stored with consent to weak storage', () => {
+    let backend = 'basic_text'
+    const crypto = { ...fakeCrypto(), backend: () => backend }
+    const vault = createKeyVault({ file, crypto })
+    vault.set('weak', 'a', { allowWeak: true })
+    backend = 'gnome_libsecret'
+    vault.set('strong', 'b', { allowWeak: true })
+    const reopened = createKeyVault({ file, crypto })
+    expect(reopened.storedWeakly('weak')).toBe(true)
+    expect(reopened.storedWeakly('strong')).toBe(false)
+    expect(reopened.storedWeakly('missing')).toBe(false)
+
+    reopened.set('weak', 'c')
+    expect(reopened.storedWeakly('weak')).toBe(false)
+    reopened.delete('strong')
+    expect(reopened.status()).toEqual([{ providerId: 'weak', stored: true }])
+  })
+
+  it('a file without consent records counts as stored without consent', () => {
+    writeFileSync(file, JSON.stringify({ version: 1, keys: { old: 'YQ==' } }))
+    const vault = createKeyVault({ file, crypto: fakeCrypto() })
+    expect(vault.storedWeakly('old')).toBe(false)
+    expect(vault.get('old')).toBe('a')
+  })
+
+  it('a malformed consent list is a corrupt file', () => {
+    writeFileSync(file, JSON.stringify({ version: 1, keys: {}, weak: 'all' }))
+    const vault = createKeyVault({ file, crypto: fakeCrypto() })
+    expect(() => vault.storedWeakly('x')).toThrow(VaultCorruptError)
+  })
 })

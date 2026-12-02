@@ -1,6 +1,7 @@
 import type { MessagePortMain } from 'electron'
 import { workerModules } from '../modules.worker'
 import type { MainToWorker, WorkerInit, WorkerToMain } from '../shared/protocol'
+import { closeThenExit } from './closeThenExit'
 import { createMigrationResolver } from './migrations'
 import { createWorkerSession } from './session'
 
@@ -9,6 +10,7 @@ import { createWorkerSession } from './session'
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 function run(init: WorkerInit, port: MessagePortMain): void {
+  const log = (message: string) => console.error(`[worker] ${message}`)
   const send = (message: WorkerToMain) => port.postMessage(message)
   const waitingForKey = new Map<
     number,
@@ -28,7 +30,7 @@ function run(init: WorkerInit, port: MessagePortMain): void {
         send({ kind: 'getKey', id, providerId })
       }),
     emit: (channel, payload) => send({ kind: 'event', channel, payload } as WorkerToMain),
-    log: (message) => console.error(`[worker] ${message}`),
+    log,
   })
 
   async function onMessage(message: MainToWorker): Promise<void> {
@@ -57,14 +59,11 @@ function run(init: WorkerInit, port: MessagePortMain): void {
     }
   }
 
-  function exit(): never {
-    session.close()
-    process.exit(0)
-  }
+  const exit = () => closeThenExit(session.close, () => process.exit(0), log)
 
   port.on('message', (e) => void onMessage(e.data as MainToWorker))
   // Main is gone, so nobody can use this worker any more.
-  port.on('close', exit)
+  port.on('close', () => void exit())
   port.start()
 }
 

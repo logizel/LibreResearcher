@@ -29,12 +29,20 @@ import {
   PauseForApproval,
   toApproval,
 } from './approvals'
-import { defaultSleep, JobCancelledError, StepLimitError, TimeLimitError, withRetry } from './retry'
+import {
+  defaultSleep,
+  JobCancelledError,
+  JobStoppedError,
+  StepLimitError,
+  TimeLimitError,
+  withRetry,
+} from './retry'
 
 export const DEFAULT_LIMITS = { maxSteps: 200, maxMs: 30 * 60_000, maxAttempts: 3 } as const
 
 /** Base wait before the first retry; doubles on each further retry. */
 const RETRY_BASE_MS = 500
+const DEFAULT_STOP_WAIT_MS = 2000
 /** setTimeout cannot wait longer than this; longer limits mean "no time limit". */
 const MAX_TIMER_MS = 2 ** 31 - 1
 const FINISHED: JobStatus[] = ['succeeded', 'failed', 'cancelled']
@@ -54,6 +62,10 @@ export interface JobRunnerOptions {
   sleep?: (ms: number) => Promise<void>
   /** Clock for stored timestamps, in epoch ms. Defaults to `Date.now`. */
   now?: () => number
+  /** Removes secrets from an error before it is stored in `job.error`. */
+  redact?: (text: string) => string
+  /** How long `stop()` waits for a handler that ignores its signal. Defaults to 2 seconds. */
+  stopWaitMs?: number
 }
 
 export interface JobRunner {
@@ -77,6 +89,12 @@ export interface JobRunner {
    * attempt, or become `failed` if they have no attempts left.
    */
   recover(): void
+  /**
+   * Stops for good, before the project is closed. A running job is aborted, keeps its checkpoint and
+   * goes back to `queued` without using an attempt. Resolves once its handler has ended, or after
+   * `stopWaitMs`. Afterwards nothing runs: `tick` does nothing and changes are refused.
+   */
+  stop(): Promise<void>
   list(): Job[]
   listApprovals(status?: Approval['status']): Approval[]
 }
@@ -95,7 +113,8 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
  *
  * Limits: `steps` is cumulative per job (persisted, never reset) and checked against `maxSteps`.
  * `maxMs` is wall time per handler run. `attempts` counts consumed attempts: the first run, each
- * retry after an error and each crash-resume, but not a re-run after an approval is answered.
+ * retry after an error and each crash-resume, but not a re-run after an approval is answered or
+ * after a clean `stop()`.
  * `recover()` fails an orphaned job that has no attempts left.
  */
 export function createJobRunner(opts: JobRunnerOptions): JobRunner {
@@ -110,7 +129,21 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     }
   }
   const now = opts.now ?? Date.now
-  const sleep = opts.sleep ?? defaultSleep
+  const redact = opts.redact ?? ((text: string) => text)
+
+  let stopping: Promise<void> | null = null
+  let stopped = false
+  let interruptWaits = () => {}
+  const stopRequested = new Promise<void>((resolve) => {
+    interruptWaits = resolve
+  })
+  const sleep = (ms: number) => Promise.race([(opts.sleep ?? defaultSleep)(ms), stopRequested])
+  /** Handlers that have not returned yet, including those whose outcome no longer counts. */
+  const liveHandlers = new Set<Promise<unknown>>()
+
+  function assertNotStopped(): void {
+    if (stopped) throw new Error('The job runner is stopped')
+  }
 
   const handlerKey = (module: ModuleId, type: string) => `${module}:${type}`
   const handlers = new Map<string, JobHandler<unknown>>()
@@ -152,7 +185,12 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   ): boolean {
     const result = db
       .update(coreJobs)
-      .set({ ...extra, status: to, updatedAt: now() })
+      .set({
+        ...extra,
+        ...(extra.error ? { error: redact(extra.error) } : {}),
+        status: to,
+        updatedAt: now(),
+      })
       .where(and(eq(coreJobs.id, id), inArray(coreJobs.status, from)))
       .run()
     if (result.changes === 0) return false
@@ -179,6 +217,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     isRetry: boolean,
   ): Promise<unknown> {
     const jobId = job.id
+    if (stopped) throw new JobStoppedError(jobId)
     const current = readJob(jobId)
     // Cancelled (or recovered) while waiting for this retry.
     if (current?.status !== 'running') throw new JobCancelledError(jobId)
@@ -257,7 +296,9 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     })
     // A handler that ignores its signal keeps running after the race is lost; swallow its outcome.
     const run = (async () => handler.run(ctx, input))()
-    run.catch(() => {})
+    liveHandlers.add(run)
+    const ended = () => void liveHandlers.delete(run)
+    run.then(ended, ended)
 
     try {
       const result = await Promise.race([run, aborted])
@@ -312,6 +353,9 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
         // must run again now instead of waiting for an answer that already came.
         const answered = getApproval(db, e.approvalId)?.status !== 'pending'
         transition(job.id, ['running'], answered ? 'queued' : 'waiting_approval')
+      } else if (e instanceof JobStoppedError) {
+        // `attempts` is already counted, so the next session continues the same attempt.
+        transition(job.id, ['running'], 'queued')
       } else {
         // No-op when the job was cancelled meanwhile: it stays cancelled.
         transition(job.id, ['running'], 'failed', { error: messageOf(e) })
@@ -322,7 +366,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   }
 
   async function drain(): Promise<void> {
-    for (;;) {
+    while (!stopped) {
       const next = db
         .select()
         .from(coreJobs)
@@ -335,8 +379,22 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     }
   }
 
+  async function shutDown(): Promise<void> {
+    interruptWaits()
+    activeRun?.controller.abort(new JobStoppedError(activeRun.jobId))
+    // The loop ends by itself now: its handler was aborted and its waits were interrupted.
+    await tickChain
+    let timer: NodeJS.Timeout | undefined
+    const waitedLongEnough = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, opts.stopWaitMs ?? DEFAULT_STOP_WAIT_MS)
+    })
+    await Promise.race([Promise.allSettled(liveHandlers), waitedLongEnough])
+    clearTimeout(timer)
+  }
+
   return {
     enqueue(module, type, input) {
+      assertNotStopped()
       const handler = handlers.get(handlerKey(module, type))
       if (!handler) throw new Error(`Unknown job type "${type}" for module "${module}"`)
       handler.input.parse(input)
@@ -363,12 +421,14 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     },
 
     tick() {
+      if (stopped) return Promise.resolve()
       const run = tickChain.then(drain)
       tickChain = run.catch(() => {})
       return run
     },
 
     respond(approvalId, r) {
+      assertNotStopped()
       const { id: _id, ...answer } = ApprovalResponseSchema.parse({ ...r, id: approvalId })
       // All statements run on the one better-sqlite3 connection, so they share this transaction.
       const { jobId, requeued } = project.sqlite.transaction(() => {
@@ -416,6 +476,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     },
 
     cancel(jobId) {
+      assertNotStopped()
       const job = readJob(jobId)
       if (!job) throw new Error(`Job ${jobId} not found`)
       if (FINISHED.includes(job.status)) return
@@ -456,6 +517,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     },
 
     recover() {
+      assertNotStopped()
       const orphans = db
         .select()
         .from(coreJobs)
@@ -475,6 +537,12 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
           transition(job.id, ['running'], 'queued', { attempts: job.attempts + 1 })
         }
       }
+    },
+
+    stop() {
+      stopped = true
+      stopping ??= shutDown()
+      return stopping
     },
 
     list() {

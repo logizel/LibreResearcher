@@ -10,6 +10,7 @@ import type {
   ProviderConfig,
 } from '@libre/contracts'
 import { generateText, type LanguageModel } from 'ai'
+import { createKeyRedactor } from '../keys/redact'
 import { createFakeModel } from './fake'
 
 /** Providers plus per-agent assignments. Same shape the contracts validate; holds no keys. */
@@ -122,18 +123,6 @@ export interface TestProviderKeyOptions {
   model?: LanguageModel
 }
 
-const REDACTED = '[redacted]'
-
-/** Providers sometimes echo the key in error text, raw or URL-encoded. */
-function redact(text: string, key: string): string {
-  if (!key) return text
-  let out = text
-  for (const form of new Set([key, encodeURIComponent(key), JSON.stringify(key).slice(1, -1)])) {
-    out = out.split(form).join(REDACTED)
-  }
-  return out
-}
-
 /**
  * OpenAI's Responses API rejects `max_output_tokens` below 16, so every provider gets 16.
  */
@@ -160,7 +149,9 @@ export async function testProviderKey(
     })
     return { ok: true }
   } catch (e) {
-    const message = redact(e instanceof Error ? e.message : String(e), key).trim()
+    const redactor = createKeyRedactor()
+    redactor.add(key)
+    const message = redactor.redact(e instanceof Error ? e.message : String(e)).trim()
     if (message) return { ok: false, error: message }
     const status = (e as { statusCode?: unknown } | null)?.statusCode
     return { ok: false, error: typeof status === 'number' ? `HTTP ${status}` : 'Key test failed' }
