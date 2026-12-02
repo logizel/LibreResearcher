@@ -1,0 +1,28 @@
+{
+  "name": "@libre/feature-ideas",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./worker": "./src/worker.ts",
+    "./renderer": "./src/renderer.tsx",
+    "./migrations": "./src/migrations.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p .",
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@libre/contracts": "workspace:*",
+    "@libre/core": "workspace:*",
+    "@libre/ui": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "react": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.3",
+    "drizzle-kit": "^0.31.11",
+    "vite": "^8.4.0"
+  }
+}

@@ -7,3 +7,7 @@ allowBuilds:
   electron: true
   esbuild: true
   lefthook: true
+  # Pulled in by @huggingface/transformers (literature). Their install scripts are explicitly not
+  # run, which keeps `pnpm install` exiting 0. P2 revisits this when real embeddings are wired.
+  onnxruntime-node: false
+  protobufjs: false

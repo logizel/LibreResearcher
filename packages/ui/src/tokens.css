@@ -1,0 +1,138 @@
+/* Design tokens and the styles of the shared components. Import once from the app entry. */
+:root {
+  --lr-color-bg: #ffffff;
+  --lr-color-surface: #f6f7f9;
+  --lr-color-border: #d5d9e0;
+  --lr-color-text: #1b1f27;
+  --lr-color-text-muted: #5b6472;
+  --lr-color-primary: #2456d6;
+  --lr-color-primary-text: #ffffff;
+  --lr-color-danger: #b42318;
+  --lr-space-1: 0.25rem;
+  --lr-space-2: 0.5rem;
+  --lr-space-3: 1rem;
+  --lr-space-4: 1.5rem;
+  --lr-radius: 6px;
+  --lr-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --lr-font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lr-color-bg: #14171c;
+    --lr-color-surface: #1d2129;
+    --lr-color-border: #333a46;
+    --lr-color-text: #e8ebf0;
+    --lr-color-text-muted: #98a1b0;
+    --lr-color-primary: #6b94ff;
+    --lr-color-primary-text: #0d1117;
+    --lr-color-danger: #ff8a80;
+  }
+}
+
+body {
+  margin: 0;
+  background: var(--lr-color-bg);
+  color: var(--lr-color-text);
+  font-family: var(--lr-font);
+}
+
+.lr-button {
+  font: inherit;
+  padding: var(--lr-space-1) var(--lr-space-3);
+  border: 1px solid var(--lr-color-border);
+  border-radius: var(--lr-radius);
+  background: var(--lr-color-surface);
+  color: var(--lr-color-text);
+  cursor: pointer;
+}
+.lr-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.lr-button--primary {
+  background: var(--lr-color-primary);
+  border-color: var(--lr-color-primary);
+  color: var(--lr-color-primary-text);
+}
+.lr-button--danger {
+  color: var(--lr-color-danger);
+  border-color: var(--lr-color-danger);
+}
+
+.lr-shell {
+  display: grid;
+  grid-template-columns: 14rem 1fr;
+  min-height: 100vh;
+}
+.lr-shell__nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-1);
+  padding: var(--lr-space-3);
+  background: var(--lr-color-surface);
+  border-right: 1px solid var(--lr-color-border);
+}
+.lr-shell__nav a {
+  padding: var(--lr-space-2) var(--lr-space-3);
+  border-radius: var(--lr-radius);
+  color: var(--lr-color-text);
+  text-decoration: none;
+}
+.lr-shell__nav a[aria-current='page'] {
+  background: var(--lr-color-primary);
+  color: var(--lr-color-primary-text);
+}
+.lr-shell__main {
+  padding: var(--lr-space-4);
+}
+
+.lr-approval {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-2);
+  padding: var(--lr-space-3);
+  border: 1px solid var(--lr-color-border);
+  border-radius: var(--lr-radius);
+  background: var(--lr-color-surface);
+}
+.lr-approval__kind {
+  font-weight: 600;
+}
+.lr-approval__payload,
+.lr-approval__editor {
+  margin: 0;
+  padding: var(--lr-space-2);
+  font-family: var(--lr-font-mono);
+  font-size: 0.875rem;
+  border: 1px solid var(--lr-color-border);
+  border-radius: var(--lr-radius);
+  background: var(--lr-color-bg);
+  color: var(--lr-color-text);
+  overflow: auto;
+}
+.lr-approval__editor {
+  min-height: 8rem;
+}
+.lr-approval__actions {
+  display: flex;
+  gap: var(--lr-space-2);
+}
+.lr-approval__error {
+  margin: 0;
+  color: var(--lr-color-danger);
+}
+
+.lr-progress {
+  margin: 0;
+  padding-left: var(--lr-space-4);
+  font-family: var(--lr-font-mono);
+  font-size: 0.875rem;
+}
+.lr-progress-empty {
+  color: var(--lr-color-text-muted);
+}
+.lr-approval__status {
+  margin-left: var(--lr-space-2);
+  color: var(--lr-color-text-muted);
+}
