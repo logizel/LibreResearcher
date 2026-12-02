@@ -39,7 +39,11 @@ linux:
     - deb
 deb:
   packageName: libreresearcher
-publish: github
+# electron-builder does not read GITHUB_REPOSITORY, so the repository is spelled out here.
+publish:
+  provider: github
+  owner: logizel
+  repo: LibreResearcher
 # The deb needs a project URL. Update it if the repository moves.
 extraMetadata:
   homepage: https://github.com/logizel/LibreResearcher

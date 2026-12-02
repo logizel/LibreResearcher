@@ -93,6 +93,42 @@ describe('checkOwnership: matching', () => {
   })
 })
 
+describe('checkOwnership: unusual characters in file names', () => {
+  it.each([
+    ['a newline in the file name', 'packages/contracts/new\nline.ts'],
+    ['a newline in a directory name', 'packages/contracts/we\nird/x.ts'],
+    ['U+2028 in the file name', 'packages/contracts/a\u2028b.ts'],
+    ['U+2029 in a directory name', 'packages/contracts/a\u2029b/x.ts'],
+    ['a carriage return', 'packages/contracts/a\rb.ts'],
+  ])('still applies the contracts rule with %s', (_name, path) => {
+    const out = check({ changedFiles: [path], author: 'alice', approvers: [] })
+    expect(out).toHaveLength(1)
+    expect(out[0]).toContain('@bob')
+    expect(out[0]).not.toMatch(/[\r\n\u2028\u2029]/)
+  })
+
+  it('applies unanchored and glob patterns to names with line breaks', () => {
+    const base = { author: 'zed', approvers: [] }
+    const md = checkOwnership({
+      ...base,
+      codeowners: '*.md @bob\n',
+      changedFiles: ['a\nb/x\u2028y.md'],
+    })
+    expect(md).toHaveLength(1)
+    const deep = checkOwnership({
+      ...base,
+      codeowners: '/src/**/gen.ts @alice\n',
+      changedFiles: ['src/a\nb/c\u2028d/gen.ts'],
+    })
+    expect(deep).toHaveLength(1)
+  })
+
+  it('does not treat backslashes as separators', () => {
+    // Under `*` (alice) only: a literal backslash name is not inside packages/contracts/.
+    expect(check({ changedFiles: ['packages\\contracts\\a.ts'], author: 'alice' })).toEqual([])
+  })
+})
+
 describe('checkOwnership: wildcard directories', () => {
   it('does not let `docs/*` reach into subfolders, as on GitHub', () => {
     const base = { codeowners: '/docs/* @bob\n', author: 'zed', approvers: [] }
@@ -334,7 +370,7 @@ describe('approversFromReviews', () => {
   })
 })
 
-/** A fake GitHub API: path -> list of pages (or a function / Error). */
+/** A fake GitHub API. Routes: `pages` (paginated list), `json`, `post`, `status` (error) or an Error. */
 function fakeApi(routes) {
   const calls = []
   const fetchImpl = async (url, init = {}) => {
@@ -346,25 +382,33 @@ function fakeApi(routes) {
       search: u.search,
       body: init.body,
       headers: init.headers,
+      signal: init.signal,
     })
-    const key = `${method} ${u.pathname}`
-    const route = routes[key]
+    const route = routes[`${method} ${u.pathname}`]
     if (!route) return new Response('not found', { status: 404 })
     if (route instanceof Error) throw route
+    if (route.statuses) {
+      const attempts = calls.filter((c) => c.method === method && c.path === u.pathname).length
+      const code = route.statuses[Math.min(attempts, route.statuses.length) - 1]
+      return new Response('{}', { status: code })
+    }
     if (route.status) return new Response('boom', { status: route.status })
     if (route.post) return new Response('{}', { status: 201 })
     if (route.json) return new Response(JSON.stringify(route.json), { status: 200 })
-    const pages = route.pages
     const page = Number(u.searchParams.get('page') ?? '1')
     const headers = new Headers()
-    if (page < pages.length) {
-      const next = new URL(u)
-      next.searchParams.set('page', String(page + 1))
-      headers.set('link', `<${next}>; rel="next", <${next}>; rel="last"`)
-    }
-    return new Response(JSON.stringify(pages[page - 1]), { status: 200, headers })
+    const next = route.nextUrl?.(u, page) ?? defaultNext(u, page, route.pages.length)
+    if (next) headers.set('link', `<${next}>; rel="next", <${next}>; rel="last"`)
+    return new Response(JSON.stringify(route.pages[page - 1] ?? []), { status: 200, headers })
   }
   return { fetchImpl, calls }
+}
+
+function defaultNext(u, page, total) {
+  if (page >= total) return undefined
+  const next = new URL(u)
+  next.searchParams.set('page', String(page + 1))
+  return next.href
 }
 
 const ENV = {
@@ -378,215 +422,308 @@ const ENV = {
 }
 
 const statusPost = (calls) => calls.filter((c) => c.method === 'POST')
+const statusBody = (calls, n = 0) => JSON.parse(statusPost(calls)[n].body)
 
-function scenario({ files, reviews, pr, codeowners = CODEOWNERS }) {
+const approval = (login, commit, at, id) => ({
+  id,
+  user: { login },
+  state: 'APPROVED',
+  commit_id: commit,
+  submitted_at: at,
+})
+
+function scenario({
+  files = [[]],
+  reviews = [[]],
+  pr = {},
+  repo = {},
+  routes = {},
+  codeowners = CODEOWNERS,
+}) {
   const api = fakeApi({
+    'GET /repos/o/r': { json: { default_branch: 'main', ...repo } },
     'GET /repos/o/r/pulls/7': {
-      json: pr ?? {
+      json: {
         head: { sha: 'h1' },
+        base: { ref: 'main' },
         user: { login: 'zed' },
         changed_files: files.flat().length,
+        ...pr,
       },
     },
     'GET /repos/o/r/pulls/7/files': { pages: files },
     'GET /repos/o/r/pulls/7/reviews': { pages: reviews },
     'POST /repos/o/r/statuses/h1': { post: true },
     'POST /repos/o/r/statuses/event-head': { post: true },
+    ...routes,
   })
-  return { api, readFile: () => codeowners }
-}
-
-describe('runOwnershipCheck', () => {
-  it('sets a passing `ownership` status on the head sha when rules are met', async () => {
-    const { api, readFile } = scenario({
-      files: [[{ filename: 'apps/desktop/a.ts', status: 'modified' }]],
-      reviews: [[]],
-      pr: { head: { sha: 'h1' }, user: { login: 'alice' }, changed_files: 1 },
-    })
-    const result = await runOwnershipCheck({
+  const go = (over = {}) =>
+    runOwnershipCheck({
       env: ENV,
       fetchImpl: api.fetchImpl,
-      readFile,
+      readFile: () => codeowners,
       log: () => {},
+      sleep: async () => {},
+      ...over,
     })
+  return { api, go }
+}
+
+const file = (filename, extra = {}) => ({ filename, status: 'modified', ...extra })
+
+describe('runOwnershipCheck: result', () => {
+  it('sets a passing `ownership` status on the head sha when rules are met', async () => {
+    const s = scenario({
+      files: [[file('apps/desktop/a.ts')]],
+      pr: { user: { login: 'alice' } },
+    })
+    const result = await s.go()
     expect(result.state).toBe('success')
-    const [post] = statusPost(api.calls)
+    const post = statusPost(s.api.calls)[0]
     expect(post.path).toBe('/repos/o/r/statuses/h1')
-    const body = JSON.parse(post.body)
-    expect(body).toMatchObject({ state: 'success', context: 'ownership' })
-    expect(body.target_url).toBe('https://github.test/o/r/actions/runs/42')
+    expect(statusBody(s.api.calls)).toMatchObject({
+      state: 'success',
+      context: 'ownership',
+      target_url: 'https://github.test/o/r/actions/runs/42',
+    })
     expect(post.headers.Authorization).toBe('Bearer tok')
   })
 
   it('follows pagination for files and reviews', async () => {
-    const { api, readFile } = scenario({
-      files: [
-        [{ filename: 'packages/contracts/a.ts', status: 'modified' }],
-        [{ filename: 'packages/contracts/b.ts', status: 'modified' }],
-      ],
+    const s = scenario({
+      files: [[file('packages/contracts/a.ts')], [file('packages/contracts/b.ts')]],
       reviews: [
-        [{ id: 1, user: { login: 'bob' }, state: 'APPROVED', commit_id: 'h1', submitted_at: 'a' }],
-        [
-          {
-            id: 2,
-            user: { login: 'carol' },
-            state: 'APPROVED',
-            commit_id: 'h1',
-            submitted_at: 'b',
-          },
-        ],
+        [approval('bob', 'h1', '2026-03-01T10:00:00Z', 1)],
+        [approval('carol', 'h1', '2026-03-01T11:00:00Z', 2)],
       ],
-      pr: { head: { sha: 'h1' }, user: { login: 'alice' }, changed_files: 2 },
+      pr: { user: { login: 'alice' } },
     })
-    const result = await runOwnershipCheck({
-      env: ENV,
-      fetchImpl: api.fetchImpl,
-      readFile,
-      log: () => {},
-    })
-    expect(result.state).toBe('success')
+    expect((await s.go()).state).toBe('success')
   })
 
   it('fails when an approval belongs to an older commit', async () => {
-    const { api, readFile } = scenario({
-      files: [[{ filename: 'packages/feature-ideas/a.ts', status: 'modified' }]],
-      reviews: [
-        [
-          {
-            id: 1,
-            user: { login: 'carol' },
-            state: 'APPROVED',
-            commit_id: 'old',
-            submitted_at: 'a',
-          },
-        ],
-      ],
-      pr: { head: { sha: 'h1' }, user: { login: 'bob' }, changed_files: 1 },
+    const s = scenario({
+      files: [[file('packages/feature-ideas/a.ts')]],
+      reviews: [[approval('carol', 'old', '2026-03-01T10:00:00Z', 1)]],
+      pr: { user: { login: 'bob' } },
     })
-    const result = await runOwnershipCheck({
-      env: ENV,
-      fetchImpl: api.fetchImpl,
-      readFile,
-      log: () => {},
-    })
-    expect(result.state).toBe('failure')
-    const body = JSON.parse(statusPost(api.calls)[0].body)
+    expect((await s.go()).state).toBe('failure')
+    const body = statusBody(s.api.calls)
     expect(body.state).toBe('failure')
     expect(body.description.length).toBeLessThanOrEqual(140)
     expect(body.description).toContain('@carol')
   })
 
   it('counts both paths of a renamed file', async () => {
-    const { api, readFile } = scenario({
+    const s = scenario({
       files: [
         [
-          {
-            filename: 'misc/moved.ts',
+          file('misc/moved.ts', {
             previous_filename: 'packages/contracts/old.ts',
             status: 'renamed',
-          },
+          }),
         ],
       ],
-      reviews: [[]],
-      pr: { head: { sha: 'h1' }, user: { login: 'alice' }, changed_files: 1 },
+      pr: { user: { login: 'alice' } },
     })
-    const result = await runOwnershipCheck({
-      env: ENV,
-      fetchImpl: api.fetchImpl,
-      readFile,
-      log: () => {},
-    })
-    expect(result.state).toBe('failure')
-  })
-
-  it('sets a failing status, never a passing one, when the API errors', async () => {
-    const api = fakeApi({
-      'GET /repos/o/r/pulls/7': {
-        json: { head: { sha: 'h1' }, user: { login: 'alice' }, changed_files: 1 },
-      },
-      'GET /repos/o/r/pulls/7/files': { pages: [[{ filename: 'a.ts', status: 'added' }]] },
-      'GET /repos/o/r/pulls/7/reviews': { status: 500 },
-      'POST /repos/o/r/statuses/h1': { post: true },
-    })
-    const result = await runOwnershipCheck({
-      env: ENV,
-      fetchImpl: api.fetchImpl,
-      readFile: () => CODEOWNERS,
-      log: () => {},
-    })
-    expect(result.state).toBe('error')
-    const posts = statusPost(api.calls)
-    expect(posts).toHaveLength(1)
-    expect(JSON.parse(posts[0].body).state).toBe('failure')
-  })
-
-  it('falls back to the event head sha for the failing status when the PR cannot be read', async () => {
-    const api = fakeApi({
-      'GET /repos/o/r/pulls/7': { status: 502 },
-      'POST /repos/o/r/statuses/event-head': { post: true },
-    })
-    const result = await runOwnershipCheck({
-      env: ENV,
-      fetchImpl: api.fetchImpl,
-      readFile: () => CODEOWNERS,
-      log: () => {},
-    })
-    expect(result.state).toBe('error')
-    const posts = statusPost(api.calls)
-    expect(posts[0].path).toBe('/repos/o/r/statuses/event-head')
-    expect(JSON.parse(posts[0].body).state).toBe('failure')
-  })
-
-  it('fails when the file list is shorter than the PR says (GitHub caps it)', async () => {
-    const { api, readFile } = scenario({
-      files: [[{ filename: 'pnpm-lock.yaml', status: 'modified' }]],
-      reviews: [[]],
-      pr: { head: { sha: 'h1' }, user: { login: 'alice' }, changed_files: 3001 },
-    })
-    const result = await runOwnershipCheck({
-      env: ENV,
-      fetchImpl: api.fetchImpl,
-      readFile,
-      log: () => {},
-    })
-    expect(result.state).toBe('error')
-    expect(JSON.parse(statusPost(api.calls)[0].body).state).toBe('failure')
-  })
-
-  it('fails when CODEOWNERS cannot be read', async () => {
-    const { api } = scenario({
-      files: [[{ filename: 'a.ts', status: 'added' }]],
-      reviews: [[]],
-      pr: { head: { sha: 'h1' }, user: { login: 'alice' }, changed_files: 1 },
-    })
-    const result = await runOwnershipCheck({
-      env: ENV,
-      fetchImpl: api.fetchImpl,
-      readFile: () => {
-        throw new Error('ENOENT')
-      },
-      log: () => {},
-    })
-    expect(result.state).toBe('error')
-    expect(JSON.parse(statusPost(api.calls)[0].body).state).toBe('failure')
+    expect((await s.go()).state).toBe('failure')
   })
 
   it('never logs raw control characters from file names', async () => {
     const lines = []
-    const { api, readFile } = scenario({
-      files: [[{ filename: 'packages/feature-ideas/a\n::error::pwned.ts', status: 'added' }]],
-      reviews: [[]],
-      pr: { head: { sha: 'h1' }, user: { login: 'bob' }, changed_files: 1 },
+    const s = scenario({
+      files: [[file('packages/feature-ideas/a\n::error::pwned.ts', { status: 'added' })]],
+      pr: { user: { login: 'bob' } },
     })
-    await runOwnershipCheck({
-      env: ENV,
-      fetchImpl: api.fetchImpl,
-      readFile,
-      log: (l) => lines.push(l),
-    })
+    await s.go({ log: (l) => lines.push(l) })
     for (const line of lines) {
-      expect(line).not.toMatch(/[\r\n]/)
+      expect([...line].some((ch) => '\r\n\u2028\u2029'.includes(ch))).toBe(false)
       expect(line.startsWith('::')).toBe(false)
     }
+  })
+
+  it('passes an abort signal on every request', async () => {
+    const s = scenario({ files: [[file('pnpm-lock.yaml')]] })
+    await s.go()
+    expect(s.api.calls.length).toBeGreaterThan(3)
+    for (const call of s.api.calls) expect(call.signal).toBeInstanceOf(AbortSignal)
+  })
+})
+
+describe('runOwnershipCheck: base branch', () => {
+  it('reads the default branch from the API and passes for a PR into it', async () => {
+    const s = scenario({
+      files: [[file('pnpm-lock.yaml')]],
+      repo: { default_branch: 'trunk' },
+      pr: { base: { ref: 'trunk' } },
+    })
+    expect((await s.go()).state).toBe('success')
+  })
+
+  it('never passes a PR whose base is not the default branch', async () => {
+    const s = scenario({
+      files: [[file('pnpm-lock.yaml')]],
+      pr: { base: { ref: 'side-branch' } },
+    })
+    const result = await s.go()
+    expect(result.state).toBe('failure')
+    const body = statusBody(s.api.calls)
+    expect(body.state).toBe('failure')
+    expect(body.description).toContain('main')
+    expect(body.description).toContain('side-branch')
+  })
+
+  it('fails when the base or the default branch is missing from the API reply', async () => {
+    const noBase = scenario({ files: [[file('pnpm-lock.yaml')]], pr: { base: undefined } })
+    expect((await noBase.go()).state).toBe('error')
+    expect(statusBody(noBase.api.calls).state).toBe('failure')
+    const noDefault = scenario({
+      files: [[file('pnpm-lock.yaml')]],
+      repo: { default_branch: undefined },
+    })
+    expect((await noDefault.go()).state).toBe('error')
+    expect(statusBody(noDefault.api.calls).state).toBe('failure')
+  })
+})
+
+describe('runOwnershipCheck: fails closed', () => {
+  const failing = (s, result) => {
+    expect(result.state).toBe('error')
+    const posts = statusPost(s.api.calls)
+    expect(posts).toHaveLength(1)
+    expect(JSON.parse(posts[0].body).state).toBe('failure')
+  }
+
+  it('sets a failing status when the API errors', async () => {
+    const s = scenario({
+      files: [[file('a.ts')]],
+      routes: { 'GET /repos/o/r/pulls/7/reviews': { status: 500 } },
+    })
+    failing(s, await s.go())
+  })
+
+  it('falls back to the event head sha when the PR cannot be read', async () => {
+    const s = scenario({ routes: { 'GET /repos/o/r/pulls/7': { status: 502 } } })
+    failing(s, await s.go())
+    expect(statusPost(s.api.calls)[0].path).toBe('/repos/o/r/statuses/event-head')
+  })
+
+  it('fails when CODEOWNERS cannot be read', async () => {
+    const s = scenario({ files: [[file('a.ts')]] })
+    failing(
+      s,
+      await s.go({
+        readFile: () => {
+          throw new Error('ENOENT')
+        },
+      }),
+    )
+  })
+
+  it.each([
+    ['missing', undefined],
+    ['not a number', '12'],
+    ['fractional', 1.5],
+    ['negative', -1],
+    ['3000', 3000],
+    ['above 3000', 4200],
+  ])('fails when changed_files is %s', async (_name, value) => {
+    const s = scenario({ files: [[file('pnpm-lock.yaml')]], pr: { changed_files: value } })
+    failing(s, await s.go())
+  })
+
+  it('fails when fewer files could be listed than the PR reports', async () => {
+    const s = scenario({ files: [[file('pnpm-lock.yaml')]], pr: { changed_files: 2 } })
+    failing(s, await s.go())
+  })
+
+  it.each(['files', 'reviews'])(
+    'fails when the %s page link points to another origin',
+    async (kind) => {
+      const route = {
+        pages: [
+          [
+            kind === 'files'
+              ? file('pnpm-lock.yaml')
+              : approval('bob', 'h1', '2026-03-01T10:00:00Z', 1),
+          ],
+          [],
+        ],
+        nextUrl: () => 'https://evil.test/repos/o/r/pulls/7/page2',
+      }
+      const s = scenario({
+        files: [[file('pnpm-lock.yaml')]],
+        routes: { [`GET /repos/o/r/pulls/7/${kind}`]: route },
+      })
+      failing(s, await s.go())
+      expect(s.api.calls.some((c) => c.path.includes('page2'))).toBe(false)
+    },
+  )
+
+  it.each(['files', 'reviews'])('fails when the %s list never ends (page limit)', async (kind) => {
+    const route = {
+      pages: Array.from({ length: 500 }, () => []),
+    }
+    const s = scenario({
+      files: [[file('pnpm-lock.yaml')]],
+      pr: { changed_files: 0 },
+      routes: { [`GET /repos/o/r/pulls/7/${kind}`]: route },
+    })
+    failing(s, await s.go())
+  })
+
+  it('does not turn backslashes in file names into slashes', async () => {
+    const s = scenario({
+      files: [[file('packages\\contracts\\a.ts')]],
+      pr: { user: { login: 'alice' } },
+    })
+    // A literal backslash name is not under packages/contracts/; only `*` (alice) owns it.
+    expect((await s.go()).state).toBe('success')
+  })
+})
+
+describe('runOwnershipCheck: status POST', () => {
+  it('retries a failing status POST and succeeds on a later attempt', async () => {
+    const s = scenario({
+      files: [[file('pnpm-lock.yaml')]],
+      routes: { 'POST /repos/o/r/statuses/h1': { statuses: [500, 502, 201] } },
+    })
+    const sleeps = []
+    const result = await s.go({ sleep: async (ms) => sleeps.push(ms) })
+    expect(result.state).toBe('success')
+    expect(statusPost(s.api.calls)).toHaveLength(3)
+    expect(sleeps).toHaveLength(2)
+  })
+
+  it('throws after the retries when the status can never be set', async () => {
+    const s = scenario({
+      files: [[file('pnpm-lock.yaml')]],
+      routes: { 'POST /repos/o/r/statuses/h1': { status: 500 } },
+    })
+    await expect(s.go()).rejects.toThrow(/status/i)
+    const attempts = statusPost(s.api.calls).length
+    expect(attempts).toBeGreaterThan(1)
+    expect(attempts).toBeLessThanOrEqual(5)
+  })
+
+  it('throws after the retries when even the failing status cannot be set', async () => {
+    const s = scenario({
+      files: [[file('a.ts')]],
+      routes: {
+        'GET /repos/o/r/pulls/7/reviews': { status: 500 },
+        'POST /repos/o/r/statuses/h1': { status: 500 },
+      },
+    })
+    await expect(s.go()).rejects.toThrow()
+    expect(statusPost(s.api.calls).length).toBeGreaterThan(1)
+  })
+
+  it('retries when the POST itself throws a network error', async () => {
+    const s = scenario({
+      files: [[file('pnpm-lock.yaml')]],
+      routes: { 'POST /repos/o/r/statuses/h1': new Error('socket hang up') },
+    })
+    await expect(s.go()).rejects.toThrow('socket hang up')
+    expect(statusPost(s.api.calls).length).toBeGreaterThan(1)
   })
 })

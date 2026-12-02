@@ -18,18 +18,22 @@ const PLACEHOLDER_OWNER = /^@p\d+-handle$/i
 const USER_OWNER = /^@[a-z0-9][a-z0-9-]*$/i
 const DECISIVE = new Set(['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'])
 const MAX_PAGES = 100
+// GitHub's pull request files endpoint stops at 3000 files, so 3000 or more may be a partial list.
+const FILE_LIST_LIMIT = 3000
+const REQUEST_TIMEOUT_MS = 15_000
+const STATUS_ATTEMPTS = 4
 
 /** Makes untrusted text safe to log or send: no line breaks, so no workflow commands. */
 const safe = (text) =>
   Array.from(String(text), (ch) => {
     const code = ch.codePointAt(0)
-    return code < 0x20 || (code >= 0x7f && code <= 0x9f) ? '?' : ch
+    return code < 0x20 || (code >= 0x7f && code <= 0x9f) || code === 0x2028 || code === 0x2029
+      ? '?'
+      : ch
   }).join('')
 const lower = (login) => String(login).replace(/^@/, '').toLowerCase()
-const normalizePath = (p) =>
-  String(p)
-    .replace(/\\/g, '/')
-    .replace(/^(?:\.?\/)+/, '')
+// Backslashes are legal in Linux file names and are not separators, so they stay as they are.
+const normalizePath = (p) => String(p).replace(/^(?:\.?\/)+/, '')
 
 /** Translates one CODEOWNERS pattern into a regex over repo-relative, slash-separated paths. */
 function patternToRegex(raw) {
@@ -60,7 +64,8 @@ function patternToRegex(raw) {
   // does not recurse, as in GitHub's CODEOWNERS (`docs/*` is not `docs/**`).
   const recurses = dirOnly || !/[*?]/.test(lastSegment)
   const tail = dirOnly ? '/.*' : recurses ? '(?:/.*)?' : ''
-  return new RegExp(`^${anchored ? '' : '(?:.*/)?'}${body}${tail}$`)
+  // The `s` flag makes `.` match every character, line breaks included, so matching is total.
+  return new RegExp(`^${anchored ? '' : '(?:.*/)?'}${body}${tail}$`, 's')
 }
 
 /**
@@ -177,12 +182,6 @@ export function approversFromReviews(reviews, headSha) {
     .map((r) => r.user.login)
 }
 
-async function getJson(fetchImpl, url, token) {
-  const response = await fetchImpl(url, { headers: apiHeaders(token) })
-  if (!response.ok) throw new Error(`GitHub API ${response.status} for ${new URL(url).pathname}`)
-  return { body: await response.json(), link: response.headers.get('link') ?? '' }
-}
-
 const apiHeaders = (token) => ({
   Authorization: `Bearer ${token}`,
   Accept: 'application/vnd.github+json',
@@ -190,22 +189,44 @@ const apiHeaders = (token) => ({
   'User-Agent': 'libreresearcher-ownership',
 })
 
+const request = (fetchImpl, url, init) =>
+  fetchImpl(url, { ...init, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
+
+async function getJson(fetchImpl, url, token) {
+  const response = await request(fetchImpl, url, { headers: apiHeaders(token) })
+  if (!response.ok) throw new Error(`GitHub API ${response.status} for ${new URL(url).pathname}`)
+  return { body: await response.json(), link: response.headers.get('link') ?? '' }
+}
+
+/** Follows `rel="next"` links. Anything odd (another host, never-ending list) is an error. */
 async function paginate(fetchImpl, firstUrl, token) {
   const origin = new URL(firstUrl).origin
   const items = []
   let url = firstUrl
-  for (let page = 0; url && page < MAX_PAGES; page++) {
+  for (let page = 0; page < MAX_PAGES; page++) {
     const { body, link } = await getJson(fetchImpl, url, token)
+    if (!Array.isArray(body))
+      throw new Error(`GitHub API returned a non-list for ${new URL(url).pathname}`)
     items.push(...body)
     const next = /<([^>]+)>;\s*rel="next"/.exec(link)?.[1]
+    if (!next) return items
     // Never send the token to a host other than the API we started with.
-    url = next && new URL(next).origin === origin ? next : undefined
+    if (new URL(next).origin !== origin) {
+      throw new Error(`A page link for ${new URL(firstUrl).pathname} points to another host`)
+    }
+    url = next
   }
-  return items
+  throw new Error(`More than ${MAX_PAGES} pages for ${new URL(firstUrl).pathname}`)
 }
 
-async function postStatus(fetchImpl, { api, repo, sha, token, state, description, targetUrl }) {
-  const response = await fetchImpl(`${api}/repos/${repo}/statuses/${sha}`, {
+const defaultSleep = (ms) => new Promise((done) => setTimeout(done, ms))
+
+async function postStatus(
+  fetchImpl,
+  sleep,
+  { api, repo, sha, token, state, description, targetUrl },
+) {
+  const init = {
     method: 'POST',
     headers: { ...apiHeaders(token), 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -214,8 +235,19 @@ async function postStatus(fetchImpl, { api, repo, sha, token, state, description
       description: description.length > 140 ? `${description.slice(0, 137)}...` : description,
       target_url: targetUrl,
     }),
-  })
-  if (!response.ok) throw new Error(`GitHub API ${response.status} setting the ownership status`)
+  }
+  let lastError
+  for (let attempt = 1; attempt <= STATUS_ATTEMPTS; attempt++) {
+    try {
+      const response = await request(fetchImpl, `${api}/repos/${repo}/statuses/${sha}`, init)
+      if (response.ok) return
+      lastError = new Error(`GitHub API ${response.status} setting the ownership status`)
+    } catch (error) {
+      lastError = error
+    }
+    if (attempt < STATUS_ATTEMPTS) await sleep(attempt * 1000)
+  }
+  throw lastError
 }
 
 function summarize(problems) {
@@ -226,6 +258,7 @@ function summarize(problems) {
 /**
  * Reads the PR through the API, applies the rules, and sets the `ownership` commit status on the
  * PR head. Any error sets a failing status. Rules not met are a normal result, not an error.
+ * A PR whose base is not the repository's default branch never passes.
  * @returns {Promise<{ state: 'success' | 'failure' | 'error', problems: string[] }>}
  */
 export async function runOwnershipCheck({
@@ -233,6 +266,7 @@ export async function runOwnershipCheck({
   fetchImpl = fetch,
   readFile = (path) => readFileSync(path, 'utf8'),
   log = console.log,
+  sleep = defaultSleep,
 } = {}) {
   const api = env.GITHUB_API_URL ?? 'https://api.github.com'
   const repo = env.GITHUB_REPOSITORY
@@ -240,6 +274,15 @@ export async function runOwnershipCheck({
   const targetUrl = `${env.GITHUB_SERVER_URL ?? 'https://github.com'}/${repo}/actions/runs/${env.GITHUB_RUN_ID}`
   const say = (line) => log(`ownership: ${safe(line)}`)
   let sha = env.EVENT_HEAD_SHA || undefined
+  let statusFailed = false
+  const setStatus = async (state, description) => {
+    try {
+      await postStatus(fetchImpl, sleep, { api, repo, sha, token, targetUrl, state, description })
+    } catch (error) {
+      statusFailed = true // already retried; do not try to post a failure for the failure
+      throw error
+    }
+  }
 
   try {
     if (!/^\d+$/.test(env.PR_NUMBER ?? '')) throw new Error('PR_NUMBER is missing or not a number')
@@ -247,10 +290,35 @@ export async function runOwnershipCheck({
     const prUrl = `${api}/repos/${repo}/pulls/${env.PR_NUMBER}`
     // Read the PR fresh: the head may have moved since the event that started this run.
     const { body: pr } = await getJson(fetchImpl, prUrl, token)
+    if (typeof pr?.head?.sha !== 'string' || !pr.head.sha) throw new Error('The PR has no head sha')
     sha = pr.head.sha
+    if (typeof pr.user?.login !== 'string') throw new Error('The PR has no author')
+    if (typeof pr.base?.ref !== 'string') throw new Error('The PR has no base branch')
+    if (!Number.isInteger(pr.changed_files) || pr.changed_files < 0) {
+      throw new Error('The PR does not report a usable changed_files count')
+    }
+    const { body: repository } = await getJson(fetchImpl, `${api}/repos/${repo}`, token)
+    if (typeof repository?.default_branch !== 'string' || !repository.default_branch) {
+      throw new Error('The repository does not report a default branch')
+    }
+
+    // Protection for the default branch is the only thing this check guards, so a PR into any
+    // other branch must never leave a passing status on its commit.
+    if (pr.base.ref !== repository.default_branch) {
+      const problem = `Ownership is only checked for pull requests into ${repository.default_branch}; this one targets ${pr.base.ref}.`
+      say(problem)
+      await setStatus('failure', problem)
+      return { state: 'failure', problems: [problem] }
+    }
+
+    // GitHub stops listing at 3000 files. A partial list could hide an owned file.
+    if (pr.changed_files >= FILE_LIST_LIMIT) {
+      throw new Error(
+        `The PR changes ${pr.changed_files} files; GitHub lists at most ${FILE_LIST_LIMIT}`,
+      )
+    }
     const files = await paginate(fetchImpl, `${prUrl}/files?per_page=100`, token)
     const reviews = await paginate(fetchImpl, `${prUrl}/reviews?per_page=100`, token)
-    // GitHub stops listing at 3000 files. A partial list could hide an owned file.
     if (files.length < pr.changed_files) {
       throw new Error(`Only ${files.length} of ${pr.changed_files} changed files could be listed`)
     }
@@ -263,28 +331,15 @@ export async function runOwnershipCheck({
     for (const problem of problems) say(problem)
     const ok = problems.length === 0
     if (ok) say('all ownership rules are met')
-    await postStatus(fetchImpl, {
-      api,
-      repo,
-      sha,
-      token,
-      targetUrl,
-      state: ok ? 'success' : 'failure',
-      description: ok ? 'Ownership rules are met' : summarize(problems),
-    })
+    await setStatus(
+      ok ? 'success' : 'failure',
+      ok ? 'Ownership rules are met' : summarize(problems),
+    )
     return { state: ok ? 'success' : 'failure', problems }
   } catch (error) {
     say(`error: ${error instanceof Error ? error.message : error}`)
-    if (!sha) throw error
-    await postStatus(fetchImpl, {
-      api,
-      repo,
-      sha,
-      token,
-      targetUrl,
-      state: 'failure',
-      description: 'Ownership check could not run. See the workflow log.',
-    })
+    if (!sha || statusFailed) throw error
+    await setStatus('failure', 'Ownership check could not run. See the workflow log.')
     return { state: 'error', problems: [] }
   }
 }

@@ -1,22 +1,88 @@
 name: Release
 
+# Pushing a tag like v1.2.3 builds the app on all three systems and uploads the installers to ONE
+# GitHub release. The release is created as a DRAFT and stays a draft: a person reads it and
+# publishes it by hand once every installer is there. Nothing here publishes it.
+#
+# Order: verify-tag -> checks (lint, typecheck, test, build, e2e on all three systems) -> draft
+# (creates the draft once) -> build (three jobs that upload into that existing draft).
+# electron-builder looks for a draft release whose tag is `v<version>` and uploads into it, and
+# only creates one when none exists, so creating the draft first stops the three build jobs from
+# racing to create three releases. If any step fails, no installers are published.
 on:
   push:
     tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
 
-# Never cancel a release that is already publishing.
+# Never cancel a release that is already running.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: release (${{ matrix.os }})
+  verify-tag:
+    name: verify tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fail before any build if the tag and the app version disagree (tag v1.2.3 needs 1.2.3).
+      # The tag reaches the script through the environment only.
+      - name: Check the tag matches the app version
+        run: |
+          version=$(node -p "require('./apps/desktop/package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "Tag '$GITHUB_REF_NAME' does not match version '$version' in apps/desktop/package.json." >&2
+            exit 1
+          fi
+
+  # The same checks as CI (install, lint, typecheck, test, build, and e2e on Ubuntu).
+  checks:
+    name: checks
+    needs: verify-tag
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  draft:
+    name: create draft release
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # A release for this tag may already exist, for example when a failed run is re-run. A draft
+      # is reused. A published release is never touched: fail instead of adding files to it.
+      - name: Create the draft release if there is none
+        run: |
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" \
+            --jq '.[] | select(.tag_name == $ENV.GITHUB_REF_NAME) | if .draft then "draft" else "published" end')
+          if printf '%s\n' "$existing" | grep -qx published; then
+            echo "A published release for '$GITHUB_REF_NAME' already exists." >&2
+            exit 1
+          fi
+          if printf '%s\n' "$existing" | grep -qx draft; then
+            echo "Reusing the existing draft release for '$GITHUB_REF_NAME'."
+            exit 0
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --generate-notes
+
+  build:
+    name: build (${{ matrix.os }})
+    needs: draft
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -25,16 +91,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      # Fail before any build if the tag and the app version disagree (tag v1.2.3 needs 1.2.3).
-      - name: Check the tag matches the app version
-        shell: bash
-        run: |
-          version=$(node -p "require('./apps/desktop/package.json').version")
-          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
-            echo "Tag '$GITHUB_REF_NAME' does not match version '$version' in apps/desktop/package.json." >&2
-            exit 1
-          fi
 
       # The pnpm version comes from `packageManager` in the root package.json.
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -51,22 +107,14 @@ jobs:
         timeout-minutes: 10
         run: node node_modules/electron/install.js
 
-      - name: Lint
-        run: pnpm lint
-
-      - name: Typecheck
-        run: pnpm typecheck
-
-      - name: Test
-        run: pnpm test
-
       - name: Build
         run: pnpm build
 
       # Builds are unsigned for now. Windows signing will go through SignPath and macOS signing
       # needs the Apple developer account (see the project plan PDF); until both exist,
       # CSC_IDENTITY_AUTO_DISCOVERY stops electron-builder from looking for certificates.
-      - name: Package and publish
+      # The repository is set in electron-builder.yml (`publish`); uploads go into the draft above.
+      - name: Package and upload to the draft release
         run: pnpm --filter @libre/desktop exec electron-builder --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

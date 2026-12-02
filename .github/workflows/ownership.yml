@@ -3,46 +3,120 @@ name: Ownership
 # Enforces the project's ownership rules (see scripts/check-ownership.mjs) and reports them as a
 # commit status named `ownership` on the PR head. Require that status in branch protection.
 #
-# SECURITY: pull_request_target runs with write access and secrets, so this workflow must never
-# check out or run code from the PR. It checks out only the base branch, and everything it learns
-# about the PR comes from the GitHub API and goes into the script through env, never into a shell.
+# SECURITY: pull_request_target runs with write access, so this workflow must never check out or
+# run code from the PR. It checks out only the default branch (never the PR's base, which a PR can
+# point anywhere), and everything it learns about the PR comes from the GitHub API and goes into
+# the script through env, never into a shell command line.
+#
+# SCOPE: the check runs only for PRs into the default branch, and the script verifies that again
+# through the API. A PR into a side branch never gets a passing status. This guards against
+# accidents. It is not a security boundary: a teammate with push access can set a commit status
+# by hand. Only a separate GitHub App, bound as the required source of the status, would stop that.
+#
+# FORK PRs: a review on a PR from a fork runs with a read-only token and cannot set the status. When
+# that happens, open Actions > Ownership > Run workflow (on the default branch) and enter the PR
+# number. That run has write access and sets the status from the current reviews.
 on:
   pull_request_target:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
   pull_request_review:
     types: [submitted, dismissed, edited]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Number of the pull request to re-check
+        required: true
+        type: string
 
 permissions:
   contents: read
   pull-requests: read
   statuses: write
 
-# The newest run recomputes everything from the API, so an older run can be cancelled safely.
+# Runs for the same PR are queued one at a time, never cancelled. Every run recomputes the answer
+# from the API, and a queued run is replaced by a newer one (GitHub keeps only the newest waiting
+# run). A run that is already going finishes first, so results are written in order and an older
+# run can never overwrite a newer one. The fallback step below runs only on failure, not on
+# cancellation, so a replaced run posts nothing either.
 concurrency:
-  group: ownership-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: ownership-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: false
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  REPO: ${{ github.repository }}
+  PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+  EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+  RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 jobs:
   ownership:
+    # Manual runs only from the default branch; PR events only for PRs into the default branch.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch)
+      || (github.event_name != 'workflow_dispatch' && github.event.pull_request.base.ref == github.event.repository.default_branch)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # Base branch only: the rules and the script come from the protected branch, not the PR.
+      # First, so that an old passing status cannot survive while this run works or if it dies.
+      # Uses the runner's `gh` and needs no checkout.
+      - name: Mark the status pending
+        id: pending
+        shell: bash
+        run: |
+          case "$PR_NUMBER" in
+            ''|*[!0-9]*) echo "The PR number must be a number." >&2; exit 1 ;;
+          esac
+          sha="$EVENT_HEAD_SHA"
+          if [ -z "$sha" ]; then
+            sha=$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq .head.sha)
+          fi
+          case "$sha" in
+            ''|*[!0-9a-f]*) echo "Could not read a commit sha." >&2; exit 1 ;;
+          esac
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          gh api --method POST "repos/$REPO/statuses/$sha" \
+            -f state=pending -f context=ownership \
+            -f description="Checking the ownership rules" -f target_url="$RUN_URL" > /dev/null
+
+      # The default branch only, never the PR base and never PR code. It supplies the script and
+      # CODEOWNERS.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.ref }}
+          ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-
+      # Relies on the Node that ships on ubuntu-latest (Node 22 on Ubuntu 24.04 today). The script
+      # needs Node 18 or newer (fetch, AbortSignal.timeout), so no setup-node step is needed.
       # Unmet rules and errors both set a failing `ownership` status; that status, not this job's
-      # result, is what branch protection reads. The step also exits non-zero on an error so the
-      # run shows red, and when the status itself could not be set.
+      # result, is what branch protection reads. The step exits non-zero on an error, or when the
+      # status could not be set, so that the run is red and the fallback below runs.
       - name: Check ownership
+        timeout-minutes: 5
         run: node scripts/check-ownership.mjs
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          EVENT_HEAD_SHA: ${{ steps.pending.outputs.sha }}
+
+      # If anything above failed (including a timeout of the check step), make sure the head does
+      # not keep an old pass or a stale pending. `failure()` is false on cancellation, so a run
+      # that was replaced does not touch the status.
+      - name: Mark the status failed
+        if: failure()
+        shell: bash
+        env:
+          SHA: ${{ steps.pending.outputs.sha || github.event.pull_request.head.sha }}
+        run: |
+          case "$SHA" in
+            ''|*[!0-9a-f]*) echo "No commit sha to report on." >&2; exit 1 ;;
+          esac
+          for attempt in 1 2 3 4; do
+            if gh api --method POST "repos/$REPO/statuses/$SHA" \
+              -f state=failure -f context=ownership \
+              -f description="Ownership check could not run. See the workflow log." \
+              -f target_url="$RUN_URL" > /dev/null; then
+              exit 0
+            fi
+            sleep $((attempt * 2))
+          done
+          exit 1

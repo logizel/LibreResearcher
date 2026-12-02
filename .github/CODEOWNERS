@@ -1,12 +1,17 @@
 # SETUP, before the first real PR:
 #   1. Replace @P1-handle, @P2-handle and @P3-handle everywhere below with the three real GitHub
-#      usernames (individual users: teams and email addresses are not supported by the ownership
-#      check). P1 = platform, P2 = literature, P3 = ideas and writing.
-#   2. Protect `main` with: require a pull request, require the CI checks (all three
-#      `check` jobs) and the `ownership` status, and leave GitHub's own "Require review from Code
-#      Owners" OFF. It accepts one owner's approval, so it cannot require all three owners for
-#      contracts, and it blocks authors from merging in their own folders (nobody can approve
-#      their own PR). .github/workflows/ownership.yml enforces the real rules from this file.
+#      usernames. Use individual users: the ownership check does not support teams or emails.
+#      P1 = platform, P2 = literature, P3 = ideas and writing.
+#   2. Protect `main` like this, and no more:
+#        - Require a pull request before merging, with required approvals set to 0.
+#        - Require status checks: `check (ubuntu-latest)`, `check (windows-latest)`,
+#          `check (macos-latest)` and `ownership`.
+#        - "Require review from Code Owners": OFF.
+#        - "Require branches to be up to date before merging": OFF.
+#      Why: GitHub's own code-owner rule takes ONE owner's approval and nobody can approve their
+#      own PR, so it would block people from merging in their own folders. The `ownership` status
+#      (.github/workflows/ownership.yml) asks for the real approvals from this file. Requiring
+#      up-to-date branches would make every update a new commit, which cancels earlier approvals.
 #
 # The last matching line wins.
 
