@@ -1,6 +1,6 @@
 # Writing a job handler
 
-A **job** is one long piece of work, such as "search all sources for this sub-question". You write a `JobHandler` (see [contracts.md](contracts.md#module-and-job-types)). The runner in `@libre/core` runs it in the background worker.
+A **job** is one long piece of work, such as "search all sources for this sub-question". You write a `JobHandler` (see [contracts.md](contracts.md#module-job-and-query-types)). The runner in `@libre/core` runs it in the background worker.
 
 Read `src/jobs/demo.ts` in any feature package first. It is a small, correct example. Delete it when you have real jobs: `src/jobs/demo.ts`, `test/demo.test.ts`, its entry in `src/worker.ts`, and the `demo` line in `src/renderer.tsx`. Nothing outside your package depends on it.
 
