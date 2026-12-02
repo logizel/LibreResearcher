@@ -8,9 +8,11 @@ const thisYear = new Date().getFullYear()
 
 export function Projects({
   project,
+  closedReason,
   onOpened,
 }: {
   project: Project | null
+  closedReason: string | null
   onOpened: () => Promise<void>
 }) {
   const { error, run } = useAction()
@@ -70,6 +72,7 @@ export function Projects({
     <section className="app-screen">
       <h1>Projects</h1>
       <ErrorNote message={error} />
+      <ErrorNote message={closedReason} />
       <p>{project ? `Open now: ${project.name}` : 'No project is open.'}</p>
 
       <h2>Open a project</h2>

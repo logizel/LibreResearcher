@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
+  INVOKE_CHANNELS,
   IpcRequestSchemas,
   type Job,
   JobIdSchema,
@@ -12,9 +13,9 @@ import {
 } from '@libre/contracts'
 import { createKeyVault, type KeyVaultCrypto } from '@libre/core'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { z } from 'zod'
 import { createIpcRouter, type IpcRouterDeps, registerIpc } from '../src/main/ipc'
 import { createSettingsStore } from '../src/main/settings'
-import { EVENT_CHANNELS, INVOKE_CHANNELS } from '../src/shared/channels'
 
 const KEY = 'sk-super-secret-123'
 const tmpDirs: string[] = []
@@ -30,6 +31,30 @@ const settings: Settings = {
   ],
   assignments: [],
 }
+
+/** A new channel does not belong here until main handles it. */
+const BUILT = [
+  'project:create',
+  'project:open',
+  'project:pickDir',
+  'project:recent',
+  'project:current',
+  'jobs:enqueue',
+  'jobs:list',
+  'jobs:cancel',
+  'approvals:list',
+  'approvals:respond',
+  'audit:list',
+  'feature:call',
+  'keys:set',
+  'keys:test',
+  'keys:status',
+  'secrets:set',
+  'secrets:delete',
+  'secrets:status',
+  'settings:get',
+  'settings:set',
+]
 
 const project: Project = {
   id: ProjectIdSchema.parse(newId('prj')),
@@ -74,15 +99,24 @@ function setup(backend = 'gnome_libsecret', overrides: Partial<IpcRouterDeps> = 
   return { router: createIpcRouter(deps), vault, vaultFile, settingsFile, store, worker, testKey }
 }
 
-describe('channel whitelist', () => {
-  it('matches the contract', () => {
-    expect([...INVOKE_CHANNELS].sort()).toEqual(Object.keys(IpcRequestSchemas).sort())
-    expect([...EVENT_CHANNELS].sort()).toEqual([
-      'approvals:created',
-      'approvals:updated',
-      'jobs:progress',
-      'jobs:updated',
-    ])
+describe('channels', () => {
+  it('a channel of the contract that is not handled yet says so', async () => {
+    const { router } = setup()
+    const schemas = IpcRequestSchemas as Record<string, unknown>
+    schemas['future:thing'] = z.undefined()
+    try {
+      await expect(router.handle('future:thing', undefined)).rejects.toThrow(/not available yet/)
+    } finally {
+      delete schemas['future:thing']
+    }
+  })
+
+  it('handles everything the setup built', async () => {
+    const { router } = setup()
+    for (const channel of BUILT) {
+      const problem = await router.handle(channel, undefined).catch((e: Error) => e.message)
+      expect(String(problem)).not.toMatch(/not available yet|unknown channel/i)
+    }
   })
 
   it.each(['nope', 'toString', '__proto__', 'constructor', 'keys:get'])(
@@ -182,7 +216,7 @@ describe('settings', () => {
   it('settings:set saves and tells the worker', async () => {
     const { router, worker, store } = setup()
     await router.handle('settings:set', { providers: [], assignments: [] })
-    expect(store.get()).toEqual({ providers: [], assignments: [] })
+    expect(store.get()).toMatchObject({ providers: [], assignments: [] })
     expect(worker.configChanged).toHaveBeenCalledOnce()
   })
 
@@ -206,6 +240,98 @@ describe('settings', () => {
       ],
     })
     expect(vault.status()).toEqual([{ providerId: 'an', stored: true }])
+  })
+})
+
+describe('source keys', () => {
+  it('secrets:set stores the key in the vault, tells the worker, and replies without it', async () => {
+    const { router, worker, vault, settingsFile, vaultFile } = setup()
+    const reply = await router.handle('secrets:set', { id: 'core', key: KEY })
+    expect(reply).toEqual({ stored: true })
+    expect(worker.configChanged).toHaveBeenCalledOnce()
+    expect(vault.get('source:core')).toBe(KEY)
+    const status = await router.handle('secrets:status', undefined)
+    expect(status).toMatchObject({
+      secrets: expect.arrayContaining([
+        { id: 'core', stored: true },
+        { id: 'zotero', stored: false },
+      ]),
+      backend: 'gnome_libsecret',
+    })
+    expect(JSON.stringify([reply, status])).not.toContain(KEY)
+    expect(JSON.stringify(await router.handle('settings:get', undefined))).not.toContain(KEY)
+    for (const file of [settingsFile, vaultFile]) {
+      if (fs.existsSync(file)) expect(fs.readFileSync(file, 'utf8')).not.toContain(KEY)
+    }
+  })
+
+  it('needs the same consent as provider keys on a computer without key storage', async () => {
+    const { router, vault, worker } = setup('basic_text')
+    const request = { id: 'core', key: KEY }
+    expect(await router.handle('secrets:set', request)).toEqual({
+      stored: false,
+      warning: 'weak_backend',
+    })
+    expect(vault.status()).toEqual([])
+    expect(worker.configChanged).not.toHaveBeenCalled()
+    expect(await router.handle('secrets:set', { ...request, allowWeak: true })).toEqual({
+      stored: true,
+      warning: 'weak_backend',
+    })
+  })
+
+  it('can be removed', async () => {
+    const { router, vault, worker } = setup()
+    vault.set('source:core', KEY)
+    await router.handle('secrets:delete', 'core')
+    expect(vault.status()).toEqual([])
+    expect(worker.configChanged).toHaveBeenCalledOnce()
+  })
+
+  it('never mix with a provider of the same name', async () => {
+    const { router, vault } = setup()
+    const core = { id: 'core', kind: 'openai' as const, family: 'gpt' }
+    await router.handle('settings:set', { ...settings, providers: [core] })
+    await router.handle('secrets:set', { id: 'core', key: 'the-source-key' })
+    await router.handle('keys:set', { providerId: 'core', key: 'the-provider-key' })
+    expect(vault.get('core')).toBe('the-provider-key')
+    expect(vault.get('source:core')).toBe('the-source-key')
+    // Removing the provider leaves the source key alone.
+    await router.handle('settings:set', { ...settings, providers: [] })
+    expect(vault.status()).toEqual([{ providerId: 'source:core', stored: true }])
+  })
+
+  it('a provider cannot be named so that it would get a source key', async () => {
+    const { router, vault } = setup()
+    vault.set('source:core', KEY)
+    const trick = { id: 'source:core', kind: 'openai' as const, family: 'gpt' }
+    await expect(
+      router.handle('settings:set', { ...settings, providers: [trick] }),
+    ).rejects.toThrow(/source:/)
+    await expect(
+      router.handle('keys:test', { providerId: 'source:core', modelId: 'm' }),
+    ).resolves.toMatchObject({ ok: false })
+    expect(vault.get('source:core')).toBe(KEY)
+  })
+
+  it('only known ids are accepted', async () => {
+    const { router, vault } = setup()
+    await expect(router.handle('secrets:set', { id: 'oa', key: KEY })).rejects.toThrow(
+      /secrets:set/,
+    )
+    expect(vault.status()).toEqual([])
+  })
+})
+
+describe('other settings', () => {
+  it('are saved, and kept by a save that does not mention them', async () => {
+    const { router } = setup()
+    const app = { unpaywallEmail: 'a@b.example' }
+    await router.handle('settings:set', { ...settings, app })
+    await router.handle('settings:set', settings)
+    expect(await router.handle('settings:get', undefined)).toEqual({ ...settings, app })
+    await router.handle('settings:set', { ...settings, app: {} })
+    expect(await router.handle('settings:get', undefined)).toEqual({ ...settings, app: {} })
   })
 })
 
@@ -303,10 +429,12 @@ describe('projects and jobs', () => {
     expect(await router.handle('jobs:list', undefined)).toEqual([job])
     await router.handle('jobs:cancel', id)
     await router.handle('audit:list', undefined)
+    await router.handle('feature:call', { module: 'ideas', name: 'list', input: 1 })
     expect(worker.call.mock.calls).toEqual([
       ['jobs:list', undefined],
       ['jobs:cancel', id],
       ['audit:list', undefined],
+      ['feature:call', { module: 'ideas', name: 'list', input: 1 }],
     ])
   })
 })

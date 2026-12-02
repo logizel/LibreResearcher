@@ -3,6 +3,7 @@ import { Button } from '@libre/ui'
 import { useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { useAction } from '../useAction'
+import { WeakStorageQuestion } from './WeakStorageQuestion'
 
 export function KeyRow({
   providerId,
@@ -74,18 +75,7 @@ export function KeyRow({
         </Button>
       </div>
       {confirming && (
-        <div className="app-warning" role="alert">
-          <p>
-            This computer has no secure key storage. The key would be saved without real encryption,
-            so anyone who can read your files could read it. Nothing has been saved yet.
-          </p>
-          <div className="app-row">
-            <Button variant="danger" onClick={() => save(true)}>
-              Store it anyway
-            </Button>
-            <Button onClick={() => setConfirming(false)}>Do not store it</Button>
-          </div>
-        </div>
+        <WeakStorageQuestion onStore={() => save(true)} onCancel={() => setConfirming(false)} />
       )}
       <div className="app-row">
         <label>

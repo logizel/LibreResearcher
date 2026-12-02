@@ -6,6 +6,8 @@ const MAX_PROGRESS = 500
 /** What the screens know about the open project. */
 export interface Workspace {
   project: Project | null
+  /** Why no project is open any more, if that was not the researcher's doing. */
+  closedReason: string | null
   jobs: Job[]
   approvals: Approval[]
   /** Progress messages by job id, oldest first. */
@@ -13,14 +15,20 @@ export interface Workspace {
 }
 
 export type WorkspaceAction =
-  | { type: 'opened'; project: Project | null }
+  | { type: 'opened'; project: Project | null; reason?: string }
   | { type: 'jobs'; jobs: Job[] }
   | { type: 'approvals'; approvals: Approval[] }
   | { type: 'job'; job: Job }
   | { type: 'approval'; approval: Approval }
   | { type: 'progress'; event: ProgressEvent }
 
-export const emptyWorkspace: Workspace = { project: null, jobs: [], approvals: [], progress: {} }
+export const emptyWorkspace: Workspace = {
+  project: null,
+  closedReason: null,
+  jobs: [],
+  approvals: [],
+  progress: {},
+}
 
 function upsert<T extends { id: string }>(list: T[], item: T): T[] {
   return list.some((x) => x.id === item.id)
@@ -31,7 +39,15 @@ function upsert<T extends { id: string }>(list: T[], item: T): T[] {
 export function reduceWorkspace(state: Workspace, action: WorkspaceAction): Workspace {
   switch (action.type) {
     case 'opened':
-      return { ...emptyWorkspace, project: action.project }
+      // The same project again, after its worker was restarted: keep what is on the screen.
+      if (action.project && action.project.id === state.project?.id) {
+        return { ...state, project: action.project }
+      }
+      return {
+        ...emptyWorkspace,
+        project: action.project,
+        closedReason: action.reason ?? null,
+      }
     case 'jobs':
       return { ...state, jobs: action.jobs }
     case 'approvals':

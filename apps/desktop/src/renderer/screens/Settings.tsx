@@ -1,9 +1,15 @@
 import {
+  AGENT_LABELS,
   AgentIdSchema,
+  APP_SETTING_LABELS,
+  type AppSettings,
   type KeysStatus,
   type ModelAssignment,
   type ModelRef,
   type ProviderConfig,
+  SECRET_LABELS,
+  SecretIdSchema,
+  type SecretsStatus,
   type Settings as SettingsData,
 } from '@libre/contracts'
 import { Button } from '@libre/ui'
@@ -11,20 +17,9 @@ import { useEffect, useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { useAction } from '../useAction'
 import { KeyRow } from './KeyRow'
+import { SecretRow } from './SecretRow'
 
 type Agent = ModelAssignment['agentId']
-
-const AGENT_NAMES: Record<Agent, string> = {
-  planner: 'Planner',
-  research: 'Research',
-  screening: 'Screening',
-  gapFinder: 'Gap finder',
-  ideaDebate: 'Idea debate',
-  experiment: 'Experiment',
-  drafting: 'Drafting',
-  mockReviewer: 'Mock reviewers',
-  claimChecker: 'Claim checker',
-}
 
 const KINDS: { id: ProviderConfig['kind']; label: string; family: string }[] = [
   { id: 'openai', label: 'OpenAI', family: 'gpt' },
@@ -33,6 +28,8 @@ const KINDS: { id: ProviderConfig['kind']; label: string; family: string }[] = [
   { id: 'openai-compatible', label: 'OpenAI-compatible server', family: '' },
 ]
 const familyOf = (kind: ProviderConfig['kind']) => KINDS.find((k) => k.id === kind)?.family ?? ''
+
+const appSettingIds = Object.keys(APP_SETTING_LABELS) as (keyof AppSettings)[]
 
 const replaceAt = <T,>(list: T[], index: number, item: T) =>
   list.map((x, i) => (i === index ? item : x))
@@ -53,23 +50,28 @@ export function Settings() {
   const [saved, setSaved] = useState<SettingsData | null>(null)
   const [providers, setProviders] = useState<ProviderRow[]>([])
   const [models, setModels] = useState<Partial<Record<Agent, (ModelRef | null)[]>>>({})
+  const [app, setApp] = useState<AppSettings>({})
+  const [secrets, setSecrets] = useState<SecretsStatus | null>(null)
   const [keys, setKeys] = useState<KeysStatus | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
 
   const show = (settings: SettingsData) => {
     setSaved(settings)
+    setApp(settings.app ?? {})
     setProviders(settings.providers.map((p) => ({ ...p, rowId: crypto.randomUUID() })))
     setModels(
       Object.fromEntries(settings.assignments.map((a) => [a.agentId, slots(a.agentId, a.models)])),
     )
   }
   const loadKeys = async () => setKeys(await window.libre.invoke('keys:status'))
+  const loadSecrets = async () => setSecrets(await window.libre.invoke('secrets:status'))
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: load once
   useEffect(() => {
     void run(async () => {
       show(await window.libre.invoke('settings:get'))
       await loadKeys()
+      await loadSecrets()
     })
   }, [])
 
@@ -111,7 +113,10 @@ export function Settings() {
         )
         return chosen.length > 0 ? [{ agentId, models: chosen }] : []
       })
-      const next = { providers: trimmed, assignments }
+      const filled = Object.entries(app).flatMap(([id, value]) =>
+        value?.trim() ? [[id, value.trim()]] : [],
+      )
+      const next = { providers: trimmed, assignments, app: Object.fromEntries(filled) }
       await window.libre.invoke('settings:set', next)
       show(next)
       await loadKeys()
@@ -181,12 +186,12 @@ export function Settings() {
       </p>
       {AgentIdSchema.options.map((agentId) => (
         <fieldset key={agentId} className="app-row">
-          <legend>{AGENT_NAMES[agentId]}</legend>
+          <legend>{AGENT_LABELS[agentId]}</legend>
           {(models[agentId] ?? slots(agentId, [])).map((ref, i) => (
             // biome-ignore lint/suspicious/noArrayIndexKey: slots are fixed positions
             <div key={i} className="app-row">
               <select
-                aria-label={`${AGENT_NAMES[agentId]} provider ${i + 1}`}
+                aria-label={`${AGENT_LABELS[agentId]} provider ${i + 1}`}
                 value={ref?.providerId ?? ''}
                 onChange={(e) =>
                   editModel(
@@ -208,7 +213,7 @@ export function Settings() {
                   ))}
               </select>
               <input
-                aria-label={`${AGENT_NAMES[agentId]} model ${i + 1}`}
+                aria-label={`${AGENT_LABELS[agentId]} model ${i + 1}`}
                 placeholder="Model name"
                 disabled={ref === null}
                 value={ref?.modelId ?? ''}
@@ -217,6 +222,19 @@ export function Settings() {
             </div>
           ))}
         </fieldset>
+      ))}
+
+      <h2>Scholarly sources</h2>
+      {appSettingIds.map((id) => (
+        <div key={id} className="app-row">
+          <label>
+            {APP_SETTING_LABELS[id]}
+            <input
+              value={app[id] ?? ''}
+              onChange={(e) => setApp({ ...app, [id]: e.target.value })}
+            />
+          </label>
+        </div>
       ))}
 
       <div className="app-row">
@@ -244,6 +262,17 @@ export function Settings() {
               ?.modelId ?? ''
           }
           onStored={loadKeys}
+        />
+      ))}
+
+      <h2>Source keys</h2>
+      {SecretIdSchema.options.map((id) => (
+        <SecretRow
+          key={id}
+          id={id}
+          label={SECRET_LABELS[id]}
+          stored={secrets?.secrets.some((s) => s.id === id && s.stored) ?? false}
+          onChanged={loadSecrets}
         />
       ))}
     </section>

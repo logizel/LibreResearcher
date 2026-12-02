@@ -20,8 +20,16 @@ import { z } from 'zod'
 import { workerModules } from '../src/modules.worker'
 import { createMigrationResolver } from '../src/worker/migrations'
 import { createWorkerSession, type WorkerSessionDeps } from '../src/worker/session'
+import { testModule } from '../testing/module'
 
 const packagesDir = fileURLToPath(new URL('../../../packages', import.meta.url))
+const testMigrations = fileURLToPath(new URL('../testing/drizzle', import.meta.url))
+const migrationsFor = createMigrationResolver({
+  packaged: false,
+  resourcesPath: '',
+  packagesDir,
+  testMigrations,
+})
 const tmpDirs: string[] = []
 const servers: http.Server[] = []
 const sessions: { close(): Promise<void> }[] = []
@@ -43,11 +51,13 @@ function setup(overrides: Partial<WorkerSessionDeps> = {}) {
   const events: { channel: string; payload: unknown }[] = []
   const errors: string[] = []
   const session = createWorkerSession({
-    modules: workerModules,
-    migrationsFor: createMigrationResolver({ packaged: false, resourcesPath: '', packagesDir }),
+    modules: [...workerModules, testModule],
+    migrationsFor,
+    dataDir: path.join(tmpDir(), 'data'),
     fakePorts: true,
     fakeModels: true,
     requestKey: async () => null,
+    requestSecret: async () => null,
     emit: (channel, payload) => events.push({ channel, payload }),
     log: (message) => errors.push(message),
     ...overrides,
@@ -89,7 +99,7 @@ describe('worker session', () => {
   })
 
   it('names the module whose migration failed', async () => {
-    const good = createMigrationResolver({ packaged: false, resourcesPath: '', packagesDir })
+    const good = migrationsFor
     const { session } = setup({ migrationsFor: (id) => (id === 'ideas' ? '/missing' : good(id)) })
     await expect(call(session, 'project:create', { dir: tmpDir(), ...details })).rejects.toThrow(
       /module "ideas"/,
@@ -104,8 +114,8 @@ describe('worker session', () => {
     const { session, events } = setup()
     await call(session, 'project:create', { dir: tmpDir(), ...details })
     const job = await call<Job>(session, 'jobs:enqueue', {
-      module: 'literature',
-      type: 'literature.demo',
+      module: 'test',
+      type: 'test.demo',
       input: { label: 'a' },
     })
     expect(job.status).toBe('queued')
@@ -133,8 +143,8 @@ describe('worker session', () => {
     const { session, events } = setup()
     await call(session, 'project:create', { dir: tmpDir(), ...details })
     const job = await call<Job>(session, 'jobs:enqueue', {
-      module: 'ideas',
-      type: 'ideas.demo',
+      module: 'test',
+      type: 'test.demo',
       input: { label: 'a' },
     })
     await session.idle()
@@ -194,7 +204,7 @@ describe('worker session', () => {
     await vi.waitFor(() => expect(started).toHaveLength(1))
     await first.close()
     // A clean close re-queues the job; a crash would have left it running.
-    const good = createMigrationResolver({ packaged: false, resourcesPath: '', packagesDir })
+    const good = migrationsFor
     const db = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
     db.db.update(coreJobs).set({ status: 'running' }).run()
     db.close()
@@ -245,7 +255,7 @@ describe('worker session', () => {
 })
 
 describe('creating a project', () => {
-  const good = createMigrationResolver({ packaged: false, resourcesPath: '', packagesDir })
+  const good = migrationsFor
   const badIdeas: Partial<WorkerSessionDeps> = {
     migrationsFor: (id) => (id === 'ideas' ? '/missing' : good(id)),
   }
@@ -668,5 +678,267 @@ describe('worker session and servers', () => {
     await runModelJob(session)
     expect(newServer.seen).toEqual(['Bearer new-key'])
     expect(oldServer.seen).toEqual([])
+  })
+})
+
+describe('feature calls', () => {
+  const feature = <T>(s: ReturnType<typeof setup>['session'], name: string, input?: unknown) =>
+    call<T>(s, 'feature:call', { module: 'test', name, input })
+
+  async function opened(overrides: Partial<WorkerSessionDeps> = {}) {
+    const s = setup(overrides)
+    const dir = tmpDir()
+    await call(s.session, 'project:create', { dir, ...details })
+    return { ...s, dir }
+  }
+
+  it('needs an open project', async () => {
+    await expect(feature(setup().session, 'items.list')).rejects.toThrow(/open a project/i)
+  })
+
+  it('reads and writes the module’s own table, and announces the change', async () => {
+    const { session, events } = await opened()
+    await feature(session, 'items.add', { label: 'a' })
+    expect(await feature(session, 'items.list')).toMatchObject([{ label: 'a' }])
+    expect(events).toContainEqual({
+      channel: 'data:changed',
+      payload: { module: 'test', topic: 'items' },
+    })
+  })
+
+  it('does not wait behind a long job', async () => {
+    const started: unknown[] = []
+    let release = () => {}
+    const slow: JobHandler<unknown> = {
+      type: 'slow',
+      input: z.unknown(),
+      run: () =>
+        new Promise<void>((resolve) => {
+          started.push(null)
+          release = resolve
+        }),
+    }
+    const { session } = await opened({
+      modules: [...workerModules, { ...testModule, jobs: [slow] }],
+    })
+    await call(session, 'jobs:enqueue', { module: 'test', type: 'slow', input: null })
+    await vi.waitFor(() => expect(started).toHaveLength(1))
+    expect(await feature(session, 'items.list')).toEqual([])
+    expect(await call<Job[]>(session, 'jobs:list')).toMatchObject([{ status: 'running' }])
+    release()
+    await session.idle()
+  })
+
+  it('jobs announce changes too', async () => {
+    const { session, events } = await opened()
+    await call(session, 'jobs:enqueue', {
+      module: 'test',
+      type: 'test.demo',
+      input: { label: 'a' },
+    })
+    await session.idle()
+    const [approval] = await call<Approval[]>(session, 'approvals:list')
+    await call(session, 'approvals:respond', { id: approval?.id, decision: 'approved' })
+    await session.idle()
+    expect(events.map((e) => e.channel)).toContain('data:changed')
+    expect(await feature(session, 'items.list')).toMatchObject([{ label: 'a' }])
+  })
+
+  it('a job can start jobs, also one that its owner has not built yet', async () => {
+    const { session } = await opened()
+    await call(session, 'jobs:enqueue', { module: 'test', type: 'test.parent', input: null })
+    await session.idle()
+    const jobs = await call<Job[]>(session, 'jobs:list')
+    expect(jobs.map((j) => [j.type, j.status])).toEqual([
+      ['test.parent', 'succeeded'],
+      ['test.demo', 'waiting_approval'],
+      ['writing.draft', expect.any(String)],
+    ])
+    expect(jobs[1]?.parentJobId).toBe(jobs[0]?.id)
+  })
+
+  it('binary data comes back exactly, without the memory around it', async () => {
+    const { session } = await opened()
+    const reply = await feature<{ bytes: Uint8Array }>(
+      session,
+      'bytes.echo',
+      new Uint8Array([0, 255]),
+    )
+    expect([...reply.bytes]).toEqual([0, 255])
+    expect(reply.bytes.buffer.byteLength).toBe(2)
+    expect(Buffer.isBuffer(reply.bytes)).toBe(false)
+  })
+
+  it('a wrong module, name or input is a clear error', async () => {
+    const { session } = await opened()
+    await expect(feature(session, 'nope')).rejects.toThrow('"test" has no query "nope"')
+    await expect(feature(session, 'items.add', { label: 1 })).rejects.toThrow(/items\.add.*label/s)
+    await expect(
+      call(session, 'feature:call', { module: 'literature', name: 'nope' }),
+    ).rejects.toThrow('"literature" has no query "nope"')
+  })
+
+  it('reads only files inside the project', async () => {
+    const { session, dir } = await opened()
+    fs.writeFileSync(path.join(dir, 'pdfs', 'a.pdf'), 'pdf')
+    expect(await feature(session, 'file.read', 'pdfs/a.pdf')).toEqual(
+      new Uint8Array(Buffer.from('pdf')),
+    )
+    await expect(feature(session, 'file.read', '../../etc/hostname')).rejects.toThrow(
+      /inside the project folder/,
+    )
+  })
+
+  it('closing the project settles a call that hangs', async () => {
+    const { session } = await opened()
+    const hanging = feature(session, 'hang')
+    const result = expect(hanging).rejects.toThrow(/project was closed/)
+    await new Promise((r) => setTimeout(r, 20))
+    await session.close()
+    await result
+    await expect(feature(session, 'items.list')).rejects.toThrow(/project was closed/)
+  })
+
+  it('closing also settles a call that still waits for settings', async () => {
+    const { session } = await opened({ requestSecret: () => new Promise(() => {}) })
+    void session.configure({ providers: [], assignments: [] })
+    const waiting = feature(session, 'items.list')
+    const result = expect(waiting).rejects.toThrow()
+    await session.close()
+    await result
+  })
+
+  it('gives the project folder, the app’s folder (which exists) and the settings', async () => {
+    const dataDir = path.join(tmpDir(), 'some', 'data')
+    const { session, dir } = await opened({ dataDir })
+    const app = { unpaywallEmail: 'a@b.example' }
+    await session.configure({ providers: [], assignments: [], app })
+    expect(await feature(session, 'context')).toEqual({
+      projectDir: dir,
+      dataDir,
+      settings: app,
+      hasCoreKey: false,
+    })
+    expect(fs.statSync(dataDir).isDirectory()).toBe(true)
+  })
+})
+
+describe('ports', () => {
+  const broken: FeatureModule[] = [...workerModules, testModule].map((m) =>
+    m.id === 'ideas'
+      ? {
+          ...m,
+          providePorts: () => {
+            throw new Error('half-built')
+          },
+        }
+      : m,
+  )
+  const chosenGap = (s: ReturnType<typeof setup>['session']) =>
+    call(s, 'feature:call', { module: 'test', name: 'chosen.gap' })
+
+  it('with fake ports, nobody’s own ports are built and fakes answer', async () => {
+    const { session } = setup({ modules: broken, fakePorts: true })
+    await call(session, 'project:create', { dir: tmpDir(), ...details })
+    expect(await chosenGap(session)).toMatchObject({ kind: 'unexplored_future_work' })
+  })
+
+  it('without them, the modules’ own ports are used, and get their context', async () => {
+    const seen: unknown[] = []
+    const dir = tmpDir()
+    const { session } = setup({
+      fakePorts: false,
+      modules: [testModule, ...workerModules.filter((m) => m.id !== 'ideas')].concat({
+        id: 'ideas',
+        tablePrefix: 'idea_',
+        jobs: [],
+        providePorts: (ctx) => {
+          seen.push(ctx.projectDir, typeof ctx.dataDir, ctx.settings, ctx.secret('core'))
+          return { ideas: { getChosenGap: async () => null, listGaps: async () => [] } }
+        },
+      }),
+    })
+    await call(session, 'project:create', { dir, ...details })
+    expect(await chosenGap(session)).toBeNull()
+    expect(seen).toEqual([dir, 'string', {}, null])
+  })
+})
+
+describe('source keys in the worker', () => {
+  const SECRET = 'source-secret-123'
+  const settings: Settings = { providers: [], assignments: [] }
+  const feature = (s: ReturnType<typeof setup>['session'], name: string) =>
+    call<unknown>(s, 'feature:call', { module: 'test', name })
+
+  function withSecret(overrides: Partial<WorkerSessionDeps> = {}) {
+    return setup({ requestSecret: async (id) => (id === 'core' ? SECRET : null), ...overrides })
+  }
+
+  it('reach worker code, also with fake models, and follow changes', async () => {
+    let key: string | null = SECRET
+    const { session } = setup({ requestSecret: async () => key })
+    await session.configure(settings)
+    await call(session, 'project:create', { dir: tmpDir(), ...details })
+    expect(await feature(session, 'context')).toMatchObject({ hasCoreKey: true })
+    key = null
+    await session.configure(settings)
+    expect(await feature(session, 'context')).toMatchObject({ hasCoreKey: false })
+  })
+
+  it('never reach the window, files or the log, even when a module makes a mistake', async () => {
+    const url = `https://core.example/?key=${SECRET}`
+    const leaky: JobHandler<unknown> = {
+      type: 'leaky',
+      input: z.unknown(),
+      limits: { maxAttempts: 1 },
+      run: async (ctx) => {
+        ctx.progress(url, { url })
+        ctx.checkpoint({ url })
+        ctx.dataChanged(url)
+        ctx.audit({
+          actor: 'system',
+          action: 'search',
+          model: null,
+          promptHash: null,
+          detail: { url },
+        })
+        throw new Error(`GET ${url} failed`)
+      },
+    }
+    const { session, events, errors } = withSecret({
+      modules: [...workerModules, { ...testModule, jobs: [leaky] }],
+    })
+    await session.configure(settings)
+    const dir = tmpDir()
+    await call(session, 'project:create', { dir, ...details })
+    await call(session, 'jobs:enqueue', { module: 'test', type: 'leaky', input: null })
+    await session.idle()
+    const replies = [
+      await feature(session, 'secret.leak'),
+      await feature(session, 'secret.throw').catch((e: Error) => e.message),
+      await call(session, 'jobs:list'),
+      await call(session, 'audit:list'),
+    ]
+    expect(replies[0]).toEqual({ url: '?key=[redacted]' })
+    expect(replies[1]).toBe('failed with [redacted]')
+    expect(replies[2]).toMatchObject([{ status: 'failed' }])
+    await session.close()
+    for (const file of fs.readdirSync(dir).filter((f) => f.startsWith('project.sqlite'))) {
+      expect(fs.readFileSync(path.join(dir, file)).includes(SECRET)).toBe(false)
+    }
+    expect(JSON.stringify([replies, events, errors])).not.toContain(SECRET)
+  })
+
+  it('a key that cannot be read is left out, with a note that does not stop the others', async () => {
+    const { session, errors } = setup({
+      requestSecret: async (id) => {
+        if (id === 'core') throw new Error('locked')
+        return 'other-key-1'
+      },
+    })
+    await session.configure(settings)
+    expect(errors.join()).toMatch(/"core".*locked/)
+    await call(session, 'project:create', { dir: tmpDir(), ...details })
+    expect(await feature(session, 'context')).toMatchObject({ hasCoreKey: false })
   })
 })

@@ -1,5 +1,5 @@
-import type { AuditEntry, Job, ModuleId } from '@libre/contracts'
-import { Button, ProgressLog } from '@libre/ui'
+import type { AuditEntry, Job } from '@libre/contracts'
+import { Button, invoke, ProgressLog } from '@libre/ui'
 import { useEffect, useState } from 'react'
 import { uiModules } from '../../modules.ui'
 import { ErrorNote } from '../ErrorNote'
@@ -31,15 +31,6 @@ export function Jobs({ workspace }: { workspace: Workspace }) {
   const audit = useAudit(workspace)
   const { project, jobs, progress } = workspace
 
-  const runDemo = (module: ModuleId) =>
-    run(() =>
-      window.libre.invoke('jobs:enqueue', {
-        module,
-        type: `${module}.demo`,
-        input: { label: 'demo' },
-      }),
-    )
-
   return (
     <section className="app-screen">
       <h1>Jobs</h1>
@@ -47,11 +38,22 @@ export function Jobs({ workspace }: { workspace: Workspace }) {
       {!project && <p>Open a project to run jobs.</p>}
 
       <div className="app-row">
-        {uiModules.map((m) => (
-          <Button key={m.id} disabled={!project} onClick={() => runDemo(m.id)}>
-            Run demo: {m.nav[0]?.label ?? m.id}
-          </Button>
-        ))}
+        {uiModules.map(
+          ({ id, demo }) =>
+            demo && (
+              <Button
+                key={id}
+                disabled={!project}
+                onClick={() =>
+                  run(() =>
+                    invoke('jobs:enqueue', { module: id, type: demo.type, input: demo.input }),
+                  )
+                }
+              >
+                Run demo: {demo.label}
+              </Button>
+            ),
+        )}
       </div>
 
       {[...jobs].reverse().map((job) => (

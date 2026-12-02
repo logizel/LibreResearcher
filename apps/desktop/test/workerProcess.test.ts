@@ -18,6 +18,8 @@ const init = {
   packagesDir: '',
   fakePorts: false,
   fakeModels: false,
+  dataDir: '/data',
+  testModule: null,
 }
 
 function setup() {

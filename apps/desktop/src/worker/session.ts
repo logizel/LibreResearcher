@@ -289,7 +289,7 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
     'feature:call': async ({ module, name, input }) => {
       // Like jobs, queries wait until settings and source keys have arrived.
       await Promise.race([configured, closeRequested])
-      need()
+      if (closing) throw new Error('The project was closed.')
       if (!queries) throw new Error('Open a project first.')
       return scrub(exactBytes(await queries.call(module, name, input)))
     },

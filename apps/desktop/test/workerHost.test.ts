@@ -88,6 +88,10 @@ function setup(
   return { host, workers, onEvent, onError, getKey }
 }
 
+/** The payloads of one kind of event, oldest first. */
+const eventsOf = (onEvent: { mock: { calls: unknown[][] } }, channel: string) =>
+  onEvent.mock.calls.filter(([c]) => c === channel).map(([, payload]) => payload)
+
 const settle = () => new Promise((r) => setTimeout(r, 5))
 afterEach(() => {
   vi.restoreAllMocks()
@@ -153,7 +157,7 @@ describe('worker host', () => {
     expect(workers[0]?.posted).toHaveLength(posted ?? -1)
     expect(host.current()).toEqual(project)
     workers[0]?.send({ kind: 'event', channel: 'jobs:updated', payload: { id: 'x' } as never })
-    expect(onEvent).toHaveBeenCalledOnce()
+    expect(eventsOf(onEvent, 'jobs:updated')).toHaveLength(1)
     // The restart budget is untouched too: a crash still restarts the worker.
     workers[0]?.exit()
     await settle()
@@ -238,14 +242,14 @@ describe('worker host', () => {
   it('answers key requests only over the worker port, and survives a vault error', async () => {
     const { host, workers, getKey, onEvent } = setup()
     await host.open({ dir: '/a' })
-    workers[0]?.send({ kind: 'getKey', id: 7, providerId: 'oa' })
+    workers[0]?.send({ kind: 'getKey', id: 7, keyName: 'oa' })
     expect(workers[0]?.posted.at(-1)).toEqual({ kind: 'key', id: 7, key: 'k' })
     getKey.mockImplementation(() => {
       throw new Error('locked')
     })
-    workers[0]?.send({ kind: 'getKey', id: 8, providerId: 'oa' })
+    workers[0]?.send({ kind: 'getKey', id: 8, keyName: 'oa' })
     expect(workers[0]?.posted.at(-1)).toEqual({ kind: 'key', id: 8, key: null, error: 'locked' })
-    expect(onEvent).not.toHaveBeenCalled()
+    expect(JSON.stringify(onEvent.mock.calls)).not.toContain('"k"')
   })
 
   it('sends new settings to the running worker', async () => {
@@ -260,10 +264,10 @@ describe('worker host', () => {
     const { host, workers, onEvent } = setup()
     await host.open({ dir: '/a' })
     workers[0]?.send({ kind: 'event', channel: 'jobs:updated', payload: { id: 'x' } as never })
-    expect(onEvent).toHaveBeenCalledOnce()
+    expect(eventsOf(onEvent, 'jobs:updated')).toHaveLength(1)
     await host.stop()
     workers[0]?.send({ kind: 'event', channel: 'jobs:updated', payload: { id: 'x' } as never })
-    expect(onEvent).toHaveBeenCalledOnce()
+    expect(eventsOf(onEvent, 'jobs:updated')).toHaveLength(1)
   })
 
   it('stop kills a worker that does not close in time', async () => {
@@ -288,5 +292,88 @@ describe('worker host', () => {
     expect(workers.every((w) => w.exited)).toBe(true)
     await expect(host.open({ dir: '/a' })).rejects.toThrow(/closing/)
     expect(workers).toHaveLength(2)
+  })
+
+  it('tells the window which project is open', async () => {
+    const { host, onEvent } = setup()
+    await host.open({ dir: '/a' })
+    expect(eventsOf(onEvent, 'project:changed')).toEqual([{ project }])
+  })
+
+  it('after two crashes, tells the window that no project is open, and why', async () => {
+    const { host, workers, onEvent } = setup()
+    await host.open({ dir: '/a' })
+    workers[0]?.exit()
+    await settle()
+    workers[1]?.exit()
+    await settle()
+    expect(eventsOf(onEvent, 'project:changed')).toEqual([
+      { project },
+      { project },
+      { project: null, reason: expect.stringMatching(/stopped twice/) },
+    ])
+  })
+
+  it('tells the window when the project could not be reopened after a crash', async () => {
+    const { host, workers, onEvent } = setup(
+      (n) => new FakeWorker(n === 0 ? answer : () => ({ ok: false, error: 'disk gone' })),
+    )
+    await host.open({ dir: '/a' })
+    workers[0]?.exit()
+    await settle()
+    expect(eventsOf(onEvent, 'project:changed').at(-1)).toEqual({
+      project: null,
+      reason: expect.stringContaining('disk gone'),
+    })
+  })
+
+  it('tells the window when neither the new nor the previous project can be opened', async () => {
+    const { host, onEvent } = setup(
+      (n) => new FakeWorker(n === 0 ? answer : () => ({ ok: false, error: 'broken' })),
+    )
+    await host.open({ dir: '/a' })
+    await expect(host.open({ dir: '/b' })).rejects.toThrow('broken')
+    expect(host.current()).toBeNull()
+    expect(eventsOf(onEvent, 'project:changed').at(-1)).toEqual({ project: null })
+  })
+
+  it('a feature call that is running when the worker crashes is rejected', async () => {
+    const { host, workers } = setup(
+      (n) =>
+        new FakeWorker((channel) =>
+          n === 0 && channel === 'feature:call' ? 'hang' : answer(channel),
+        ),
+    )
+    await host.open({ dir: '/a' })
+    const running = host.call('feature:call', { module: 'ideas', name: 'x' })
+    await settle()
+    workers[0]?.exit()
+    await expect(running).rejects.toThrow(/stopped unexpectedly/)
+  })
+
+  it('a feature call that is running when the project is closed is rejected', async () => {
+    const { host } = setup(
+      (n) =>
+        new FakeWorker((channel) =>
+          n === 0 && channel === 'feature:call' ? 'hang' : answer(channel),
+        ),
+    )
+    await host.open({ dir: '/a' })
+    const running = host.call('feature:call', { module: 'ideas', name: 'x' })
+    await settle()
+    const result = expect(running).rejects.toThrow(/project was closed/)
+    await host.open({ dir: '/b' })
+    await result
+  })
+
+  it('a message that cannot be sent rejects the call', async () => {
+    const { host, workers } = setup()
+    await host.open({ dir: '/a' })
+    const worker = workers[0]
+    if (!worker) throw new Error('no worker')
+    vi.spyOn(worker, 'post').mockImplementation(() => {
+      throw new Error('could not be cloned')
+    })
+    await expect(host.call('feature:call', {})).rejects.toThrow('could not be cloned')
   })
 })
