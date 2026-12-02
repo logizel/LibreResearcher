@@ -6,7 +6,7 @@ LibreResearcher is an open-source desktop app that will help a researcher go fro
 
 ## Quickstart
 
-You need Node.js 24 or newer, pnpm, and a C++ compiler. The first install compiles a database library for Electron, and the first start downloads Electron, so it can look stuck for a few minutes. Full instructions for Windows, macOS and Linux: [docs/team/setup.md](docs/team/setup.md).
+You need Node.js 24 or newer, pnpm, and a C++ compiler. The first install compiles a database library for Electron. The first `pnpm test` or `pnpm dev` then downloads Electron's program file, and can look stuck for a few minutes. Full instructions for Windows, macOS and Linux: [docs/team/setup.md](docs/team/setup.md).
 
 ```bash
 pnpm install     # install everything

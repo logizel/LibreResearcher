@@ -85,7 +85,7 @@ const { output } = await generateText({
 ctx.step()
 ```
 
-- `forAgent` returns a list of `{ ref, model }`. `ref` says which provider and model it is. Put it in `ctx.audit({ model: ref, ... })` and in fields such as `Gap.proposedBy`. The list has one entry for most agents, two for `claimChecker`, and one or more for `gapFinder`.
+- `forAgent` returns a list of `{ ref, model }`. `ref` says which provider and model it is. Put it in `ctx.audit({ model: ref, ... })` and in fields such as `Gap.proposedBy`. Only two agents have a fixed count: `claimChecker` has exactly 2 entries and `gapFinder` at least 1. For every other agent the researcher may assign any number of models, so do not assume there is exactly one.
 - Use `generateText` with `Output.object`. **Do not use `generateObject`**. It is deprecated in the AI SDK version we use.
 - If the researcher has not assigned a model to the agent, `forAgent` throws `UnassignedAgentError`. With `LR_FAKE_MODELS=1` it returns fake models instead, and they answer `fake response` unless a script is given.
 

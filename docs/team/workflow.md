@@ -10,7 +10,7 @@ Three people build in parallel. We do not want merge conflicts, waiting on each 
 
 1. **Contracts first, and only add.** Every shared data shape and every interface between areas lives in `packages/contracts`. You may add things there. You may not rename or remove them. See [Changing a contract](#changing-a-contract).
 2. **No central files to edit.** Each feature package exports one `FeatureModule` (worker side, `src/worker.ts`) and one `FeatureUI` (window side, `src/renderer.tsx`). Each bundles its own tables, migrations, jobs, tools, screens and nav entries. Two files list the modules, written once during setup: `apps/desktop/src/modules.worker.ts` and `apps/desktop/src/modules.ui.ts`. **Nobody edits them.** (There are two so the window never loads database code.)
-3. **Feature packages never import each other.** To read another area's data, use a port. The ports are `PassagesPort`, `PapersPort`, `EvidencePort`, `SearchPort`, `EmbedPort` (all from literature) and `RunsPort` (from experiments). See [contracts.md](contracts.md#ports). A feature package may depend only on `@libre/contracts`, `@libre/core` and `@libre/ui`. `pnpm lint` runs `scripts/check-boundaries.mjs`, and CI fails if the rule is broken.
+3. **Feature packages never import each other.** To read another area's data, use a port. The ports are `PassagesPort`, `PapersPort`, `EvidencePort`, `SearchPort`, `EmbedPort` (all from literature) and `RunsPort` (from experiments). See [contracts.md](contracts.md#ports). `pnpm lint` runs `scripts/check-boundaries.mjs`. It fails if a feature package lists another `@libre/feature-*` package in its `package.json`, or imports another feature package (by name or by a relative path). CI fails too. It does **not** check which other packages you use. By convention, a feature package depends only on `@libre/contracts`, `@libre/core` and `@libre/ui`: keep to that.
 4. **The database is split by owner.** Table names start with the area's prefix: `core_`, `lit_`, `idea_`, `wr_`, `exp_`. Each package has its own `src/db/schema.ts`, `drizzle.config.ts` and `drizzle/` migrations folder. No foreign keys between prefixes: refer to another area's rows by id only.
 5. **Repo hygiene.** Code is formatted automatically before every commit (lefthook runs Biome), so there are no whitespace diffs. The packages the plans need are already installed, so the lockfile rarely changes. Branches are short-lived and squash-merged.
 
@@ -115,8 +115,8 @@ To start the app without them, use `pnpm dev`.
 The repository already exists on GitHub, so there is nothing to create. Do these steps once.
 
 1. **Push the branch.** `git push -u origin p1/scaffolding`.
-2. **Open a pull request and merge it into `main`.** The `ownership` check only starts working once `ownership.yml` is on `main`, because it always runs the copy from `main`. `main` has no protection yet, so you can merge freely. The CI checks run on the PR. (The `ownership` check will say it cannot run, because of the placeholders in the next step. That is expected.)
-3. **Replace the placeholders in `.github/CODEOWNERS`.** Change every `@P1-handle`, `@P2-handle` and `@P3-handle` to the real GitHub usernames of P1, P2 and P3 (single users only: not teams, not emails). Do this in a second PR and merge it. Ask your teammates for their usernames beforehand. This PR also makes the names of the checks appear in the next step.
+2. **Open a pull request and merge it into `main`.** The `ownership` check only starts working once `ownership.yml` is on `main`, because it always runs the copy from `main`. `main` has no protection yet, so you can merge freely. The CI checks run on this PR. **No `ownership` check runs on it**, because `ownership.yml` is not on `main` yet.
+3. **Replace the placeholders in `.github/CODEOWNERS`.** Change every `@P1-handle`, `@P2-handle` and `@P3-handle` to the real GitHub usernames of P1, P2 and P3 (single users only: not teams, not emails). Do this in a second PR and merge it. Ask your teammates for their usernames beforehand. `ownership.yml` is on `main` by now, so it runs on this PR and **reports a failure because of the placeholders**. That is expected. `main` is still unprotected, so you can merge anyway. This run is also what makes the name `ownership` appear in the list in the next step (the `check (...)` names appeared after the first PR).
 4. **Protect `main`** (Settings, Branches, add a rule for `main`, or a ruleset). Use **exactly** the settings in the comment at the top of `.github/CODEOWNERS`, and no more:
    - Require a pull request before merging, with required approvals set to **0**.
    - Require status checks: `check (ubuntu-latest)`, `check (windows-latest)`, `check (macos-latest)` and `ownership`.
@@ -126,7 +126,7 @@ The repository already exists on GitHub, so there is nothing to create. Do these
    Why those: GitHub's code-owner rule would block people from merging in their own folders, and requiring up-to-date branches would make every update a new commit, which cancels earlier approvals.
 5. **Invite your teammates** as collaborators with write access (Settings, Collaborators).
 
-None of this has been tried on GitHub yet. If a name in step 4 does not appear in the list, open one more PR so the check runs once, then try again.
+From the next PR on, the `ownership` check works for real. None of this has been tried on GitHub yet. If a name in step 4 does not appear in the list, open one more PR so the check runs once, then try again.
 
 ## Releasing (P1)
 

@@ -8,11 +8,11 @@ Do this once. It takes about 15 minutes, most of it downloads.
 |---|---|---|
 | Git | any recent | to get the code |
 | Node.js | 24 or newer (`.nvmrc` says 24) | runs the build tools |
-| pnpm | the version in `packageManager` in the root `package.json` (12.23.0 today) | installs packages. This project uses pnpm, not npm |
+| pnpm | the version in `packageManager` in the root `package.json` | installs packages. This project uses pnpm, not npm |
 | A C++ compiler and Python 3 | see below | `better-sqlite3`, the SQLite library, is **compiled on your machine for Electron** during install |
-| Internet access | | the first install downloads Electron and packages |
+| Internet access | | the first install downloads packages, and the first `pnpm test` or `pnpm dev` downloads Electron's program file |
 
-Install pnpm, for example with `npm install -g pnpm@12.23.0`. Check with `pnpm -v`.
+Install pnpm at the version named by `packageManager` in the root `package.json` (look at that line first). For example, if it says `pnpm@X.Y.Z`, run `npm install -g pnpm@X.Y.Z`. Check with `pnpm -v`.
 
 ### The C++ toolchain, per system
 
@@ -38,7 +38,7 @@ pnpm install
 
 What `pnpm install` does:
 
-- Installs every package in the repo.
+- Installs every package in the repo. (It does not download Electron's program file: see the next section.)
 - Runs a root `postinstall` that compiles `better-sqlite3` for Electron. If this fails, your C++ toolchain or network is the usual cause. Fix that and run `pnpm install` again.
 - Installs the git hook (lefthook) that formats your code on every commit.
 
@@ -55,6 +55,8 @@ Two other packages, `onnxruntime-node` and `protobufjs`, have their install scri
 
 ## Check that it works
 
+**Before you run anything below: the first `pnpm test` or `pnpm dev` can look stuck for several minutes.** `pnpm install` does not fetch Electron's program file. It is downloaded the first time something needs it, and `pnpm test` runs on Electron too. It is a large file. Wait for it. Nothing is wrong.
+
 ```bash
 pnpm lint && pnpm typecheck && pnpm test
 ```
@@ -64,8 +66,6 @@ All three should pass. Then start the app:
 ```bash
 pnpm dev
 ```
-
-**The first start can look stuck for several minutes.** Electron downloads its own program file, a large one, the first time. Wait for it.
 
 When the window opens you should see Projects, Jobs, Approvals and Settings, plus Literature, Ideas, Writing and Experiments in the menu.
 
@@ -92,5 +92,5 @@ When the window opens you should see Projects, Jobs, Approvals and Settings, plu
 
 - **`pnpm install` fails while compiling `better-sqlite3`.** Install the C++ toolchain above, then run `pnpm install` again.
 - **Tests fail with `NODE_MODULE_VERSION` or "was compiled against a different Node.js version".** The native library was built for plain Node. Run `pnpm install` again so the `postinstall` rebuilds it for Electron. Always run tests with `pnpm test`, never with a bare `vitest`.
-- **The app window never opens on first run.** Wait. Electron is still downloading.
+- **The first `pnpm test` or `pnpm dev` hangs, or the app window never opens.** Wait. Electron's program file is still downloading, which can take minutes on a slow connection.
 - **Linux: the window will not start and the message mentions the sandbox.** Some Linux systems restrict the feature Electron's sandbox needs. The CI workflow relaxes one such setting on its runner (`kernel.apparmor_restrict_unprivileged_userns`). Do not turn the sandbox off in the code.
