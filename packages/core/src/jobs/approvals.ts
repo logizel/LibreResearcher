@@ -76,18 +76,24 @@ export function findOrCreateApproval(
  * proposal as it was, so the outcome carries the original payload.
  */
 export function outcomeOf<T>(approval: Approval): ApprovalOutcome<T> {
-  const answer = approval.response as ApprovalAnswer
-  switch (answer.decision) {
+  // A researcher's answer (`ApprovalAnswer`) or the system's cancel marker (`{ reason, by }`).
+  const response = (approval.response ?? {}) as { value?: unknown; reason?: string }
+  switch (approval.status) {
     case 'approved':
       return {
         status: 'approved',
-        value: (answer.value === undefined ? approval.payload : answer.value) as T,
+        value: (response.value === undefined ? approval.payload : response.value) as T,
       }
     case 'edited':
-      return { status: 'edited', value: answer.value as T }
+      return { status: 'edited', value: response.value as T }
     case 'rejected':
-      return answer.reason === undefined
+      return response.reason === undefined
         ? { status: 'rejected' }
-        : { status: 'rejected', reason: answer.reason }
+        : { status: 'rejected', reason: response.reason }
+    case 'pending':
+      throw new Error(`Approval ${approval.id} is still pending`)
   }
 }
+
+/** Stored as the `response` of approvals that were closed because their job was cancelled. */
+export const CANCELLED_RESPONSE = { reason: 'Job cancelled', by: 'system' } as const

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type {
+  Approval,
   ApprovalOutcome,
   FeatureModule,
   Job,
@@ -41,8 +42,12 @@ afterEach(() => {
 
 const models: ModelRegistry = { forAgent: () => [] }
 
-// biome-ignore lint/suspicious/noExplicitAny: handlers have different input types
-function setup(jobs: JobHandler<any>[], dir: string = tmp()) {
+function setup(
+  // biome-ignore lint/suspicious/noExplicitAny: handlers have different input types
+  jobs: JobHandler<any>[],
+  dir: string = tmp(),
+  onEvent?: (e: RunnerEvent) => void,
+) {
   const project = openProject(dir, [])
   handles.push(project)
   const module: FeatureModule = { id: 'literature', tablePrefix: 'lit_', jobs }
@@ -54,7 +59,10 @@ function setup(jobs: JobHandler<any>[], dir: string = tmp()) {
     modules: [module],
     ports: createFakePorts(),
     models,
-    emit: (e) => events.push(e),
+    emit: (e) => {
+      events.push(e)
+      onEvent?.(e)
+    },
     sleep: async (ms) => {
       sleeps.push(ms)
     },
@@ -67,6 +75,12 @@ function jobOf(runner: JobRunner, id: JobId): Job {
   const job = runner.list().find((j) => j.id === id)
   if (!job) throw new Error(`job ${id} not found`)
   return job
+}
+
+function pendingApproval(runner: JobRunner, jobId: JobId): Approval {
+  const approval = runner.listApprovals('pending').find((a) => a.jobId === jobId)
+  if (!approval) throw new Error(`no pending approval for ${jobId}`)
+  return approval
 }
 
 const statusesOf = (events: RunnerEvent[], id: JobId) =>
@@ -248,7 +262,7 @@ describe('job runner', () => {
     const orphan = first.runner.enqueue('literature', 'resumable', {})
     first.project.db
       .update(coreJobs)
-      .set({ status: 'running', checkpoint: { done: 2 } })
+      .set({ status: 'running', attempts: 1, checkpoint: { done: 2 } })
       .where(eq(coreJobs.id, orphan))
       .run()
     first.project.close()
@@ -265,6 +279,7 @@ describe('job runner', () => {
     expect(jobOf(second.runner, orphan)).toMatchObject({
       status: 'succeeded',
       checkpoint: { done: 3 },
+      attempts: 2,
     })
     expect(jobOf(second.runner, waiting).status).toBe('waiting_approval')
   })
@@ -415,6 +430,204 @@ describe('job runner', () => {
 
     expect(outcomes).toEqual([{ status: 'approved', value: 'ok' }])
     expect(jobOf(runner, id).status).toBe('succeeded')
+  })
+
+  it('audits researcher decisions with kind and answer', async () => {
+    const { runner, project } = setup([askHandler(new Map())])
+    const ask = async (label: string) => {
+      const jobId = runner.enqueue('literature', 'ask', { label })
+      await runner.tick()
+      return { jobId, approvalId: pendingApproval(runner, jobId).id }
+    }
+    const approved = await ask('approved')
+    const edited = await ask('edited')
+    const rejected = await ask('rejected')
+
+    runner.respond(approved.approvalId, { decision: 'approved' })
+    runner.respond(edited.approvalId, { decision: 'edited', value: { x: 2 } })
+    runner.respond(rejected.approvalId, { decision: 'rejected', reason: 'off topic' })
+    // A refused second answer leaves no trace.
+    expect(() => runner.respond(edited.approvalId, { decision: 'approved' })).toThrow()
+
+    const row = (
+      a: { jobId: JobId; approvalId: string },
+      decision: string,
+      answer: Record<string, unknown>,
+    ) => [
+      {
+        id: expect.any(String),
+        ts: expect.any(Number),
+        actor: 'researcher',
+        module: 'literature',
+        action: `approval.${decision}`,
+        jobId: a.jobId,
+        model: null,
+        promptHash: null,
+        detail: { approvalId: a.approvalId, key: 'confirm', kind: 'generic', ...answer },
+      },
+    ]
+    const auditOf = (jobId: JobId) => listAudit(project.db, { jobId })
+    expect(auditOf(approved.jobId)).toEqual(row(approved, 'approved', {}))
+    expect(auditOf(edited.jobId)).toEqual(row(edited, 'edited', { value: { x: 2 } }))
+    expect(auditOf(rejected.jobId)).toEqual(row(rejected, 'rejected', { reason: 'off topic' }))
+  })
+
+  it('audits a cancel and marks its approvals as closed by the system', async () => {
+    const { runner, project, events } = setup([askHandler(new Map())])
+    const id = runner.enqueue('literature', 'ask', { label: 'a' })
+    await runner.tick()
+    const approvalId = pendingApproval(runner, id).id
+
+    runner.cancel(id)
+    runner.cancel(id) // Cancelling twice is a no-op.
+
+    const [closed] = runner.listApprovals()
+    expect(closed).toMatchObject({ id: approvalId, status: 'rejected' })
+    expect(closed.response).toEqual({ reason: 'Job cancelled', by: 'system' })
+    expect(events).toContainEqual({ type: 'approval', approval: closed })
+    expect(listAudit(project.db, { jobId: id })).toEqual([
+      {
+        id: expect.any(String),
+        ts: expect.any(Number),
+        actor: 'system',
+        module: 'literature',
+        action: 'job.cancelled',
+        jobId: id,
+        model: null,
+        promptHash: null,
+        detail: { cancelledApprovals: [approvalId] },
+      },
+    ])
+  })
+
+  it('emits the resolved approval after respond', async () => {
+    const { runner, events } = setup([askHandler(new Map())])
+    const id = runner.enqueue('literature', 'ask', { label: 'a' })
+    await runner.tick()
+
+    runner.respond(pendingApproval(runner, id).id, { decision: 'edited', value: { x: 2 } })
+
+    const [resolved] = runner.listApprovals()
+    expect(resolved).toMatchObject({ status: 'edited', respondedAt: expect.any(Number) })
+    expect(events).toContainEqual({ type: 'approval', approval: resolved })
+  })
+
+  it('an approved job that never failed ends with one attempt', async () => {
+    const { runner } = setup([askHandler(new Map())])
+    const id = runner.enqueue('literature', 'ask', { label: 'a' })
+    await runner.tick()
+    runner.respond(pendingApproval(runner, id).id, { decision: 'approved' })
+    await runner.tick()
+    expect(jobOf(runner, id)).toMatchObject({ status: 'succeeded', attempts: 1 })
+  })
+
+  it('accumulates steps across an approval replay', async () => {
+    let passedApproval = false
+    const stepped: JobHandler<Record<string, never>> = {
+      type: 'stepped',
+      input: z.object({}),
+      limits: { maxSteps: 5 },
+      async run(ctx) {
+        if (!ctx.getCheckpoint()) {
+          for (let i = 0; i < 3; i++) ctx.step()
+          ctx.checkpoint({ firstHalf: true })
+        }
+        ctx.approval('go', 'generic', {})
+        passedApproval = true
+        for (let i = 0; i < 3; i++) ctx.step()
+      },
+    }
+    const { runner } = setup([stepped])
+    const id = runner.enqueue('literature', 'stepped', {})
+    await runner.tick()
+    expect(jobOf(runner, id)).toMatchObject({ status: 'waiting_approval', steps: 3 })
+
+    runner.respond(pendingApproval(runner, id).id, { decision: 'approved' })
+    await runner.tick()
+
+    expect(passedApproval).toBe(true)
+    expect(jobOf(runner, id)).toMatchObject({
+      status: 'failed',
+      error: new StepLimitError(5).message,
+    })
+  })
+
+  it('accumulates steps across retries', async () => {
+    const flaky: JobHandler<Record<string, never>> = {
+      type: 'flaky',
+      input: z.object({}),
+      limits: { maxSteps: 5 },
+      async run(ctx) {
+        for (let i = 0; i < 3; i++) ctx.step()
+        throw new Error('transient')
+      },
+    }
+    const { runner } = setup([flaky])
+    const id = runner.enqueue('literature', 'flaky', {})
+    await runner.tick()
+    expect(jobOf(runner, id)).toMatchObject({
+      status: 'failed',
+      error: new StepLimitError(5).message,
+      attempts: 2,
+    })
+  })
+
+  it('recover fails jobs with no attempts left and re-queues the others', async () => {
+    let runs = 0
+    const noop = (type: string, maxAttempts?: number): JobHandler<Record<string, never>> => ({
+      type,
+      input: z.object({}),
+      limits: { maxAttempts },
+      async run() {
+        runs++
+      },
+    })
+    const { runner, project } = setup([noop('default'), noop('twice', 2)])
+    const orphan = (type: string, attempts: number) => {
+      const id = runner.enqueue('literature', type, {})
+      project.db
+        .update(coreJobs)
+        .set({ status: 'running', attempts })
+        .where(eq(coreJobs.id, id))
+        .run()
+      return id
+    }
+    const exhausted = orphan('default', 3)
+    const exhaustedOwnLimit = orphan('twice', 2)
+    const lastChance = orphan('default', 2)
+
+    runner.recover()
+
+    expect(jobOf(runner, exhausted)).toMatchObject({ status: 'failed', attempts: 3 })
+    expect(jobOf(runner, exhausted).error).toMatch(/crashed or was interrupted.* 3 /)
+    expect(jobOf(runner, exhaustedOwnLimit).status).toBe('failed')
+    expect(jobOf(runner, exhaustedOwnLimit).error).toMatch(/crashed or was interrupted.* 2 /)
+    expect(jobOf(runner, lastChance)).toMatchObject({ status: 'queued', attempts: 3 })
+
+    await runner.tick()
+
+    expect(runs).toBe(1)
+    expect(jobOf(runner, exhausted).status).toBe('failed')
+    expect(jobOf(runner, lastChance)).toMatchObject({ status: 'succeeded', attempts: 3 })
+  })
+
+  it('a throwing emit does not break the runner', async () => {
+    const reporting: JobHandler<Record<string, never>> = {
+      type: 'reporting',
+      input: z.object({}),
+      async run(ctx) {
+        ctx.progress('working')
+        ctx.approval('ok', 'generic', {})
+      },
+    }
+    const { runner } = setup([reporting], tmp(), () => {
+      throw new Error('listener bug')
+    })
+    const id = runner.enqueue('literature', 'reporting', {})
+    await runner.tick()
+    runner.respond(pendingApproval(runner, id).id, { decision: 'approved' })
+    await runner.tick()
+    expect(jobOf(runner, id)).toMatchObject({ status: 'succeeded', attempts: 1 })
   })
 
   it('writes audit entries with module and jobId filled in', async () => {

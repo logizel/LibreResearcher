@@ -22,6 +22,7 @@ import type { ProjectHandle } from '../db/open'
 import { coreApprovals, coreJobs } from '../db/schema'
 import {
   type ApprovalAnswer,
+  CANCELLED_RESPONSE,
   findOrCreateApproval,
   getApproval,
   outcomeOf,
@@ -61,13 +62,20 @@ export interface JobRunner {
   /** Runs queued jobs, one at a time, until none is queued. Calls are serialized. */
   tick(): Promise<void>
   /**
-   * Records the researcher's answer and re-queues the job if it was waiting. Throws if the
-   * approval's job was cancelled or the approval is already resolved.
+   * Records and audits the researcher's answer, emits the resolved approval and re-queues the job
+   * if it was waiting. Throws if the approval's job was cancelled or the approval is already
+   * resolved.
    */
   respond(approvalId: ApprovalId, r: ApprovalAnswer): void
-  /** Cancels a job that has not finished. A cancelled job never runs again. */
+  /**
+   * Cancels a job that has not finished; it never runs again. Its pending approvals become
+   * `rejected` with response `{ reason: 'Job cancelled', by: 'system' }` and are emitted.
+   */
   cancel(jobId: JobId): void
-  /** Crash recovery: jobs left `running` by a previous session go back to `queued`. */
+  /**
+   * Crash recovery: jobs left `running` by a previous session go back to `queued`, consuming an
+   * attempt, or become `failed` if they have no attempts left.
+   */
   recover(): void
   list(): Job[]
   listApprovals(status?: Approval['status']): Approval[]
@@ -85,12 +93,22 @@ const messageOf = (e: unknown): string => (e instanceof Error ? e.message : Stri
  * job is re-queued and the handler runs again from the start, skipping finished work via its
  * checkpoint, and the same approval key now returns the stored outcome.
  *
- * Limits apply per run of the handler: `maxSteps` counts `ctx.step()` calls and `maxMs` is wall
- * time, both reset on every attempt and every replay. `attempts` counts every handler invocation.
+ * Limits: `steps` is cumulative per job (persisted, never reset) and checked against `maxSteps`.
+ * `maxMs` is wall time per handler run. `attempts` counts consumed attempts: the first run, each
+ * retry after an error and each crash-resume, but not a re-run after an approval is answered.
+ * `recover()` fails an orphaned job that has no attempts left.
  */
 export function createJobRunner(opts: JobRunnerOptions): JobRunner {
-  const { project, ports, models, emit } = opts
+  const { project, ports, models } = opts
   const db = project.db
+  /** A throwing listener must never break the runner or strand a job in `running`. */
+  const emit = (e: RunnerEvent): void => {
+    try {
+      opts.emit(e)
+    } catch {
+      // Ignored on purpose: events are notifications, the database is the source of truth.
+    }
+  }
   const now = opts.now ?? Date.now
   const sleep = opts.sleep ?? defaultSleep
 
@@ -120,12 +138,17 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     if (job) emit({ type: 'job', job })
   }
 
+  function emitApproval(id: ApprovalId): void {
+    const approval = getApproval(db, id)
+    if (approval) emit({ type: 'approval', approval })
+  }
+
   /** Moves the job to `to` only if it is currently in one of `from`. Emits on change. */
   function transition(
     id: JobId,
     from: JobStatus[],
     to: JobStatus,
-    extra: Partial<Pick<JobRow, 'error'>> = {},
+    extra: Partial<Pick<JobRow, 'error' | 'attempts'>> = {},
   ): boolean {
     const result = db
       .update(coreJobs)
@@ -137,7 +160,10 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     return true
   }
 
-  function patchJob(id: JobId, patch: Partial<Pick<JobRow, 'checkpoint' | 'steps'>>): void {
+  function patchJob(
+    id: JobId,
+    patch: Partial<Pick<JobRow, 'checkpoint' | 'steps' | 'attempts'>>,
+  ): void {
     db.update(coreJobs)
       .set({ ...patch, updatedAt: now() })
       .where(eq(coreJobs.id, id))
@@ -150,19 +176,18 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     handler: JobHandler<unknown>,
     input: unknown,
     limits: Limits,
+    isRetry: boolean,
   ): Promise<unknown> {
     const jobId = job.id
+    const current = readJob(jobId)
     // Cancelled (or recovered) while waiting for this retry.
-    if (readJob(jobId)?.status !== 'running') throw new JobCancelledError(jobId)
-    db.update(coreJobs)
-      .set({ attempts: sql`${coreJobs.attempts} + 1`, steps: 0, updatedAt: now() })
-      .where(eq(coreJobs.id, jobId))
-      .run()
+    if (current?.status !== 'running') throw new JobCancelledError(jobId)
+    if (isRetry) patchJob(jobId, { attempts: current.attempts + 1 })
 
     const controller = new AbortController()
     const { signal } = controller
     activeRun = { jobId, controller }
-    let steps = 0
+    let steps = current.steps
     let closed = false
     // The first pause or step-limit signal wins even if the handler catches it.
     let fatal: Error | null = null
@@ -268,10 +293,15 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       maxAttempts: handler.limits?.maxAttempts ?? DEFAULT_LIMITS.maxAttempts,
     }
 
+    // The first run consumes an attempt. Re-runs after an approval continue that attempt, and a
+    // crash-resume already consumed one in `recover()`. Retries get whatever attempts remain.
+    const used = Math.max(job.attempts, 1)
+    if (job.attempts === 0) patchJob(job.id, { attempts: 1 })
+
     currentJob = job.id
     try {
-      await withRetry(() => runAttempt(job, handler, parsed.data, limits), {
-        maxAttempts: limits.maxAttempts,
+      await withRetry((attempt) => runAttempt(job, handler, parsed.data, limits, attempt > 0), {
+        maxAttempts: Math.max(1, limits.maxAttempts - used + 1),
         baseMs: RETRY_BASE_MS,
         sleep,
       })
@@ -340,28 +370,49 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
 
     respond(approvalId, r) {
       const { id: _id, ...answer } = ApprovalResponseSchema.parse({ ...r, id: approvalId })
-      const requeued = db.transaction((tx) => {
-        const row = tx.select().from(coreApprovals).where(eq(coreApprovals.id, approvalId)).get()
-        if (!row) throw new Error(`Approval ${approvalId} not found`)
-        const job = tx.select().from(coreJobs).where(eq(coreJobs.id, row.jobId)).get()
-        if (!job || job.status === 'cancelled') {
+      // All statements run on the one better-sqlite3 connection, so they share this transaction.
+      const { jobId, requeued } = project.sqlite.transaction(() => {
+        const approval = getApproval(db, approvalId)
+        if (!approval) throw new Error(`Approval ${approvalId} not found`)
+        const job = readJob(approval.jobId)
+        if (!job) throw new Error(`Approval ${approvalId} belongs to missing job ${approval.jobId}`)
+        if (job.status === 'cancelled') {
           throw new Error(`Approval ${approvalId} cannot be answered: its job was cancelled`)
         }
-        if (row.status !== 'pending') {
-          throw new Error(`Approval ${approvalId} is already resolved (${row.status})`)
+        if (approval.status !== 'pending') {
+          throw new Error(`Approval ${approvalId} is already resolved (${approval.status})`)
         }
-        tx.update(coreApprovals)
-          .set({ status: answer.decision, response: answer, respondedAt: now() })
+        const t = now()
+        db.update(coreApprovals)
+          .set({ status: answer.decision, response: answer, respondedAt: t })
           .where(eq(coreApprovals.id, approvalId))
           .run()
-        const moved = tx
+        writeAudit(db, {
+          id: crypto.randomUUID(),
+          ts: t,
+          actor: 'researcher',
+          module: job.module,
+          action: `approval.${answer.decision}`,
+          jobId: job.id,
+          model: null,
+          promptHash: null,
+          detail: {
+            approvalId,
+            key: approval.key,
+            kind: approval.kind,
+            ...('value' in answer && answer.value !== undefined ? { value: answer.value } : {}),
+            ...('reason' in answer && answer.reason !== undefined ? { reason: answer.reason } : {}),
+          },
+        })
+        const moved = db
           .update(coreJobs)
-          .set({ status: 'queued', updatedAt: now() })
-          .where(and(eq(coreJobs.id, row.jobId), eq(coreJobs.status, 'waiting_approval')))
+          .set({ status: 'queued', updatedAt: t })
+          .where(and(eq(coreJobs.id, job.id), eq(coreJobs.status, 'waiting_approval')))
           .run()
-        return moved.changes > 0 ? (row.jobId as JobId) : null
-      })
-      if (requeued) emitJob(requeued)
+        return { jobId: job.id, requeued: moved.changes > 0 }
+      })()
+      emitApproval(approvalId)
+      if (requeued) emitJob(jobId)
     },
 
     cancel(jobId) {
@@ -369,30 +420,60 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       if (!job) throw new Error(`Job ${jobId} not found`)
       if (FINISHED.includes(job.status)) return
 
-      const reason: ApprovalAnswer = { decision: 'rejected', reason: 'Job cancelled' }
-      db.transaction((tx) => {
-        tx.update(coreJobs)
-          .set({ status: 'cancelled', updatedAt: now() })
+      const closed = project.sqlite.transaction(() => {
+        const t = now()
+        db.update(coreJobs)
+          .set({ status: 'cancelled', updatedAt: t })
           .where(eq(coreJobs.id, jobId))
           .run()
         // Pending approvals of a cancelled job are no longer actionable.
-        tx.update(coreApprovals)
-          .set({ status: 'rejected', response: reason, respondedAt: now() })
+        const pending = db
+          .select({ id: coreApprovals.id })
+          .from(coreApprovals)
+          .where(and(eq(coreApprovals.jobId, jobId), eq(coreApprovals.status, 'pending')))
+          .all()
+          .map((a) => a.id as ApprovalId)
+        db.update(coreApprovals)
+          .set({ status: 'rejected', response: CANCELLED_RESPONSE, respondedAt: t })
           .where(and(eq(coreApprovals.jobId, jobId), eq(coreApprovals.status, 'pending')))
           .run()
-      })
+        writeAudit(db, {
+          id: crypto.randomUUID(),
+          ts: t,
+          actor: 'system',
+          module: job.module,
+          action: 'job.cancelled',
+          jobId,
+          model: null,
+          promptHash: null,
+          detail: { cancelledApprovals: pending },
+        })
+        return pending
+      })()
       emitJob(jobId)
+      for (const id of closed) emitApproval(id)
       if (activeRun?.jobId === jobId) activeRun.controller.abort(new JobCancelledError(jobId))
     },
 
     recover() {
       const orphans = db
-        .select({ id: coreJobs.id })
+        .select()
         .from(coreJobs)
         .where(eq(coreJobs.status, 'running'))
         .all()
-      for (const { id } of orphans) {
-        if (id !== currentJob) transition(id as JobId, ['running'], 'queued')
+        .map(toJob)
+      for (const job of orphans) {
+        if (job.id === currentJob) continue
+        const handler = handlers.get(handlerKey(job.module, job.type))
+        const maxAttempts = handler?.limits?.maxAttempts ?? DEFAULT_LIMITS.maxAttempts
+        if (job.attempts >= maxAttempts) {
+          transition(job.id, ['running'], 'failed', {
+            error: `Job crashed or was interrupted after using all ${job.attempts} attempts`,
+          })
+        } else {
+          // Resuming after a crash consumes an attempt.
+          transition(job.id, ['running'], 'queued', { attempts: job.attempts + 1 })
+        }
       }
     },
 
