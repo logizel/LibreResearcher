@@ -61,6 +61,7 @@ Contracts are the only place where all three of us can step on each other, so th
 3. The `ownership` check needs approval from **both other people**. Ask them in the PR.
 4. Merge. **Then** each consumer updates their own code in a follow-up PR in their own package. Nobody edits another person's package to adapt it.
 5. If you add a port method, add it to the fake in `packages/contracts/src/testing/fakePorts.ts` in the same PR, so everyone's tests keep working.
+6. Two contract PRs that add to the **end of the same file** (a schema, or a test in `test/schemas.test.ts`) conflict. This happens even for unrelated schemas. It is easy to fix: keep both blocks. To make it rarer, put the test for a new schema in its own file, `test/<schema>.test.ts`, instead of `schemas.test.ts`. Merge contract PRs one at a time, and rebase the second one after the first merges.
 
 ## Database migrations
 
@@ -92,6 +93,8 @@ pnpm install
 git add pnpm-lock.yaml
 git rebase --continue
 ```
+
+This is the rebase case (the one in the everyday flow). If it conflicts in a `git merge` instead, run the first three commands, then finish with `git commit` instead of `git rebase --continue`. Both were tried in the 2026-12-02 drill and both gave a lockfile that passes `pnpm install --frozen-lockfile`. The lockfile only conflicts when two new packages sort next to each other; otherwise git merges it alone.
 
 ## Working without API keys or a teammate's code
 
@@ -143,3 +146,7 @@ From the next PR on, the `ownership` check works for real. None of this has been
 - **Untested so far:** the GitHub workflows (CI, ownership, release) have never run on GitHub; Windows and macOS have not been tried; the Linux `.deb` installer has not been built or run; real keyrings (macOS Keychain, Windows, GNOME Keyring, KWallet) and real model providers have not been tried. Everything has been run on Linux with fakes.
 - **API keys are hidden only in errors.** The app removes keys from error messages. It does not rewrite successful model answers, so a hostile server that echoes your key in a good answer would have it stored. Do not point the app at servers you do not trust.
 - **Jobs run one at a time** for now. Parallel jobs are on P1's M1 list.
+
+## Conflict drill log
+
+- 2026-12-02: three branches (one per area, each with a table, a generated migration, a job with a test, and a screen with a nav entry, only in its own package) merged with no conflicts. A new project got all three tables, all three nav entries showed and all three jobs ran. A project made before the merge migrated and kept its data. One finding: the shared e2e (`apps/desktop/e2e/smoke.spec.ts`) finds nav links by text without `exact`, so a second nav label that contains another label (`Literature Drill` next to `Literature`) breaks it. Keep nav labels from containing each other until that is fixed. The lockfile recipe above worked. A same-file contract conflict does happen (rule 6 above).
