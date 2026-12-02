@@ -17,4 +17,21 @@ export {
   type JobRunnerOptions,
   type RunnerEvent,
 } from './jobs/runner'
+export {
+  createKeyVault,
+  type KeyVault,
+  type KeyVaultCrypto,
+  VaultCorruptError,
+  VaultUnavailableError,
+} from './keys/vault'
+export { createFakeModel } from './models/fake'
+export {
+  createModelRegistry,
+  MissingKeyError,
+  type ModelRegistryOptions,
+  type ModelSettings,
+  type TestProviderKeyOptions,
+  testProviderKey,
+  UnassignedAgentError,
+} from './models/registry'
 export { wirePorts } from './ports'

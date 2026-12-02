@@ -1,0 +1,154 @@
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  createKeyVault,
+  type KeyVaultCrypto,
+  VaultCorruptError,
+  VaultUnavailableError,
+} from '../src/index'
+
+/** Reversible stand-in for safeStorage. Reversal is the point: ciphertext must differ from plaintext. */
+function fakeCrypto(opts: { available?: boolean; backend?: string } = {}): KeyVaultCrypto {
+  return {
+    isAvailable: () => opts.available ?? true,
+    backend: () => opts.backend ?? 'gnome_libsecret',
+    encrypt: (s) => Buffer.from([...Buffer.from(s)].reverse()),
+    decrypt: (b) => Buffer.from([...b].reverse()).toString(),
+  }
+}
+
+let dir: string
+let file: string
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'vault-'))
+  file = join(dir, 'keys.json')
+})
+
+describe('createKeyVault', () => {
+  it('round-trips a key and file never contains plaintext', () => {
+    const vault = createKeyVault({ file, crypto: fakeCrypto() })
+    expect(vault.set('openai', 'sk-test-123')).toEqual({})
+    expect(vault.get('openai')).toBe('sk-test-123')
+    const raw = readFileSync(file, 'utf8')
+    expect(raw).not.toContain('sk-test-123')
+    expect(raw).toContain(Buffer.from('321-tset-ks').toString('base64'))
+    // a fresh vault over the same file reads it back
+    expect(createKeyVault({ file, crypto: fakeCrypto() }).get('openai')).toBe('sk-test-123')
+  })
+
+  it('warns when backend is basic_text', () => {
+    const vault = createKeyVault({ file, crypto: fakeCrypto({ backend: 'basic_text' }) })
+    expect(vault.set('openai', 'sk-test-123')).toEqual({ warning: 'weak_backend' })
+    expect(vault.backend()).toBe('basic_text')
+  })
+
+  it('refuses when encryption unavailable', () => {
+    const vault = createKeyVault({ file, crypto: fakeCrypto({ available: false }) })
+    expect(() => vault.set('openai', 'sk-test-123')).toThrow(VaultUnavailableError)
+    expect(existsSync(file)).toBe(false)
+  })
+
+  it('status lists providers without keys', () => {
+    const vault = createKeyVault({ file, crypto: fakeCrypto() })
+    expect(vault.status()).toEqual([])
+    vault.set('openai', 'sk-test-123')
+    vault.set('anthropic', 'sk-ant-456')
+    const status = vault.status()
+    expect(status).toEqual(
+      expect.arrayContaining([
+        { providerId: 'openai', stored: true },
+        { providerId: 'anthropic', stored: true },
+      ]),
+    )
+    const json = JSON.stringify(status)
+    expect(json).not.toContain('sk-test-123')
+    expect(json).not.toContain('sk-ant-456')
+  })
+
+  it('treats a missing file as empty', () => {
+    const vault = createKeyVault({ file: join(dir, 'nested', 'none.json'), crypto: fakeCrypto() })
+    expect(vault.get('openai')).toBeNull()
+    expect(vault.status()).toEqual([])
+    vault.delete('openai')
+  })
+
+  it('delete removes the key', () => {
+    const vault = createKeyVault({ file, crypto: fakeCrypto() })
+    vault.set('a', 'k1')
+    vault.set('b', 'k2')
+    vault.delete('a')
+    expect(vault.get('a')).toBeNull()
+    expect(vault.get('b')).toBe('k2')
+    expect(vault.status()).toEqual([{ providerId: 'b', stored: true }])
+  })
+
+  it('raises a clear error on a corrupt file and never overwrites it', () => {
+    for (const content of ['{not json', '[]', '{"version":1,"keys":{"a":5}}', '']) {
+      writeFileSync(file, content)
+      const vault = createKeyVault({ file, crypto: fakeCrypto() })
+      expect(() => vault.get('a')).toThrow(VaultCorruptError)
+      expect(() => vault.status()).toThrow(VaultCorruptError)
+      expect(() => vault.set('a', 'sk-x')).toThrow(VaultCorruptError)
+      expect(() => vault.delete('a')).toThrow(VaultCorruptError)
+      expect(readFileSync(file, 'utf8')).toBe(content)
+    }
+  })
+
+  it('corrupt-file error names the file but never its contents', () => {
+    writeFileSync(file, '{"version":1,"keys":{"a":"c2VjcmV0"}} trailing')
+    const error = (() => {
+      try {
+        createKeyVault({ file, crypto: fakeCrypto() }).get('a')
+      } catch (e) {
+        return e as Error
+      }
+    })()
+    expect(error?.message).toContain(file)
+    expect(error?.message).not.toContain('c2VjcmV0')
+  })
+
+  it('writes atomically without leaving temp files, and restricts the mode', () => {
+    const vault = createKeyVault({ file, crypto: fakeCrypto() })
+    vault.set('a', 'k1')
+    vault.set('a', 'k2')
+    expect(readdirSync(dir)).toEqual(['keys.json'])
+    if (process.platform !== 'win32') expect(statSync(file).mode & 0o777).toBe(0o600)
+  })
+
+  it('cannot decrypt when a stored key exists but encryption is unavailable', () => {
+    createKeyVault({ file, crypto: fakeCrypto() }).set('a', 'k1')
+    const locked = createKeyVault({ file, crypto: fakeCrypto({ available: false }) })
+    expect(() => locked.get('a')).toThrow(VaultUnavailableError)
+    expect(locked.get('missing')).toBeNull()
+    expect(locked.status()).toEqual([{ providerId: 'a', stored: true }])
+  })
+
+  it('decrypt failure names the provider, not the key', () => {
+    const crypto = fakeCrypto()
+    createKeyVault({ file, crypto }).set('a', 'sk-test-123')
+    const broken: KeyVaultCrypto = {
+      ...crypto,
+      decrypt: () => {
+        throw new Error('Error while decrypting the ciphertext')
+      },
+    }
+    expect(() => createKeyVault({ file, crypto: broken }).get('a')).toThrow(/"a"/)
+  })
+
+  it('handles provider ids like __proto__ as plain data', () => {
+    const vault = createKeyVault({ file, crypto: fakeCrypto() })
+    vault.set('__proto__', 'k1')
+    expect(vault.get('__proto__')).toBe('k1')
+    expect(vault.get('toString')).toBeNull()
+    expect(({} as Record<string, unknown>).k1).toBeUndefined()
+  })
+})

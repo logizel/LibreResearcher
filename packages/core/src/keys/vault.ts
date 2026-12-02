@@ -1,0 +1,114 @@
+import { randomBytes } from 'node:crypto'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+
+/** The slice of Electron `safeStorage` the vault needs. Injected so core never imports Electron. */
+export interface KeyVaultCrypto {
+  isAvailable(): boolean
+  backend(): string
+  encrypt(plain: string): Buffer
+  decrypt(cipher: Buffer): string
+}
+
+export interface KeyVault {
+  set(providerId: string, key: string): { warning?: 'weak_backend' }
+  get(providerId: string): string | null
+  delete(providerId: string): void
+  /** Which providers have a key. Never decrypts and never returns key material. */
+  status(): { providerId: string; stored: boolean }[]
+  backend(): string
+}
+
+export class VaultUnavailableError extends Error {
+  constructor() {
+    super('Secure key storage is not available on this system')
+    this.name = 'VaultUnavailableError'
+  }
+}
+
+export class VaultCorruptError extends Error {
+  constructor(readonly file: string) {
+    super(`Key vault file is unreadable or corrupt, and was left untouched: ${file}`)
+    this.name = 'VaultCorruptError'
+  }
+}
+
+const VERSION = 1
+
+/** Reads the vault file as providerId -> base64 ciphertext. A missing file is empty. */
+function load(file: string): Map<string, string> {
+  let raw: string
+  try {
+    raw = readFileSync(file, 'utf8')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return new Map()
+    throw e
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    throw new VaultCorruptError(file)
+  }
+  const keys = (parsed as { version?: unknown; keys?: unknown } | null)?.keys
+  if (
+    typeof parsed !== 'object' ||
+    parsed === null ||
+    (parsed as { version?: unknown }).version !== VERSION ||
+    typeof keys !== 'object' ||
+    keys === null ||
+    Array.isArray(keys) ||
+    !Object.values(keys).every((v) => typeof v === 'string')
+  ) {
+    throw new VaultCorruptError(file)
+  }
+  return new Map(Object.entries(keys as Record<string, string>))
+}
+
+/** Temp file in the same directory, then rename, so a crash never leaves a half-written vault. */
+function save(file: string, entries: Map<string, string>): void {
+  const dir = dirname(file)
+  mkdirSync(dir, { recursive: true })
+  const tmp = join(dir, `.${randomBytes(6).toString('hex')}.tmp`)
+  const body = JSON.stringify({ version: VERSION, keys: Object.fromEntries(entries) })
+  try {
+    writeFileSync(tmp, body, { mode: 0o600 })
+    renameSync(tmp, file)
+  } catch (e) {
+    rmSync(tmp, { force: true })
+    throw e
+  }
+}
+
+export function createKeyVault(opts: { file: string; crypto: KeyVaultCrypto }): KeyVault {
+  const { file, crypto } = opts
+  return {
+    set(providerId, key) {
+      if (!crypto.isAvailable()) throw new VaultUnavailableError()
+      if (!key) throw new Error('Key must not be empty')
+      const entries = load(file)
+      entries.set(providerId, crypto.encrypt(key).toString('base64'))
+      save(file, entries)
+      return crypto.backend() === 'basic_text' ? { warning: 'weak_backend' } : {}
+    },
+    get(providerId) {
+      const cipher = load(file).get(providerId)
+      if (cipher === undefined) return null
+      if (!crypto.isAvailable()) throw new VaultUnavailableError()
+      try {
+        return crypto.decrypt(Buffer.from(cipher, 'base64'))
+      } catch {
+        // Deliberately drop the underlying error text.
+        throw new Error(`Could not decrypt the stored key for provider "${providerId}"`)
+      }
+    },
+    delete(providerId) {
+      const entries = load(file)
+      if (entries.delete(providerId)) save(file, entries)
+    },
+    status() {
+      return [...load(file).keys()].map((providerId) => ({ providerId, stored: true }))
+    },
+    backend: () => crypto.backend(),
+  }
+}
