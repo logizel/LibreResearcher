@@ -5,8 +5,13 @@ directories:
   output: release
 files:
   - out/**
-  # The desktop app's own test module and source maps are not for researchers.
+  # The desktop app's own test module is not for researchers.
   - '!out/main/testModule*'
+  # Embeddings: the browser build of ONNX Runtime is not used, and its Node build comes with the
+  # programs for every system. Only the one for this system is needed.
+  - '!**/node_modules/onnxruntime-web/**'
+  - '!**/node_modules/onnxruntime-node/bin/napi-v*/!(${platform})/**'
+  - '!**/node_modules/onnxruntime-node/bin/napi-v*/*/!(${arch})/**'
   - package.json
 # Each module's SQL migrations. `resolveMigrations` reads them from resources/migrations/<id>.
 extraResources:
@@ -22,7 +27,10 @@ extraResources:
     to: migrations/experiments
 # Native files cannot be loaded from inside app.asar.
 asarUnpack:
-  - '**/node_modules/{better-sqlite3,sqlite-vec*}/**'
+  - '**/node_modules/{better-sqlite3,sqlite-vec*,onnxruntime-node,sharp,@img}/**'
+# The page comes from app://, so pages from file:// need no extra rights.
+electronFuses:
+  grantFileProtocolExtraPrivileges: false
 # The root postinstall already builds native modules for Electron.
 npmRebuild: false
 win:

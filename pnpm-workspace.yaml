@@ -27,8 +27,8 @@ allowBuilds:
   electron: true
   esbuild: true
   lefthook: true
-  # Pulled in by @huggingface/transformers (literature). Their install scripts are explicitly not
-  # run, which keeps `pnpm install` exiting 0. P2 revisits this when real embeddings are wired.
+  # Pulled in by @huggingface/transformers (embeddings). Their install scripts are not run, and are
+  # not needed: the CPU programs are already in the package. The script only adds graphics card files.
   onnxruntime-node: false
   protobufjs: false
   # Pulled in by electron-builder for the Squirrel.Windows target, which we do not build (nsis only).
