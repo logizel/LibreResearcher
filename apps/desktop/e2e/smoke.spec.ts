@@ -10,7 +10,7 @@ let page: Page
 let projectDir: string
 
 /** The app gets its own profile, so it never touches real settings, keys or the system keyring. */
-async function launch(): Promise<void> {
+async function launch(opts: { fakePorts: boolean } = { fakePorts: true }): Promise<void> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v
   // The test runner may itself be Electron-as-Node; the app must start as a real Electron app.
@@ -22,13 +22,36 @@ async function launch(): Promise<void> {
       '--password-store=basic',
     ],
     cwd: desktopDir,
-    env: { ...env, LR_FAKE_PORTS: '1', LR_FAKE_MODELS: '1', LR_E2E_PROJECT_DIR: projectDir },
+    env: {
+      ...env,
+      LR_FAKE_PORTS: opts.fakePorts ? '1' : '',
+      LR_FAKE_MODELS: '1',
+      // Jobs and queries of the app's own test module, so this file needs no area's code.
+      LR_TEST_MODULE: '1',
+      LR_E2E_PROJECT_DIR: projectDir,
+    },
   })
   page = await app.firstWindow()
 }
 
-const nav = (name: string | RegExp) =>
-  page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name })
+/** A navigation link, found by its address: labels and other areas' links can change freely. */
+const nav = (address: '/projects' | '/jobs' | '/approvals' | '/settings') =>
+  page.locator(`nav[aria-label="Main"] a[href="#${address}"]`)
+
+/** A request to the app, sent by the page as a screen would. An error comes back as its message. */
+const invoke = (channel: string, arg?: unknown) =>
+  page.evaluate(
+    ([channel, arg]) =>
+      (window.libre.invoke as (c: string, a?: unknown) => Promise<unknown>)(
+        channel as string,
+        arg,
+      ).catch((e: Error) => e.message),
+    [channel, arg],
+  )
+const feature = (name: string, input?: unknown) =>
+  invoke('feature:call', { module: 'test', name, input })
+const startJob = (type: string, input: unknown) =>
+  invoke('jobs:enqueue', { module: 'test', type, input })
 
 test.beforeEach(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'libre e2e ü-'))
@@ -49,26 +72,91 @@ test('demo job runs through approval and audit', async () => {
   })
 
   await expect(page).toHaveTitle(/LibreResearcher/)
-  for (const label of ['Literature', 'Ideas', 'Writing', 'Experiments']) {
-    await expect(nav(label)).toBeVisible()
-  }
-
-  await nav('Jobs').click()
-  await page.getByRole('button', { name: 'Run demo: Literature' }).click()
-  await nav(/^Approvals/).click()
+  await nav('/jobs').click()
+  await startJob('test.demo', { label: 'demo' })
+  await nav('/approvals').click()
   await page.getByRole('button', { name: 'Approve', exact: true }).click()
   await expect(page.getByText('Nothing is waiting for you.')).toBeVisible()
 
-  await nav('Jobs').click()
-  const job = page.getByRole('article', { name: 'literature.demo' })
+  await nav('/jobs').click()
+  const job = page.getByRole('article', { name: 'test.demo' })
   await expect(job.getByText('succeeded')).toBeVisible()
   await expect(job.getByText('starting').first()).toBeVisible()
   await expect(page.getByRole('cell', { name: 'demo.done' })).toBeVisible()
+  expect(await feature('items.list')).toMatchObject([{ label: 'demo' }])
   expect(pageErrors).toEqual([])
 })
 
+test('every screen in the navigation opens without an error', async () => {
+  const pageErrors: string[] = []
+  page.on('pageerror', (e) => pageErrors.push(String(e)))
+  // Whatever the areas list in `uiModules` is in the navigation, so nothing here names a label.
+  const links = page.locator('nav[aria-label="Main"] a')
+  await expect(nav('/jobs')).toBeVisible()
+  const count = await links.count()
+  expect(count).toBeGreaterThan(4)
+  for (let i = 0; i < count; i++) {
+    await links.nth(i).click()
+    await expect(links.nth(i)).toHaveAttribute('aria-current', 'page')
+    await expect(page.locator('main')).not.toBeEmpty()
+    await expect(page.getByText('Loading…')).toHaveCount(0)
+    await expect(page.getByText('This screen failed')).toHaveCount(0)
+  }
+  expect(pageErrors).toEqual([])
+})
+
+test('feature calls: data, binary data, files, errors and change events', async () => {
+  await expect(nav('/jobs')).toBeVisible()
+  const result = await page.evaluate(async () => {
+    const changes: unknown[] = []
+    window.libre.on('data:changed', (change) => changes.push(change))
+    const call = (name: string, input?: unknown) =>
+      window.libre
+        .invoke('feature:call', { module: 'test', name, input })
+        .catch((e: Error) => e.message)
+    await call('items.add', { label: 'from the page' })
+    const reply = (await call('bytes.echo', new Uint8Array([0, 255, 7]))) as { bytes: Uint8Array }
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    return {
+      changes,
+      items: await call('items.list'),
+      isBytes: reply.bytes instanceof Uint8Array,
+      bytes: [...reply.bytes],
+      memory: reply.bytes.buffer.byteLength,
+      outside: await call('file.read', '../../../etc/hostname'),
+      unknown: await call('nope'),
+      notData: await call('function'),
+    }
+  })
+  expect(result).toMatchObject({
+    changes: [{ module: 'test', topic: 'items' }],
+    items: [{ label: 'from the page' }],
+    isBytes: true,
+    bytes: [0, 255, 7],
+    memory: 3,
+    outside: expect.stringMatching(/inside the project folder/),
+    unknown: '"test" has no query "nope"',
+    notData: expect.stringMatching(/could not be cloned/),
+  })
+})
+
+test('without fake ports, the areas’ own ports are used', async () => {
+  await app.close()
+  await launch({ fakePorts: false })
+  await expect(nav('/jobs')).toBeVisible()
+  await startJob('test.parent', null)
+  await nav('/jobs').click()
+  await expect(
+    page.getByRole('article', { name: 'test.parent' }).getByText('succeeded'),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('article', { name: 'test.demo' }).getByText('waiting_approval'),
+  ).toBeVisible()
+  expect(await feature('items.list')).toEqual([])
+})
+
 test('the page is locked down', async () => {
-  await expect(nav('Jobs')).toBeVisible()
+  await expect(nav('/jobs')).toBeVisible()
   const probe = await page.evaluate(async () => {
     const w = window as unknown as {
       require?: unknown
@@ -130,7 +218,7 @@ test('the page is locked down', async () => {
 
 test('a weakly stored key needs a confirmation, and never reaches files or the page', async () => {
   const KEY = 'sk-e2e-secret-4242'
-  await nav('Settings').click()
+  await nav('/settings').click()
   await expect(
     page.getByText('Prompts, including unpublished ideas, go to the provider you choose.'),
   ).toBeVisible()
@@ -153,6 +241,25 @@ test('a weakly stored key needs a confirmation, and never reaches files or the p
   await row.getByRole('button', { name: 'Test' }).click()
   await expect(row.getByText('The key works.')).toBeVisible()
 
+  const SOURCE_KEY = 'core-e2e-secret-4343'
+  const core = page.getByRole('group', { name: 'CORE API key' })
+  await core.getByLabel('CORE API key').fill(SOURCE_KEY)
+  await core.getByRole('button', { name: 'Save key' }).click()
+  await expect(core.getByText(/without real encryption/)).toBeVisible()
+  await core.getByRole('button', { name: 'Store it anyway' }).click()
+  await expect(core.getByText('Key stored')).toBeVisible()
+  await page.getByLabel('Email address for Unpaywall').fill('me@uni.example')
+  await page.getByRole('button', { name: 'Save settings' }).click()
+  await expect
+    .poll(() => feature('context'))
+    .toMatchObject({ hasCoreKey: true, settings: { unpaywallEmail: 'me@uni.example' } })
+  expect(await feature('secret.leak')).toEqual({ url: '?key=[redacted]' })
+  expect(await feature('secret.throw')).toBe('failed with [redacted]')
+  expect(await page.content()).not.toContain(SOURCE_KEY)
+  for (const file of ['keys.json', 'settings.json']) {
+    expect(fs.readFileSync(path.join(tmp, 'profile', file), 'utf8')).not.toContain(SOURCE_KEY)
+  }
+
   expect(await page.content()).not.toContain(KEY)
   for (const file of ['keys.json', 'settings.json']) {
     expect(fs.readFileSync(path.join(tmp, 'profile', file), 'utf8')).not.toContain(KEY)
@@ -161,7 +268,7 @@ test('a weakly stored key needs a confirmation, and never reaches files or the p
   // A fresh start can still read the key the researcher agreed to store.
   await app.close()
   await launch()
-  await nav('Settings').click()
+  await nav('/settings').click()
   const again = page.getByRole('group', { name: 'Key for my-openai' })
   await expect(again.getByText('Key stored')).toBeVisible()
   await again.getByLabel('Model to test with').fill('any')
@@ -189,10 +296,12 @@ test('the worker restarts once after a crash, then reports the error', async () 
     }) as typeof dialog.showMessageBox
   })
 
-  await nav('Jobs').click()
-  await page.getByRole('button', { name: 'Run demo: Ideas' }).click()
-  const job = page.getByRole('article', { name: 'ideas.demo' })
-  await expect(job.getByText('waiting_approval')).toBeVisible()
+  await nav('/jobs').click()
+  const jobs = page.getByRole('article', { name: 'test.demo' }).getByText('waiting_approval')
+  await startJob('test.demo', { label: 'one' })
+  await expect(jobs).toHaveCount(1)
+  const hanging = feature('hang')
+  await page.waitForTimeout(200)
   const firstPid = await killWorker()
   await expect
     .poll(async () => {
@@ -201,11 +310,10 @@ test('the worker restarts once after a crash, then reports the error', async () 
     })
     .toBe(true)
 
-  await page.getByRole('button', { name: 'Run demo: Writing' }).click()
-  await expect(
-    page.getByRole('article', { name: 'writing.demo' }).getByText('waiting_approval'),
-  ).toBeVisible()
-  await nav(/^Approvals/).click()
+  expect(await hanging).toMatch(/stopped unexpectedly/)
+  await startJob('test.demo', { label: 'two' })
+  await expect(jobs).toHaveCount(2)
+  await nav('/approvals').click()
   await expect(page.getByRole('button', { name: 'Approve', exact: true })).toHaveCount(2)
 
   await killWorker()
@@ -213,4 +321,9 @@ test('the worker restarts once after a crash, then reports the error', async () 
     .poll(() => app.evaluate(() => (globalThis as unknown as { shown: string[] }).shown))
     .toEqual([expect.stringMatching(/stopped twice/)])
   expect(await workerPid()).toBeUndefined()
+  // The window knows too: it no longer shows the project as open.
+  await nav('/projects').click()
+  await expect(page.getByText('No project is open.')).toBeVisible()
+  await expect(page.getByRole('alert').filter({ hasText: /stopped twice/ })).toBeVisible()
+  await expect(page.getByText(/Open now/)).toHaveCount(0)
 })
