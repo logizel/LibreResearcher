@@ -1,0 +1,48 @@
+name: Ownership
+
+# Enforces the project's ownership rules (see scripts/check-ownership.mjs) and reports them as a
+# commit status named `ownership` on the PR head. Require that status in branch protection.
+#
+# SECURITY: pull_request_target runs with write access and secrets, so this workflow must never
+# check out or run code from the PR. It checks out only the base branch, and everything it learns
+# about the PR comes from the GitHub API and goes into the script through env, never into a shell.
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  pull_request_review:
+    types: [submitted, dismissed, edited]
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+# The newest run recomputes everything from the API, so an older run can be cancelled safely.
+concurrency:
+  group: ownership-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  ownership:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # Base branch only: the rules and the script come from the protected branch, not the PR.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      # Unmet rules and errors both set a failing `ownership` status; that status, not this job's
+      # result, is what branch protection reads. The step also exits non-zero on an error so the
+      # run shows red, and when the status itself could not be set.
+      - name: Check ownership
+        run: node scripts/check-ownership.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          EVENT_HEAD_SHA: ${{ github.event.pull_request.head.sha }}

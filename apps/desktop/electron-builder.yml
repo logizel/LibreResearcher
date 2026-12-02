@@ -29,7 +29,17 @@ mac:
   target: dmg
 linux:
   category: Education
+  # The deb needs a maintainer. A role, not a person: no personal name or email in the package.
+  maintainer: LibreResearcher contributors <noreply@libreresearcher.invalid>
+  # The default name comes from the scoped package name (`@libre/desktop`), which is not a valid
+  # deb package name and puts the file in an `@libre/` folder.
+  artifactName: libreresearcher-${version}-${arch}.${ext}
   target:
     - AppImage
     - deb
+deb:
+  packageName: libreresearcher
 publish: github
+# The deb needs a project URL. Update it if the repository moves.
+extraMetadata:
+  homepage: https://github.com/logizel/LibreResearcher

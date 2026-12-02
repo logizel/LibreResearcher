@@ -1,0 +1,31 @@
+# SETUP, before the first real PR:
+#   1. Replace @P1-handle, @P2-handle and @P3-handle everywhere below with the three real GitHub
+#      usernames (individual users: teams and email addresses are not supported by the ownership
+#      check). P1 = platform, P2 = literature, P3 = ideas and writing.
+#   2. Protect `main` with: require a pull request, require the CI checks (all three
+#      `check` jobs) and the `ownership` status, and leave GitHub's own "Require review from Code
+#      Owners" OFF. It accepts one owner's approval, so it cannot require all three owners for
+#      contracts, and it blocks authors from merging in their own folders (nobody can approve
+#      their own PR). .github/workflows/ownership.yml enforces the real rules from this file.
+#
+# The last matching line wins.
+
+*                                       @P1-handle
+
+/packages/contracts/                    @P1-handle @P2-handle @P3-handle
+
+/packages/feature-literature/           @P2-handle
+/packages/feature-ideas/                @P3-handle
+/packages/feature-writing/              @P3-handle
+
+/apps/                                  @P1-handle
+/packages/core/                         @P1-handle
+/packages/ui/                           @P1-handle
+/packages/feature-experiments/          @P1-handle
+/.github/                               @P1-handle
+
+/docs/plan/p2-literature.md             @P2-handle
+/docs/plan/p3-ideas-writing.md          @P3-handle
+
+# No owner: adding a dependency in your own folder changes the lockfile and must not need P1.
+/pnpm-lock.yaml
