@@ -1,7 +1,7 @@
 # SETUP, before the first real PR:
-#   1. Replace @P1-handle, @P2-handle and @P3-handle everywhere below with the three real GitHub
-#      usernames. Use individual users: the ownership check does not support teams or emails.
-#      P1 = platform, P2 = literature, P3 = ideas and writing.
+#   1. Done: the lines below name the three owners by their GitHub usernames.
+#      P1 (platform) = @ANI-CPU-tech, P2 (literature) = @Logizel, P3 (ideas and writing) =
+#      @manvith20-alt. Use individual users: the ownership check does not support teams or emails.
 #   2. Protect `main` like this, and no more:
 #        - Require a pull request before merging, with required approvals set to 0.
 #        - Require status checks: `check (ubuntu-latest)`, `check (windows-latest)`,
@@ -15,22 +15,22 @@
 #
 # The last matching line wins.
 
-*                                       @P1-handle
+*                                       @ANI-CPU-tech
 
-/packages/contracts/                    @P1-handle @P2-handle @P3-handle
+/packages/contracts/                    @ANI-CPU-tech @Logizel @manvith20-alt
 
-/packages/feature-literature/           @P2-handle
-/packages/feature-ideas/                @P3-handle
-/packages/feature-writing/              @P3-handle
+/packages/feature-literature/           @Logizel
+/packages/feature-ideas/                @manvith20-alt
+/packages/feature-writing/              @manvith20-alt
 
-/apps/                                  @P1-handle
-/packages/core/                         @P1-handle
-/packages/ui/                           @P1-handle
-/packages/feature-experiments/          @P1-handle
-/.github/                               @P1-handle
+/apps/                                  @ANI-CPU-tech
+/packages/core/                         @ANI-CPU-tech
+/packages/ui/                           @ANI-CPU-tech
+/packages/feature-experiments/          @ANI-CPU-tech
+/.github/                               @ANI-CPU-tech
 
-/docs/plan/p2-literature.md             @P2-handle
-/docs/plan/p3-ideas-writing.md          @P3-handle
+/docs/plan/p2-literature.md             @Logizel
+/docs/plan/p3-ideas-writing.md          @manvith20-alt
 
 # No owner: adding a dependency in your own folder changes the lockfile and must not need P1.
 /pnpm-lock.yaml
