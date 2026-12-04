@@ -85,7 +85,8 @@ describe('readProjectFile', () => {
   describe('when the file is swapped while it is read', () => {
     /** Runs `swap` once, right after the path of `pdfs/a.pdf` was checked. */
     function swapAfterCheck(project: string, swap: () => void) {
-      const target = fs.realpathSync(path.join(project, 'pdfs', 'a.pdf'))
+      // The same function the code uses: on Windows, fs.realpathSync may spell a folder differently.
+      const target = fs.realpathSync.native(path.join(project, 'pdfs', 'a.pdf'))
       const realpath = fsp.realpath.bind(fsp)
       let done = false
       vi.spyOn(fsp, 'realpath').mockImplementation(async (...args) => {
@@ -182,7 +183,7 @@ describe('readProjectFile', () => {
       fs.mkdirSync(secret)
       fs.writeFileSync(path.join(secret, 'a.pdf'), 'private')
       const pdfs = path.join(project, 'pdfs')
-      const target = fs.realpathSync(path.join(pdfs, 'a.pdf'))
+      const target = fs.realpathSync.native(path.join(pdfs, 'a.pdf'))
       const realpath = fsp.realpath.bind(fsp)
       let done = false
       vi.spyOn(fsp, 'realpath').mockImplementation(async (...args) => {

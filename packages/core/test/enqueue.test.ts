@@ -284,7 +284,8 @@ describe('limits on jobs that start jobs', () => {
     // The jobs it started before the limit stay, and run.
     expect(jobs).toHaveLength(1001)
     expect(childRuns).toHaveBeenCalledTimes(1000)
-  })
+    // 1001 jobs: well under a second on Linux, several seconds on Windows CI.
+  }, 60_000)
 
   it('counts every run of the job, but not the same key twice', async () => {
     const { runner } = setup(
