@@ -301,18 +301,28 @@ export function createPythonSetup(config: Partial<PythonSetupConfig> = {}) {
    * `env`. It never loads packages from the user's own Python folders.
    */
   async function runPython(args: readonly string[], opts: RunPythonOptions): Promise<RunResult> {
-    const python = ready.get(opts.dataDir) ?? (await ensurePython(opts)).python
-    return runProgram(python, args, {
-      cwd: opts.cwd,
-      signal: opts.signal,
-      maxOutputBytes: opts.maxOutputBytes,
-      env: {
-        PYTHONNOUSERSITE: '1',
-        PYTHONUTF8: '1',
-        PYTHONIOENCODING: 'utf-8',
-        ...opts.env,
-      },
-    })
+    const run = (python: string) =>
+      runProgram(python, args, {
+        cwd: opts.cwd,
+        signal: opts.signal,
+        maxOutputBytes: opts.maxOutputBytes,
+        env: {
+          PYTHONNOUSERSITE: '1',
+          PYTHONUTF8: '1',
+          PYTHONIOENCODING: 'utf-8',
+          ...opts.env,
+        },
+      })
+    const known = ready.get(opts.dataDir)
+    if (known === undefined) return run((await ensurePython(opts)).python)
+    try {
+      return await run(known)
+    } catch (e) {
+      // The environment was removed while the app ran: set it up again, once.
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT' || (await exists(known))) throw e
+      ready.delete(opts.dataDir)
+      return run((await ensurePython(opts)).python)
+    }
   }
 
   return { ensurePython, installPythonPackages, runPython }

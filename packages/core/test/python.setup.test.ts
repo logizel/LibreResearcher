@@ -241,6 +241,16 @@ esac
     expect(calls(dataDir).filter((c) => c.startsWith('venv'))).toHaveLength(2)
   })
 
+  it('runs a script after the environment was removed while the app ran', async () => {
+    const { config } = await release()
+    const setup = createPythonSetup(config)
+    const dataDir = tmp()
+    await setup.runPython(['first'], { dataDir })
+    fs.rmSync(path.join(dataDir, 'python', 'env'), { recursive: true })
+    const result = await setup.runPython(['second'], { dataDir })
+    expect(result.stdout).toMatch(/^args: second\n/)
+  })
+
   it('stops when aborted, and a later call finishes the setup', async () => {
     const { config } = await release()
     const dataDir = tmp()
