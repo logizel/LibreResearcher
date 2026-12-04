@@ -7,6 +7,7 @@ export * from './db/schema'
 export { type AppHost, createBaseContext, emptyHost } from './host'
 export { type ApprovalAnswer, PauseForApproval } from './jobs/approvals'
 export {
+  ChildLimitError,
   JobCancelledError,
   JobStoppedError,
   StepLimitError,
@@ -14,7 +15,9 @@ export {
   withRetry,
 } from './jobs/retry'
 export {
+  checkSharedJobs,
   createJobRunner,
+  DEFAULT_CHILD_LIMITS,
   DEFAULT_LIMITS,
   type JobRunner,
   type JobRunnerOptions,

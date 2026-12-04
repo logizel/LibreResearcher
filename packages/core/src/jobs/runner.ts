@@ -24,6 +24,7 @@ import type { ProjectHandle } from '../db/open'
 import { coreApprovals, coreJobs } from '../db/schema'
 import { type AppHost, createBaseContext } from '../host'
 import type { DataEvent } from '../queries'
+import { MAX_TIMER_MS } from '../timers'
 import {
   type ApprovalAnswer,
   CANCELLED_RESPONSE,
@@ -36,6 +37,7 @@ import {
   toApproval,
 } from './approvals'
 import {
+  ChildLimitError,
   defaultSleep,
   JobCancelledError,
   JobStoppedError,
@@ -46,11 +48,15 @@ import {
 
 export const DEFAULT_LIMITS = { maxSteps: 200, maxMs: 30 * 60_000, maxAttempts: 3 } as const
 
+/**
+ * How many jobs one job may start (`perJob`, over all its runs), and how many levels a chain of jobs
+ * that start jobs may go below the job that began it (`depth`). They stop runaway loops.
+ */
+export const DEFAULT_CHILD_LIMITS = { perJob: 1000, depth: 10 } as const
+
 /** Base wait before the first retry; doubles on each further retry. */
 const RETRY_BASE_MS = 500
 const DEFAULT_STOP_WAIT_MS = 2000
-/** setTimeout cannot wait longer than this; longer limits mean "no time limit". */
-const MAX_TIMER_MS = 2 ** 31 - 1
 const FINISHED: JobStatus[] = ['succeeded', 'failed', 'cancelled']
 
 export type RunnerEvent =
@@ -77,6 +83,8 @@ export interface JobRunnerOptions {
   host?: AppHost
   /** How long `stop()` waits for a handler that ignores its signal. Defaults to 2 seconds. */
   stopWaitMs?: number
+  /** Limits on jobs that start jobs. Defaults to `DEFAULT_CHILD_LIMITS`. */
+  childLimits?: { perJob?: number; depth?: number }
 }
 
 export interface JobRunner {
@@ -122,6 +130,30 @@ const toJob = ({ parentKey: _key, ...row }: JobRow): Job => ({
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /**
+ * Throws if a module handles a job of `sharedJobs` (in `@libre/contracts`) that is not its own, or
+ * with another input schema than the one there. Other areas start these jobs with `sharedJob()`,
+ * which checks their input against that schema, so the owner must use exactly the same one.
+ */
+export function checkSharedJobs(modules: readonly FeatureModule[]): void {
+  for (const m of modules) {
+    for (const h of m.jobs) {
+      if (!Object.hasOwn(sharedJobs, h.type)) continue
+      const shared = sharedJobs[h.type as keyof typeof sharedJobs]
+      if (shared.module !== m.id) {
+        throw new Error(
+          `Job "${h.type}" belongs to module "${shared.module}", so "${m.id}" may not handle it`,
+        )
+      }
+      if (h.input !== shared.input) {
+        throw new Error(
+          `Job "${h.type}" in "${m.id}" must use its input schema from sharedJobs in @libre/contracts`,
+        )
+      }
+    }
+  }
+}
+
+/**
  * Single-threaded job runner. Approvals use a replay model: a handler that asks for an approval
  * that is not answered yet is unwound with `PauseForApproval` and the job waits; once answered the
  * job is re-queued and the handler runs again from the start, skipping finished work via its
@@ -147,6 +179,8 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   const now = opts.now ?? Date.now
   const redact = opts.redact ?? ((text: string) => text)
   const scrub = opts.scrub ?? (<T>(value: T) => value)
+  const maxChildren = opts.childLimits?.perJob ?? DEFAULT_CHILD_LIMITS.perJob
+  const maxDepth = opts.childLimits?.depth ?? DEFAULT_CHILD_LIMITS.depth
 
   let stopping: Promise<void> | null = null
   let stopped = false
@@ -163,6 +197,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   }
 
   const handlerKey = (module: ModuleId, type: string) => `${module}:${type}`
+  checkSharedJobs(opts.modules)
   const handlers = new Map<string, JobHandler<unknown>>()
   for (const m of opts.modules) {
     for (const h of m.jobs) {
@@ -288,6 +323,38 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     return id
   }
 
+  /** Throws `ChildLimitError` if `parent` may not start one more job. */
+  function checkChildLimits(parent: Job): void {
+    const started =
+      db
+        .select({ n: sql<number>`count(*)` })
+        .from(coreJobs)
+        .where(eq(coreJobs.parentJobId, parent.id))
+        .get()?.n ?? 0
+    if (started >= maxChildren) {
+      throw new ChildLimitError(
+        `Job ${parent.id} has already started ${started} jobs, the most one job may start`,
+      )
+    }
+    // The new job would be one level below `parent`. Count the levels above it.
+    let levels = 0
+    let above: string | null = parent.parentJobId ?? null
+    while (above !== null) {
+      levels++
+      if (levels >= maxDepth) {
+        throw new ChildLimitError(
+          `Job ${parent.id} may not start a job: jobs that start jobs may go at most ${maxDepth} levels deep`,
+        )
+      }
+      const row: { parent: string | null } | undefined = db
+        .select({ parent: coreJobs.parentJobId })
+        .from(coreJobs)
+        .where(eq(coreJobs.id, above))
+        .get()
+      above = row?.parent ?? null
+    }
+  }
+
   /** The job that `parent` started with this key, starting it if there is none yet. */
   function startChild(parent: Job, key: string, request: EnqueueRequest): JobId {
     const existing = db
@@ -296,6 +363,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       .where(and(eq(coreJobs.parentJobId, parent.id), eq(coreJobs.parentKey, key)))
       .get()
     if (existing) return existing.id as JobId
+    checkChildLimits(parent)
     const { module, type } = request
     const input = scrub(request.input)
     checkRequest(module, type, input)
@@ -364,7 +432,16 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       },
       enqueue(key, request) {
         assertRunning()
-        return startChild(job, scrub(key), request)
+        try {
+          return startChild(job, scrub(key), request)
+        } catch (e) {
+          // Like the step limit: the job fails for good, even if the handler catches this.
+          if (e instanceof ChildLimitError) {
+            fatal ??= e
+            throw fatal
+          }
+          throw e
+        }
       },
       step() {
         assertRunning()

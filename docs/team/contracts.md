@@ -94,7 +94,7 @@ What worker code can use:
 
 ## Jobs that one area starts in another
 
-Their names and inputs are in [`jobs.ts`](../../packages/contracts/src/jobs.ts). The owner uses exactly this `type` for the handler, and the schema from `sharedJobs[...]`.
+Their names and inputs are in [`jobs.ts`](../../packages/contracts/src/jobs.ts). The owner uses exactly this `type` for the handler, and the schema from `sharedJobs[...]` itself, not a copy: `input: sharedJobs['literature.plan'].input`. The job runner refuses to start otherwise, and a desktop test fails in CI first.
 
 | Type | Owner | Input | Started by |
 |---|---|---|---|
