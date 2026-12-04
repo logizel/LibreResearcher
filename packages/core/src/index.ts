@@ -14,6 +14,7 @@ export {
   withRetry,
 } from './jobs/retry'
 export {
+  checkSharedJobs,
   createJobRunner,
   DEFAULT_LIMITS,
   type JobRunner,

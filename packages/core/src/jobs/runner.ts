@@ -121,6 +121,30 @@ const toJob = ({ parentKey: _key, ...row }: JobRow): Job => ({
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /**
+ * Throws if a module handles a job of `sharedJobs` (in `@libre/contracts`) that is not its own, or
+ * with another input schema than the one there. Other areas start these jobs with `sharedJob()`,
+ * which checks their input against that schema, so the owner must use exactly the same one.
+ */
+export function checkSharedJobs(modules: readonly FeatureModule[]): void {
+  for (const m of modules) {
+    for (const h of m.jobs) {
+      if (!Object.hasOwn(sharedJobs, h.type)) continue
+      const shared = sharedJobs[h.type as keyof typeof sharedJobs]
+      if (shared.module !== m.id) {
+        throw new Error(
+          `Job "${h.type}" belongs to module "${shared.module}", so "${m.id}" may not handle it`,
+        )
+      }
+      if (h.input !== shared.input) {
+        throw new Error(
+          `Job "${h.type}" in "${m.id}" must use its input schema from sharedJobs in @libre/contracts`,
+        )
+      }
+    }
+  }
+}
+
+/**
  * Single-threaded job runner. Approvals use a replay model: a handler that asks for an approval
  * that is not answered yet is unwound with `PauseForApproval` and the job waits; once answered the
  * job is re-queued and the handler runs again from the start, skipping finished work via its
@@ -162,6 +186,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   }
 
   const handlerKey = (module: ModuleId, type: string) => `${module}:${type}`
+  checkSharedJobs(opts.modules)
   const handlers = new Map<string, JobHandler<unknown>>()
   for (const m of opts.modules) {
     for (const h of m.jobs) {
