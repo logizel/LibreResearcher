@@ -44,6 +44,20 @@ export {
 } from './models/registry'
 export { wirePorts } from './ports'
 export {
+  createPythonSetup,
+  ensurePython,
+  installPythonPackages,
+  PYTHON_VERSION,
+  type PythonProgress,
+  type PythonSetupConfig,
+  type PythonSetupOptions,
+  parsePackageSpecs,
+  type RunPythonOptions,
+  type RunResult,
+  runPython,
+  UV_VERSION,
+} from './python'
+export {
   createQueryRunner,
   type DataEvent,
   DEFAULT_QUERY_MS,
