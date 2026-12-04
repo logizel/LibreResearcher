@@ -24,6 +24,7 @@ import type { ProjectHandle } from '../db/open'
 import { coreApprovals, coreJobs } from '../db/schema'
 import { type AppHost, createBaseContext } from '../host'
 import type { DataEvent } from '../queries'
+import { MAX_TIMER_MS } from '../timers'
 import {
   type ApprovalAnswer,
   CANCELLED_RESPONSE,
@@ -49,8 +50,6 @@ export const DEFAULT_LIMITS = { maxSteps: 200, maxMs: 30 * 60_000, maxAttempts: 
 /** Base wait before the first retry; doubles on each further retry. */
 const RETRY_BASE_MS = 500
 const DEFAULT_STOP_WAIT_MS = 2000
-/** setTimeout cannot wait longer than this; longer limits mean "no time limit". */
-const MAX_TIMER_MS = 2 ** 31 - 1
 const FINISHED: JobStatus[] = ['succeeded', 'failed', 'cancelled']
 
 export type RunnerEvent =

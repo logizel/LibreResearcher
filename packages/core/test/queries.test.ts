@@ -186,6 +186,32 @@ describe('query runner', () => {
     await result
   })
 
+  // setTimeout fires at once for a wait above 2^31 - 1 ms, which made such queries fail at once.
+  it.each([Number.POSITIVE_INFINITY, 2 ** 31, 30 * 24 * 60 * 60_000])(
+    'a time limit too long for a timer (%d ms) means no limit',
+    async (maxMs) => {
+      const { runner } = setup({
+        slow: query(
+          z.unknown(),
+          () => new Promise((resolve) => setTimeout(() => resolve('done'), 20)),
+          maxMs,
+        ),
+      })
+      await expect(runner.call('literature', 'slow', null)).resolves.toBe('done')
+    },
+  )
+
+  it('the longest limit a timer can wait still stops the query', async () => {
+    vi.useFakeTimers()
+    const maxMs = 2 ** 31 - 1
+    const { runner } = setup({ slow: hanging([], { maxMs }) })
+    const result = expect(runner.call('literature', 'slow', null)).rejects.toThrow(
+      new RegExp(`${maxMs} ms`),
+    )
+    await vi.advanceTimersByTimeAsync(maxMs)
+    await result
+  })
+
   it('stop aborts and settles every call, and refuses new ones', async () => {
     const signals: AbortSignal[] = []
     const { runner } = setup(

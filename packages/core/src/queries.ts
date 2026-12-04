@@ -10,6 +10,7 @@ import { writeAudit } from './audit'
 import type { ProjectHandle } from './db/open'
 import { readProjectFile } from './db/projectFiles'
 import { type AppHost, createBaseContext } from './host'
+import { MAX_TIMER_MS } from './timers'
 
 export const DEFAULT_QUERY_MS = 30_000
 const DEFAULT_STOP_WAIT_MS = 2000
@@ -101,10 +102,14 @@ export function createQueryRunner(opts: QueryRunnerOptions): QueryRunner {
     }
     const ctx: QueryContext = Object.assign(createBaseContext(opts), own)
 
-    const timer = setTimeout(
-      () => controller.abort(new Error(`Query "${name}" took longer than ${maxMs} ms`)),
-      maxMs,
-    )
+    // A limit longer than a timer can wait means no limit, as for jobs.
+    const timer =
+      maxMs <= MAX_TIMER_MS
+        ? setTimeout(
+            () => controller.abort(new Error(`Query "${name}" took longer than ${maxMs} ms`)),
+            maxMs,
+          )
+        : undefined
     const aborted = new Promise<never>((_resolve, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true })
     })
