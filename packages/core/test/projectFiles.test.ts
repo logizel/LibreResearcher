@@ -1,11 +1,14 @@
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
+import fsp from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readProjectFile } from '../src/index'
 
 const tmpDirs: string[] = []
 afterEach(() => {
+  vi.restoreAllMocks()
   for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
 })
 
@@ -78,4 +81,133 @@ describe('readProjectFile', () => {
     const { project } = setup()
     await expect(readProjectFile(project, 'pdfs/none.pdf')).rejects.toThrow(/pdfs\/none\.pdf/)
   })
+
+  describe('when the file is swapped while it is read', () => {
+    /** Runs `swap` once, right after the path of `pdfs/a.pdf` was checked. */
+    function swapAfterCheck(project: string, swap: () => void) {
+      const target = fs.realpathSync(path.join(project, 'pdfs', 'a.pdf'))
+      const realpath = fsp.realpath.bind(fsp)
+      let done = false
+      vi.spyOn(fsp, 'realpath').mockImplementation(async (...args) => {
+        const resolved = await realpath(...(args as Parameters<typeof realpath>))
+        if (!done && resolved === target) {
+          done = true
+          swap()
+        }
+        return resolved
+      })
+    }
+
+    /** Puts a folder with its own `a.pdf` outside the project and returns its path. */
+    function secretFolder(root: string) {
+      const secret = path.join(root, 'secret')
+      fs.mkdirSync(secret)
+      fs.writeFileSync(path.join(secret, 'a.pdf'), 'private')
+      return secret
+    }
+
+    it('refuses the file when it became a link to a file outside', async () => {
+      const { root, project } = setup()
+      const file = path.join(project, 'pdfs', 'a.pdf')
+      swapAfterCheck(project, () => {
+        fs.rmSync(file)
+        fs.symlinkSync(path.join(root, 'outside.txt'), file)
+      })
+      await expect(readProjectFile(project, 'pdfs/a.pdf')).rejects.toThrow(
+        /inside the project folder/,
+      )
+    })
+
+    it('refuses the file when a folder on its path became a link to a folder outside', async () => {
+      const { root, project } = setup()
+      const secret = secretFolder(root)
+      const pdfs = path.join(project, 'pdfs')
+      swapAfterCheck(project, () => {
+        fs.renameSync(pdfs, `${pdfs}-old`)
+        fs.symlinkSync(secret, pdfs, 'dir')
+      })
+      await expect(readProjectFile(project, 'pdfs/a.pdf')).rejects.toThrow(
+        /inside the project folder/,
+      )
+    })
+
+    // Only Linux can say where an opened file is, so only Linux catches a folder that is swapped
+    // back right after the open.
+    it.runIf(process.platform === 'linux')(
+      'refuses the file when the folder is swapped back right after it was opened',
+      async () => {
+        const { root, project } = setup()
+        const secret = secretFolder(root)
+        const pdfs = path.join(project, 'pdfs')
+        swapAfterCheck(project, () => {
+          fs.renameSync(pdfs, `${pdfs}-old`)
+          fs.symlinkSync(secret, pdfs, 'dir')
+        })
+        const open = fsp.open.bind(fsp)
+        vi.spyOn(fsp, 'open').mockImplementation(async (...args) => {
+          const handle = await open(...(args as Parameters<typeof open>))
+          fs.rmSync(pdfs)
+          fs.renameSync(`${pdfs}-old`, pdfs)
+          return handle
+        })
+        await expect(readProjectFile(project, 'pdfs/a.pdf')).rejects.toThrow(
+          /inside the project folder/,
+        )
+      },
+    )
+  })
+
+  // macOS and Windows cannot say where an opened file is. Linux pretends the same here, so the
+  // check that those systems use runs on every system.
+  describe('without the system telling where the opened file is', () => {
+    function hideOpenedPath() {
+      const readlink = fsp.readlink.bind(fsp)
+      vi.spyOn(fsp, 'readlink').mockImplementation(async (...args) => {
+        if (String(args[0]).startsWith('/proc/self/fd/')) throw new Error('no /proc here')
+        return readlink(...(args as Parameters<typeof readlink>))
+      })
+    }
+
+    it('still reads files inside, also through a link inside', async () => {
+      const { project } = setup()
+      fs.symlinkSync(path.join(project, 'pdfs', 'a.pdf'), path.join(project, 'inside.pdf'))
+      hideOpenedPath()
+      expect([...(await readProjectFile(project, 'pdfs/a.pdf'))]).toEqual([0, 255, 37, 80])
+      expect(await readProjectFile(project, 'inside.pdf')).toHaveLength(4)
+    })
+
+    it('still refuses a folder that became a link to a folder outside', async () => {
+      const { root, project } = setup()
+      const secret = path.join(root, 'secret')
+      fs.mkdirSync(secret)
+      fs.writeFileSync(path.join(secret, 'a.pdf'), 'private')
+      const pdfs = path.join(project, 'pdfs')
+      const target = fs.realpathSync(path.join(pdfs, 'a.pdf'))
+      const realpath = fsp.realpath.bind(fsp)
+      let done = false
+      vi.spyOn(fsp, 'realpath').mockImplementation(async (...args) => {
+        const resolved = await realpath(...(args as Parameters<typeof realpath>))
+        if (!done && resolved === target) {
+          done = true
+          fs.renameSync(pdfs, `${pdfs}-old`)
+          fs.symlinkSync(secret, pdfs, 'dir')
+        }
+        return resolved
+      })
+      hideOpenedPath()
+      await expect(readProjectFile(project, 'pdfs/a.pdf')).rejects.toThrow(
+        /inside the project folder/,
+      )
+    })
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'refuses a named pipe at once instead of waiting for a writer',
+    async () => {
+      const { project } = setup()
+      execFileSync('mkfifo', [path.join(project, 'pipe')])
+      await expect(readProjectFile(project, 'pipe')).rejects.toThrow(/pipe is not a file/)
+    },
+    5000,
+  )
 })
