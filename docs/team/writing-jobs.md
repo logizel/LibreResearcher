@@ -63,6 +63,7 @@ ctx.enqueue('redraft', sharedJob('writing.draft', { gapId, request: point.text }
 - The new job runs after the jobs that are already waiting. It does not wait for you, and you cannot wait for it. It stays when your job fails or is cancelled.
 - An unknown type or a wrong input throws at once. The one exception is a job of another area that its owner has not built yet. It is stored and then fails by itself with "not available yet".
 - The jobs that areas start in each other are listed in [contracts.md](contracts.md#jobs-that-one-area-starts-in-another). Agree on new ones there.
+- **Limits.** One job may start at most **1000** jobs, over all its runs. A key it already used does not count again. A chain of jobs that start jobs may go at most **10 levels** below the job that began it. Going over fails the job, without a retry, even if you catch the error. The jobs it started before stay and run. If you need more, start the work in batches.
 
 A screen starts a job with `invoke('jobs:enqueue', ...)`, with the same kind of request.
 
