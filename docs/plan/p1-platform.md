@@ -93,7 +93,7 @@ Every box of the requirements diagram is in exactly one person's file. These are
 | Retries + limits | 4 | Exists (3 attempts, 200 steps per job, 30 minutes per run) |
 | Live progress | 4 | Exists as a log per job. Remaining: richer display (which source, which paper) once features send it (M1) |
 | Docker | 5 | Not started (M3) |
-| uv + Python | 5 | Not started. **First task of M1**, because P2 needs it |
+| uv + Python | 5 | The app's own Python is done (M1). Python per experiment comes with M3 |
 | Sandbox rules | 5 | Not started (M3) |
 | Experiment | 6 (agent 6) | Not started (M3) |
 | SQLite | 11 | Exists: one `project.sqlite` per project |
@@ -106,7 +106,7 @@ Every box of the requirements diagram is in exactly one person's file. These are
 
 ## M1: v0.1 release (literature review)
 
-- [ ] **Python bootstrap.** Download `uv` into the app's data folder on first use, then use it to install a pinned Python and run scripts, with a progress bar. No admin rights. *Do this first, because P2 needs it for Docling.* Offer `ensurePython()` and `runPython()` from `@libre/core`.
+- [x] **Python bootstrap.** Download `uv` into the app's data folder on first use, then use it to install a pinned Python and run scripts, with a progress bar. No admin rights. *Do this first, because P2 needs it for Docling.* Offer `ensurePython()` and `runPython()` from `@libre/core`. *Done: uv 0.13.12 and Python 3.12.16 in `<dataDir>/python`, one shared environment, plus `installPythonPackages()` for pinned packages. See [writing-jobs](../team/writing-jobs.md#running-python). The real download was tried on Linux x64 only.*
 - [ ] **Model settings.** Providers, a model per agent, a Test button, and the "two families for the claim checker" note are **already done**. Left: make adding a key test it automatically, and polish.
 - [ ] **Scholarly-source settings.** The fields, the vault and `ctx.secret` are **already done**. Left: help texts that say where to get each key.
 - [ ] **First-run onboarding.** Add a key, create a project (topic, venue, time window), and the planner starts: `invoke('jobs:enqueue', sharedJob('literature.plan', {...}))`.

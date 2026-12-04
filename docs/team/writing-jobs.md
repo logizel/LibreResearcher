@@ -115,6 +115,33 @@ ctx.step()
 - Use `generateText` with `Output.object`. **Do not use `generateObject`**. It is deprecated in the AI SDK version we use.
 - If the researcher has not assigned a model to the agent, `forAgent` throws `UnassignedAgentError`. With `LR_FAKE_MODELS=1` it returns fake models instead, and they answer `fake response` unless a script is given.
 
+## Running Python
+
+`@libre/core` sets up Python for you, the first time a job needs it: it downloads uv, has it install Python 3.12, and creates one environment that all projects share, in the app's data folder. Nothing needs admin rights. Later calls return at once.
+
+```ts
+import { installPythonPackages, runPython } from '@libre/core'
+
+const opts = {
+  dataDir: ctx.dataDir,
+  signal: ctx.signal,
+  onProgress: (p) => ctx.progress(p.message, p), // "Downloading uv (3.1 of 17.3 MB)" and so on
+}
+await installPythonPackages(['docling==2.15.0'], opts) // pinned: name==version only
+const { code, stdout, stderr } = await runPython(['-m', 'docling', file, '--to', 'json'], {
+  ...opts,
+  cwd: ctx.projectDir,
+})
+if (code !== 0) throw new Error(`Docling failed: ${stderr.slice(-2000)}`)
+```
+
+- `ensurePython(opts)` only sets Python up and returns `{ python }`, the path of its program.
+- `installPythonPackages` skips packages already there at that version. Another version replaces the old one. Unpinned names, version ranges, URLs and options are refused.
+- `runPython` resolves with the exit code whatever it is. It rejects only if Python cannot start, `signal` is aborted, or it prints more than 64 MB (`maxOutputBytes`). Write large results to a file in the project folder instead.
+- The script sees only safe variables (`PATH`, the user's folders, temporary space, proxies) plus `env`. It never sees API keys, and never loads packages from the user's own Python.
+- The first setup downloads about 50 MB, and a package like Docling much more. Raise your job's `maxMs` if needed, and pass `ctx.signal` so a cancel stops it.
+- The pinned versions are in `packages/core/src/python/release.ts`. Changing them sets everything up again on each computer's next use.
+
 ## Never copy a whole error into the database
 
 A model or network error can contain the researcher's API key (inside a request header or URL, for example). The worker removes keys from error messages that pass through its model wrapper and from `job.error`. It cannot clean what **you** copy somewhere else.
