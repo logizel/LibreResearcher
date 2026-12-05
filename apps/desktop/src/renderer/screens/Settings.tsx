@@ -3,7 +3,9 @@ import {
   AgentIdSchema,
   APP_SETTING_LABELS,
   type AppSettings,
+  DEFAULT_JOB_CONCURRENCY,
   type KeysStatus,
+  MAX_JOB_CONCURRENCY,
   type ModelAssignment,
   type ModelRef,
   type ProviderConfig,
@@ -51,6 +53,7 @@ export function Settings() {
   const [providers, setProviders] = useState<ProviderRow[]>([])
   const [models, setModels] = useState<Partial<Record<Agent, (ModelRef | null)[]>>>({})
   const [app, setApp] = useState<AppSettings>({})
+  const [jobLimit, setJobLimit] = useState(String(DEFAULT_JOB_CONCURRENCY))
   const [secrets, setSecrets] = useState<SecretsStatus | null>(null)
   const [keys, setKeys] = useState<KeysStatus | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
@@ -58,6 +61,7 @@ export function Settings() {
   const show = (settings: SettingsData) => {
     setSaved(settings)
     setApp(settings.app ?? {})
+    setJobLimit(String(settings.jobConcurrency ?? DEFAULT_JOB_CONCURRENCY))
     setProviders(settings.providers.map((p) => ({ ...p, rowId: crypto.randomUUID() })))
     setModels(
       Object.fromEntries(settings.assignments.map((a) => [a.agentId, slots(a.agentId, a.models)])),
@@ -116,7 +120,22 @@ export function Settings() {
       const filled = Object.entries(app).flatMap(([id, value]) =>
         value?.trim() ? [[id, value.trim()]] : [],
       )
-      const next = { providers: trimmed, assignments, app: Object.fromEntries(filled) }
+      const jobConcurrency = Number(jobLimit.trim())
+      if (
+        !Number.isInteger(jobConcurrency) ||
+        jobConcurrency < 1 ||
+        jobConcurrency > MAX_JOB_CONCURRENCY
+      ) {
+        throw new Error(
+          `Jobs at the same time must be a whole number from 1 to ${MAX_JOB_CONCURRENCY}.`,
+        )
+      }
+      const next = {
+        providers: trimmed,
+        assignments,
+        app: Object.fromEntries(filled),
+        jobConcurrency,
+      }
       await window.libre.invoke('settings:set', next)
       show(next)
       await loadKeys()
@@ -236,6 +255,25 @@ export function Settings() {
           </label>
         </div>
       ))}
+
+      <h2>Background jobs</h2>
+      <div className="app-row">
+        <label>
+          Jobs at the same time
+          <input
+            type="number"
+            min={1}
+            max={MAX_JOB_CONCURRENCY}
+            step={1}
+            value={jobLimit}
+            onChange={(e) => setJobLimit(e.target.value)}
+          />
+        </label>
+      </div>
+      <p className="app-muted">
+        More jobs at once finish sooner, but send more requests to your model providers and the
+        scholarly sources at the same time. A new value counts for jobs that start after you save.
+      </p>
 
       <div className="app-row">
         <Button variant="primary" onClick={save}>

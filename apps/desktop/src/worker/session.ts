@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import {
   type AppSettings,
+  DEFAULT_JOB_CONCURRENCY,
   type FeatureModule,
   type IpcEvents,
   type ModelRegistry,
@@ -138,7 +139,10 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
       }),
     ])
     // Newer settings arrived meanwhile; theirs are the right keys.
-    if (mine === latest) active = { settings, keys, secrets }
+    if (mine !== latest) return
+    active = { settings, keys, secrets }
+    // A higher job limit lets waiting jobs start now.
+    pump?.wake()
   }
 
   function emit(e: RunnerEvent): void {
@@ -192,7 +196,11 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
         : deps.modules.map((m) => m.providePorts?.(context) ?? {})
       const ports = wirePorts(provided, { fakes: deps.fakePorts })
       const shared = { project: handle, modules: deps.modules, ports, models, emit, host, scrub }
-      const jobs = createJobRunner({ ...shared, redact: redactor.redact })
+      const jobs = createJobRunner({
+        ...shared,
+        redact: redactor.redact,
+        concurrency: () => active.settings.jobConcurrency ?? DEFAULT_JOB_CONCURRENCY,
+      })
       jobs.recover()
       const identity = identify(handle)
       project = handle
