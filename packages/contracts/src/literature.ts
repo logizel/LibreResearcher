@@ -13,6 +13,18 @@ export const SourceIdSchema = z.enum([
 ])
 export type SourceId = z.infer<typeof SourceIdSchema>
 
+/** How screens name each source. */
+export const SOURCE_LABELS: Record<SourceId, string> = {
+  openalex: 'OpenAlex',
+  semanticscholar: 'Semantic Scholar',
+  arxiv: 'arXiv',
+  crossref: 'Crossref',
+  pubmed: 'PubMed',
+  unpaywall: 'Unpaywall',
+  core: 'CORE',
+  dblp: 'DBLP',
+}
+
 export const PaperSchema = z.object({
   id: PaperIdSchema,
   doi: z.string().optional(),
