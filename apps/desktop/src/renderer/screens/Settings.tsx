@@ -1,6 +1,7 @@
 import {
   AGENT_LABELS,
   AgentIdSchema,
+  APP_SETTING_HELP,
   APP_SETTING_LABELS,
   type AppSettings,
   DEFAULT_JOB_CONCURRENCY,
@@ -9,6 +10,7 @@ import {
   type ModelAssignment,
   type ModelRef,
   type ProviderConfig,
+  SECRET_HELP,
   SECRET_LABELS,
   SecretIdSchema,
   type SecretsStatus,
@@ -18,6 +20,7 @@ import { Button } from '@libre/ui'
 import { useEffect, useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { useAction } from '../useAction'
+import { HelpNote } from './HelpNote'
 import { KeyRow } from './KeyRow'
 import { SecretRow } from './SecretRow'
 
@@ -253,6 +256,7 @@ export function Settings() {
               onChange={(e) => setApp({ ...app, [id]: e.target.value })}
             />
           </label>
+          <HelpNote help={APP_SETTING_HELP[id]} />
         </div>
       ))}
 
@@ -309,6 +313,7 @@ export function Settings() {
           key={id}
           id={id}
           label={SECRET_LABELS[id]}
+          help={SECRET_HELP[id]}
           stored={secrets?.secrets.some((s) => s.id === id && s.stored) ?? false}
           onChanged={loadSecrets}
         />
