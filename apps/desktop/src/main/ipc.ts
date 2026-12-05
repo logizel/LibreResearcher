@@ -129,7 +129,15 @@ export function createIpcRouter(deps: IpcRouterDeps): IpcRouter {
           // A provider without an earlier entry must not inherit a leftover key.
           if (!old || !now || destination(now) !== destination(old)) vault.delete(id)
         }
-        settings.set({ ...next, app: next.app ?? settings.get().app })
+        // Left out by an older window: keep what is stored.
+        const kept = settings.get()
+        const app = next.app ?? kept.app
+        const jobConcurrency = next.jobConcurrency ?? kept.jobConcurrency
+        settings.set({
+          ...next,
+          ...(app === undefined ? {} : { app }),
+          ...(jobConcurrency === undefined ? {} : { jobConcurrency }),
+        })
       } finally {
         worker.configChanged()
       }

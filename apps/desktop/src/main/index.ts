@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
+import { APP_SETTING_HELP, SECRET_HELP } from '@libre/contracts'
 import { createFakeModel, testProviderKey } from '@libre/core'
 import {
   app,
@@ -10,6 +11,7 @@ import {
   protocol,
   safeStorage,
   session,
+  shell,
 } from 'electron'
 import { checkProjectFolder } from '../shared/projectFolder'
 import type { WorkerInit } from '../shared/protocol'
@@ -74,9 +76,24 @@ function createWindow(): void {
   void win.loadURL(pageUrl)
 }
 
+/** The only pages a link in the window may open, in the researcher's own browser. */
+const helpPages = new Set(
+  [...Object.values(SECRET_HELP), ...Object.values(APP_SETTING_HELP)].flatMap((h) =>
+    h.url ? [h.url] : [],
+  ),
+)
+
 function lockDownPages(): void {
   app.on('web-contents-created', (_event, contents) => {
-    contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    contents.setWindowOpenHandler(({ url }) => {
+      // Never a window of ours: a known help page opens in the browser, anything else not at all.
+      if (helpPages.has(url)) {
+        shell
+          .openExternal(url)
+          .catch((e: Error) => console.error(`Opening ${url} failed: ${e.message}`))
+      }
+      return { action: 'deny' }
+    })
     contents.on('will-navigate', (event) => {
       // Reloading our own page is fine (the dev server does it).
       if (!isOurPage(event.url)) event.preventDefault()
