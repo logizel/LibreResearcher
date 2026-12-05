@@ -88,7 +88,7 @@ Every box of the requirements diagram is in exactly one person's file. These are
 | Key vault | 1 | Exists. Remaining: tryout on real keyrings (macOS, Windows, GNOME, KWallet) |
 | AI SDK providers | 3 | Exists. Remaining: tryout against real providers |
 | OpenAI-compatible | 3 | Exists (server address and key). Remaining: tryout against a real server |
-| Job queue | 4 | Exists, with crash recovery. Remaining: parallel jobs with a concurrency setting (M1) |
+| Job queue | 4 | Exists, with crash recovery and parallel jobs (3 by default, 1 to 8 in Settings) |
 | Approvals | 4 | Exists (approve, edit as JSON, reject). Remaining: nicer editing per approval kind as features need it |
 | Retries + limits | 4 | Exists (3 attempts, 200 steps per job, 30 minutes per run) |
 | Live progress | 4 | Exists as a log per job. Remaining: richer display (which source, which paper) once features send it (M1) |
@@ -110,7 +110,7 @@ Every box of the requirements diagram is in exactly one person's file. These are
 - [ ] **Model settings.** Providers, a model per agent, a Test button, and the "two families for the claim checker" note are **already done**. Left: make adding a key test it automatically, and polish.
 - [ ] **Scholarly-source settings.** The fields, the vault and `ctx.secret` are **already done**. Left: help texts that say where to get each key.
 - [ ] **First-run onboarding.** Add a key, create a project (topic, venue, time window), and the planner starts: `invoke('jobs:enqueue', sharedJob('literature.plan', {...}))`.
-- [ ] **Parallel jobs.** Research agents (one per sub-question) run in parallel, with a concurrency limit setting. The runner today runs one job at a time.
+- [x] **Parallel jobs.** Research agents (one per sub-question) run in parallel, with a concurrency limit setting. *Done: the runner runs up to `concurrency()` jobs at once (oldest first; a job waiting for approval does not count). Settings has "Jobs at the same time" (`jobConcurrency`, 1 to 8, default 3). Still one thread: see [writing-jobs](../team/writing-jobs.md#jobs-run-at-the-same-time).*
 - [ ] **Live progress.** Show which source, which paper, which experiment, per job.
 - [ ] **Auto-update** from GitHub Releases. Tag `v0.1.0`. Test it on a real published release.
 

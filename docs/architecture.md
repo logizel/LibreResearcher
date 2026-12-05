@@ -160,7 +160,7 @@ Before every model call, the worker also assembles the agent's context from the 
 **As built.**
 
 - The queue, approvals, retries, limits and progress all exist and are tested. The worker is an Electron `utilityProcess`.
-- Jobs run one at a time. Running several in parallel is on P1's list.
+- Up to 3 jobs run at the same time, in one thread. The researcher sets 1 to 8 in Settings (`jobConcurrency`). Rules for handlers: [team/writing-jobs.md](team/writing-jobs.md#jobs-run-at-the-same-time).
 - Retries: 3 attempts, waiting 0.5 s, then 1 s. Default limits: 200 steps per job (counted across retries and replays) and 30 minutes per run.
 - A handler is run again from the start after each approval. Rules for writing handlers: [team/writing-jobs.md](team/writing-jobs.md).
 - Context assembly is `assembleContext` in `@libre/core`.
