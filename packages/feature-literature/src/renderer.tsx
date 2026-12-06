@@ -8,6 +8,4 @@ export const literatureUI: FeatureUI = {
   id: 'literature',
   nav: [{ label: 'Literature', path: '/literature' }],
   routes: [{ path: '/literature', Component: Home }],
-  // Delete this line together with the demo job.
-  demo: { label: 'Literature', type: 'literature.demo', input: { label: 'demo' } },
 }
