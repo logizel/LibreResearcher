@@ -7,13 +7,19 @@ import { Approvals } from './screens/Approvals'
 import { Jobs } from './screens/Jobs'
 import { Projects } from './screens/Projects'
 import { Settings } from './screens/Settings'
+import { Welcome } from './screens/Welcome'
+import { setupDone } from './setup'
+import { useSetupStatus } from './useSetupStatus'
 import { useWorkspace } from './useWorkspace'
 
 export function App() {
   const { workspace, reload } = useWorkspace()
+  const setup = useSetupStatus()
   const pending = workspace.approvals.filter((a) => a.status === 'pending')
+  const needsSetup = setup.status !== null && !setupDone(setup.status)
 
   const nav = [
+    ...(needsSetup ? [{ label: 'Get started', path: '/welcome' }] : []),
     { label: 'Projects', path: '/projects' },
     { label: 'Jobs', path: '/jobs' },
     {
@@ -27,7 +33,25 @@ export function App() {
   return (
     <AppShell nav={nav}>
       <Routes>
-        <Route path="/" element={<Navigate to="/projects" replace />} />
+        {/* The first screen: the guided first run until it is done, then Projects. */}
+        <Route
+          path="/"
+          element={
+            setup.loaded ? <Navigate to={needsSetup ? '/welcome' : '/projects'} replace /> : null
+          }
+        />
+        <Route
+          path="/welcome"
+          element={
+            <Welcome
+              status={setup.status}
+              error={setup.error}
+              onChanged={async () => {
+                await Promise.all([setup.refresh(), reload()])
+              }}
+            />
+          }
+        />
         <Route
           path="/projects"
           element={
