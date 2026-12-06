@@ -92,17 +92,17 @@ Every box of the requirements diagram is in exactly one person's file. These are
 | Approvals | 4 | Exists (approve, edit as JSON, reject). Remaining: nicer editing per approval kind as features need it |
 | Retries + limits | 4 | Exists (3 attempts, 200 steps per job, 30 minutes per run) |
 | Live progress | 4 | Exists as a log per job. Remaining: richer display (which source, which paper) once features send it (M1) |
-| Docker | 5 | Not started (M3) |
-| uv + Python | 5 | The app's own Python is done (M1). Python per experiment comes with M3 |
-| Sandbox rules | 5 | Not started (M3) |
-| Experiment | 6 (agent 6) | Not started (M3) |
+| Docker | 5 | Detection, the Linux steps and the macOS/Windows installer exist. Remaining: try the installer on a real Mac and Windows computer |
+| uv + Python | 5 | The app's own Python (M1) and Python per experiment, in a Docker volume (M3) |
+| Sandbox rules | 5 | Exist. Tried in real Docker on Linux |
+| Experiment | 6 (agent 6) | Exists: setup approval, locked evaluation, baseline and up to `runs` changes |
 | SQLite | 11 | Exists: one `project.sqlite` per project |
 | sqlite-vec | 11 | Loaded when a project opens. P2 fills it with vectors |
 | Project folder | 11 | Exists: `project.sqlite`, `pdfs/`, `experiments/` |
 | Audit log | 11 | Exists (`core_audit`, `listAudit`). The runner also audits approvals and cancels |
 | GitHub Actions | 12 | CI, ownership and release workflows exist. None has run on GitHub yet |
 | GitHub Releases | 12 | Release workflow builds a draft. First real release is v0.1.0 (M1) |
-| Container registry | 12 | Not started. Used by the experiment image (M3) |
+| Container registry | 12 | `experiment-image.yml` publishes the experiment image. Not run on GitHub yet |
 
 ## M1: v0.1 release (literature review)
 
@@ -120,14 +120,14 @@ Every box of the requirements diagram is in exactly one person's file. These are
 
 ## M3: experiments (`packages/feature-experiments`)
 
-- [ ] **Docker.** Detect it. If missing, on Windows and macOS download the official installer and launch it (one admin prompt; Windows may need a restart, then continue automatically). On Linux, show a manual-install screen with instructions per distribution.
-- [ ] **Experiment image** from GitHub's container registry, pulled on the first run.
-- [ ] **uv and Python per experiment.** Exact versions recorded on every `Run` (`pythonVersion`, `packages`).
-- [ ] **Sandbox rules.** No network unless allowed; time and memory limit per run. The **dataset, evaluation code and metric are locked** (hashes in `ExperimentSetup`). The agent can only change the method.
-- [ ] **Experiment agent (agent 6).** Proposes method changes, runs them, keeps or discards each one, and logs every run. The researcher approves the setup (`approval kind: 'experiment_setup'`). Use `ExperimentInput` and `ExperimentOutput` from contracts. Other areas start it as `experiments.experiment` (`sharedJobs` in contracts). Read the chosen gap through `ctx.ports.ideas`.
-- [ ] **Real `RunsPort`.** Replace the fake in `experimentsModule.providePorts` (`packages/feature-experiments/src/worker.ts`, marked `TODO(P1)`) with your `exp_` tables.
-- [ ] Screen: experiment log (runs, metrics, kept or discarded).
-- [ ] Limits shown in the UI: no GPU in Docker on macOS; large experiments may need a GPU the laptop lacks.
+- [x] **Docker.** Detect it. If missing, on Windows and macOS download the official installer and launch it (one admin prompt; Windows may need a restart, then continue automatically). On Linux, show a manual-install screen with instructions per distribution. *Done: `experiments.installDocker` checks the signature (Docker's Apple team id; Authenticode with `O=Docker Inc`) before installing, after the researcher accepts Docker's terms on screen. Windows installs per user, so no admin prompt. A restart re-runs the job, which finds Docker installed. Unit-tested with fakes only: **try it on a real Mac and a real Windows computer.***
+- [x] **Experiment image** from GitHub's container registry, pulled on the first run. *Done: `image/Dockerfile` (uv only, bases pinned by digest), built locally when the pull fails. `experiment-image.yml` publishes it. Left: the first run on GitHub, then make the package public.*
+- [x] **uv and Python per experiment.** Exact versions recorded on every `Run` (`pythonVersion`, `packages`).
+- [x] **Sandbox rules.** No network unless allowed; time and memory limit per run. The **dataset, evaluation code and metric are locked** (hashes in `ExperimentSetup`). The agent can only change the method. *Done: see [experiments.md](../experiments.md).*
+- [x] **Experiment agent (agent 6).** Proposes method changes, runs them, keeps or discards each one, and logs every run. The researcher approves the setup (`approval kind: 'experiment_setup'`). Use `ExperimentInput` and `ExperimentOutput` from contracts. Other areas start it as `experiments.experiment` (`sharedJobs` in contracts). Read the chosen gap through `ctx.ports.ideas`. *Done, with `ExperimentJobInput` (the shared job's schema); the agent's own prompt and output shapes are in `src/agent.ts`, not the contracts' `ExperimentInput`/`ExperimentOutput`, which nothing uses yet.*
+- [x] **Real `RunsPort`.** Replace the fake in `experimentsModule.providePorts` (`packages/feature-experiments/src/worker.ts`, marked `TODO(P1)`) with your `exp_` tables.
+- [x] Screen: experiment log (runs, metrics, kept or discarded). *Also each run's diff and log.*
+- [x] Limits shown in the UI: no GPU in Docker on macOS; large experiments may need a GPU the laptop lacks.
 
 ## M4: final release
 

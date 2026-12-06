@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { APP_SETTING_HELP, SECRET_HELP } from '@libre/contracts'
 import { createFakeModel, testProviderKey } from '@libre/core'
+import { DOCKER_HELP_URLS } from '@libre/feature-experiments/help'
 import {
   app,
   BrowserWindow,
@@ -78,11 +79,12 @@ function createWindow(): void {
 }
 
 /** The only pages a link in the window may open, in the researcher's own browser. */
-const helpPages = new Set(
-  [...Object.values(SECRET_HELP), ...Object.values(APP_SETTING_HELP)].flatMap((h) =>
+const helpPages = new Set([
+  ...[...Object.values(SECRET_HELP), ...Object.values(APP_SETTING_HELP)].flatMap((h) =>
     h.url ? [h.url] : [],
   ),
-)
+  ...DOCKER_HELP_URLS,
+])
 
 function lockDownPages(): void {
   app.on('web-contents-created', (_event, contents) => {

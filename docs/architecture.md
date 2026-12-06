@@ -100,7 +100,7 @@ This is the only thing the researcher installs and the only part they interact w
 **As built.**
 
 - Electron: the shell, window, hidden worker and typed IPC exist. Auto-update (`electron-updater`) is wired and runs only in a packaged app. It has never been tried against a real release. Installers are unsigned.
-- React + Vite: the shell has Projects, Jobs, Approvals and Settings screens, plus the nav entries of the four feature packages. Chat, paper list, evidence table and experiment log are not built.
+- React + Vite: the shell has Projects, Jobs, Approvals and Settings screens, plus the nav entries of the four feature packages. The experiment log is built (Experiments screen). Chat, paper list and evidence table are not built here.
 - TipTap and PDF.js are installed in `feature-writing` and `feature-literature`. Neither is used yet.
 - Drizzle: each package has its own schema, config and migrations. See [team/workflow.md](team/workflow.md).
 - The window gets its page from `app://libre/`, so it cannot read files of the computer. A screen gets project files only as bytes, through a query.
@@ -167,7 +167,7 @@ Before every model call, the worker also assembles the agent's context from the 
 
 ## 5. Experiments (set up on first run)
 
-*Built by: P1 (`packages/feature-experiments`), later.*
+*Built by: P1 (`packages/feature-experiments`).*
 
 This is where the experiment agent's code actually runs. Nothing is installed until the researcher first presses Run experiment.
 
@@ -179,7 +179,12 @@ This is where the experiment agent's code actually runs. Nothing is installed un
 
 Two limits: Docker can't use the GPU on macOS, and large experiments may need a GPU the laptop doesn't have.
 
-**As built.** Nothing yet. `feature-experiments` has a demo job and a fake `RunsPort`. The `Run` and `ExperimentSetup` schemas exist in contracts.
+**As built.** See [experiments.md](experiments.md) for the folder format and the details.
+
+- Docker: detected on the Experiments screen (missing, stopped, no permission, ready). On macOS and Windows a job downloads Docker Desktop, checks it is signed by Docker Inc and installs it after the researcher accepts Docker's terms. Windows installs for the account only, so no admin prompt. This has only been tested with fakes on Linux, not on a real Mac or Windows computer. On Linux the screen shows install steps per distribution.
+- uv + Python: uv in the experiment image installs the exact Python and the pinned packages into a Docker volume per package set. The versions are recorded on every run.
+- Sandbox rules: as described in experiments.md (no network unless allowed, memory, CPU, process and time limits, read-only system, no capabilities). `eval.py` runs in a second container that never sees the method. The data, `eval.py` and the metric are hashed at approval and checked before every run.
+- Tried with real Docker on Linux: `test/docker.real.test.ts` runs a whole experiment through the job runner.
 
 ## 6. Agents
 
@@ -198,7 +203,7 @@ The agents do the work that needs judgment. Each one is a prompt plus a Zod outp
 | 7 | Drafting | Gap, evidence table, runs, venue structure | Sections where every claim carries a passage ID and every number a run ID | Through the editor |
 | 8 | Mock reviewers | Draft, venue review criteria | Reviews from several reviewer agents plus an area chair; weak points sent back to agents 2, 6 or 7 | Yes, which to act on |
 
-**As built.** No agent is built. Contracts has an input and output schema for each one (`agents.ts`), and an agent id for each. There is a ninth id, `claimChecker`, because the claim checker needs its own model assignment. The approval kinds are `plan`, `screened_papers`, `chosen_gap`, `experiment_setup`, `submission` and `generic`.
+**As built.** The experiment agent (6) is built in `feature-experiments` (see section 5). Of the others, see each owner's package. Contracts has an input and output schema for each one (`agents.ts`), and an agent id for each. There is a ninth id, `claimChecker`, because the claim checker needs its own model assignment. The approval kinds are `plan`, `screened_papers`, `chosen_gap`, `experiment_setup`, `submission` and `generic`.
 
 ## 7. Checks
 
@@ -315,7 +320,7 @@ Unsigned installers work but show a warning. SignPath Foundation offers free Win
 - `release.yml` runs on a tag such as `v0.1.0`. It checks the tag matches the app version, runs the same checks, then builds installers on all three systems into one **draft** release. A person publishes the draft by hand.
 - Installers: NSIS (Windows), dmg (macOS, built for the runner's chip only), AppImage and deb (Linux).
 - None of the GitHub workflows has run on GitHub yet. See [team/workflow.md](team/workflow.md) for the limits.
-- The container registry is not used yet.
+- `experiment-image.yml` publishes the experiment image to the container registry (amd64 and arm64). It has not run on GitHub yet. The package must be made public once after the first publish.
 
 ---
 
