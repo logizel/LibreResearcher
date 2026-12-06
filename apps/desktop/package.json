@@ -1,7 +1,7 @@
 {
   "name": "@libre/desktop",
   "productName": "LibreResearcher",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Desktop app for AI-assisted research, from reading papers to writing.",
   "private": true,
   "type": "module",
