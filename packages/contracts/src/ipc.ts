@@ -94,10 +94,20 @@ export type SecretSetRequest = z.infer<typeof SecretSetRequestSchema>
 /** Which source keys are stored. Never the keys themselves. */
 export type SecretsStatus = { secrets: { id: SecretId; stored: boolean }[]; backend: string }
 
+/** How many jobs of the open project run at the same time when the researcher has not chosen. */
+export const DEFAULT_JOB_CONCURRENCY = 3
+/** The most jobs the researcher may let run at the same time. */
+export const MAX_JOB_CONCURRENCY = 8
+
 /** Providers, models per agent, and `app` (everything else). No API keys, ever. */
 export const SettingsSchema = ModelAssignmentsSchema.safeExtend({
   /** Left out by an older settings file. `settings:set` without it keeps what is stored. */
   app: AppSettingsSchema.optional(),
+  /**
+   * How many jobs of the open project may run at the same time. `DEFAULT_JOB_CONCURRENCY` if left
+   * out. `settings:set` without it keeps what is stored.
+   */
+  jobConcurrency: z.number().int().min(1).max(MAX_JOB_CONCURRENCY).optional(),
 }).superRefine((settings, ctx) => {
   settings.providers.forEach((p, i) => {
     if (p.id.startsWith(SECRET_VAULT_PREFIX)) {

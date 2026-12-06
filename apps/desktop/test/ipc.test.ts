@@ -333,6 +333,19 @@ describe('other settings', () => {
     await router.handle('settings:set', { ...settings, app: {} })
     expect(await router.handle('settings:get', undefined)).toEqual({ ...settings, app: {} })
   })
+
+  it('the job limit is saved, and kept by a save that does not mention it', async () => {
+    const { router } = setup()
+    await router.handle('settings:set', { ...settings, jobConcurrency: 5 })
+    await router.handle('settings:set', settings)
+    expect(await router.handle('settings:get', undefined)).toEqual({
+      ...settings,
+      jobConcurrency: 5,
+    })
+    await expect(
+      router.handle('settings:set', { ...settings, jobConcurrency: 99 }),
+    ).rejects.toThrow(/jobConcurrency/)
+  })
 })
 
 describe('keys when providers change', () => {

@@ -942,3 +942,55 @@ describe('source keys in the worker', () => {
     expect(await feature(session, 'context')).toMatchObject({ hasCoreKey: false })
   })
 })
+
+describe('worker session, several jobs at once', () => {
+  /** The test module, plus a job that waits until the test lets it end. */
+  function gatedModule() {
+    const started: string[] = []
+    const waiting = new Map<string, () => void>()
+    let onStart = () => {}
+    const gated: JobHandler<{ label: string }> = {
+      type: 'test.gated',
+      input: z.object({ label: z.string() }),
+      run: (_ctx, { label }) =>
+        new Promise<void>((resolve) => {
+          started.push(label)
+          waiting.set(label, resolve)
+          onStart()
+        }),
+    }
+    const module: FeatureModule = { ...testModule, jobs: [...testModule.jobs, gated] }
+    const startedCount = async (n: number) => {
+      while (started.length < n) await new Promise<void>((resolve) => (onStart = resolve))
+    }
+    const releaseAll = () => {
+      for (const resolve of waiting.values()) resolve()
+    }
+    return { module, started, startedCount, releaseAll }
+  }
+
+  const empty: Settings = { providers: [], assignments: [] }
+
+  it('runs three jobs at once by default, and more as soon as the limit is raised', async () => {
+    const g = gatedModule()
+    const { session } = setup({ modules: [...workerModules, g.module] })
+    await session.configure(empty)
+    await call(session, 'project:create', { dir: tmpDir(), ...details })
+    for (const label of ['a', 'b', 'c', 'd']) {
+      await call(session, 'jobs:enqueue', { module: 'test', type: 'test.gated', input: { label } })
+    }
+    await g.startedCount(3)
+    // Give the runner every chance to start a fourth job too early.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(g.started).toEqual(['a', 'b', 'c'])
+
+    await session.configure({ ...empty, jobConcurrency: 4 })
+    await g.startedCount(4)
+    expect(g.started).toEqual(['a', 'b', 'c', 'd'])
+
+    g.releaseAll()
+    await session.idle()
+    const jobs = await call<Job[]>(session, 'jobs:list')
+    expect(jobs.map((j) => j.status)).toEqual(Array(4).fill('succeeded'))
+  })
+})

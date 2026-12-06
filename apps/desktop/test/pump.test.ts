@@ -30,31 +30,40 @@ function manualTicks() {
 const settle = () => new Promise((r) => setTimeout(r, 0))
 
 describe('tick pump', () => {
-  it('runs one tick at a time', async () => {
+  it('calls tick again for a wake-up while a tick runs, without waiting for it', async () => {
     const ticks = manualTicks()
     const pump = createTickPump({ tick: ticks.tick, onError: () => {} })
-    pump.wake()
-    pump.wake()
     pump.wake()
     await settle()
     expect(ticks.stats()).toEqual({ started: 1, maxRunning: 1 })
+    pump.wake()
+    await settle()
+    expect(ticks.stats()).toEqual({ started: 2, maxRunning: 2 })
+    let idle = false
+    const done = pump.idle().then(() => {
+      idle = true
+    })
     await ticks.finish()
-    expect(ticks.stats()).toEqual({ started: 2, maxRunning: 1 })
+    expect(idle).toBe(false)
     await ticks.finish()
-    await pump.idle()
-    expect(ticks.stats()).toEqual({ started: 2, maxRunning: 1 })
+    await done
+    expect(ticks.stats().started).toBe(2)
   })
 
-  it('does not lose a wake-up that arrives during a tick', async () => {
-    const ticks = manualTicks()
-    const pump = createTickPump({ tick: ticks.tick, onError: () => {} })
+  it('reports the error of a promise returned to several calls only once', async () => {
+    const onError = vi.fn()
+    let fail = () => {}
+    const shared = new Promise<void>((_resolve, reject) => {
+      fail = () => reject(new Error('boom'))
+    })
+    const pump = createTickPump({ tick: () => shared, onError })
     pump.wake()
     await settle()
     pump.wake()
-    await ticks.finish()
-    expect(ticks.stats().started).toBe(2)
-    await ticks.finish()
+    await settle()
+    fail()
     await pump.idle()
+    expect(onError).toHaveBeenCalledOnce()
   })
 
   it('does not lose a wake-up that arrives in the same turn a tick ends', async () => {
