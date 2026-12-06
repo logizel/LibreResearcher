@@ -6,13 +6,17 @@ import {
   paperDedupKey,
   type SourceId,
 } from '@libre/contracts'
-import { asc, desc, eq } from 'drizzle-orm'
+import { asc, desc, eq, isNull, ne, or } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { SourcePaper } from '../sources/types'
 import { lit_Citations, lit_Papers } from './schema'
 
-/** A paper plus the ids each source uses for it. `sourceIds` never leaves the worker. */
-export type StoredPaper = Paper & { sourceIds: Partial<Record<SourceId, string>> }
+/** A paper plus the ids each source uses for it and the state of its PDF. Never leaves the worker. */
+export type StoredPaper = Paper & {
+  sourceIds: Partial<Record<SourceId, string>>
+  pdfPath?: string | null
+  pdfStatus?: 'pending' | 'ok' | 'failed' | null
+}
 
 export interface SavePapersContext {
   db: BetterSQLite3Database
@@ -173,7 +177,23 @@ export function savePapers(
 
 export function getStoredPaper(db: BetterSQLite3Database, id: PaperId): StoredPaper | null {
   const row = db.select().from(lit_Papers).where(eq(lit_Papers.id, id)).get()
-  return row ? { ...toPaper(row), sourceIds: row.sourceIds } : null
+  return row ? { ...toPaper(row), sourceIds: row.sourceIds, ...pdfOf(row) } : null
+}
+
+function pdfOf(row: PaperRow): Pick<StoredPaper, 'pdfPath' | 'pdfStatus'> {
+  return { pdfPath: row.pdfPath, pdfStatus: row.pdfStatus }
+}
+
+/** Papers whose PDF has not been processed yet, most relevant first. */
+export function listPapersToProcess(db: BetterSQLite3Database, limit: number): StoredPaper[] {
+  return db
+    .select()
+    .from(lit_Papers)
+    .where(or(isNull(lit_Papers.pdfStatus), ne(lit_Papers.pdfStatus, 'ok')))
+    .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
+    .limit(limit)
+    .all()
+    .map((row) => ({ ...toPaper(row), sourceIds: row.sourceIds, ...pdfOf(row) }))
 }
 
 /** A paper without the per-source ids, for other areas. */
