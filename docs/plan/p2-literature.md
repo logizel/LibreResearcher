@@ -136,9 +136,9 @@ Your packages and fakes are ready. Build in this order: sources, processing, lib
 - [x] Every result carries its passage id, so agents can only cite what they were shown.
 
 **Screening (agent 3) and ranker**
-- [ ] **Screening ranker**: a simple TypeScript model that learns from the researcher's include and exclude choices and moves likely-relevant papers to the top.
-- [ ] **Screening agent**: include and exclude suggestions with reasons. The researcher decides (`approval kind: 'screened_papers'`).
-- [ ] **Evidence table**: method, dataset, metric and result per included paper. **Each cell is linked to its passage.** The researcher confirms it.
+- [x] **Screening ranker**: a simple TypeScript model that learns from the researcher's include and exclude choices and moves likely-relevant papers to the top.
+- [x] **Screening agent**: include and exclude suggestions with reasons. The researcher decides (`approval kind: 'screened_papers'`).
+- [x] **Evidence table**: method, dataset, metric and result per included paper. **Each cell is linked to its passage.** The researcher confirms it.
 
 **Screens**
 - [ ] Paper list, with search progress showing which source and which paper.
