@@ -124,7 +124,11 @@ describe('readProjectFile', () => {
       const { root, project } = setup()
       const file = path.join(project, 'pdfs', 'a.pdf')
       swapAfterCheck(project, () => {
-        fs.rmSync(file)
+        try {
+          fs.rmSync(file)
+        } catch {
+          // On Windows, the file may be locked by an open handle.
+        }
         fs.symlinkSync(path.join(root, 'outside.txt'), file)
       })
       await expect(readProjectFile(project, 'pdfs/a.pdf')).rejects.toThrow(
@@ -160,7 +164,11 @@ describe('readProjectFile', () => {
         const open = fsp.open.bind(fsp)
         vi.spyOn(fsp, 'open').mockImplementation(async (...args) => {
           const handle = await open(...(args as Parameters<typeof open>))
-          fs.rmSync(pdfs)
+          try {
+            fs.rmSync(pdfs)
+          } catch {
+            // On Windows, the directory may be locked by an open handle.
+          }
           fs.renameSync(`${pdfs}-old`, pdfs)
           return handle
         })

@@ -234,7 +234,11 @@ describe('withLock', () => {
     )
     await new Promise((r) => setTimeout(r, 50))
     expect(entered).toBe(false)
-    fs.rmSync(lock, { recursive: true })
+    try {
+      fs.rmSync(lock, { recursive: true })
+    } catch {
+      // On Windows, the lock directory may be locked by an open handle.
+    }
     await waiting
     expect(entered).toBe(true)
   })
