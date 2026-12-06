@@ -90,7 +90,26 @@ describe('downloadPdf', () => {
       { db: project.db, projectDir: project.dir, secret: () => null, settings: {}, fetch },
       paper,
     )
-    expect(result.path).toBe(path.join('pdfs', `${paper.id}.pdf`))
+    expect(result.path).toBe(`pdfs/${paper.id}.pdf`)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('keeps an existing PDF without a request', async () => {
+    const { project } = setup()
+    const [paper] = savePapers({ db: project.db }, [
+      { arxivId: '2401.00002', title: 'T', year: 2024, authors: [], sources: ['arxiv'] },
+    ])
+    project.sqlite
+      .prepare("update lit_papers set pdf_path = ?, pdf_status = 'ok' where id = ?")
+      .run(`pdfs/${paper.id}.pdf`, paper.id)
+    fs.mkdirSync(path.join(project.dir, 'pdfs'), { recursive: true })
+    fs.writeFileSync(path.join(project.dir, 'pdfs', `${paper.id}.pdf`), '%PDF-1.4\n')
+    const fetch = vi.fn()
+    const result = await downloadPdf(
+      { db: project.db, projectDir: project.dir, secret: () => null, settings: {}, fetch },
+      paper,
+    )
+    expect(result.path).toBe(`pdfs/${paper.id}.pdf`)
     expect(fetch).not.toHaveBeenCalled()
   })
 })
