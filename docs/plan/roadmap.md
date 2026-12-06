@@ -21,7 +21,7 @@ The shared setup ([00-setup.md](00-setup.md)) is built before anyone starts. Nob
 
 ## Integration checkpoints (end of every milestone)
 1. Everyone merges their open work into `main`.
-2. P1 runs the full app with **no fakes** (`pnpm dev`, not `pnpm dev:fake`) and extends `apps/desktop/e2e/smoke.spec.ts` with the milestone's flow. Run it with a real key, since `dev:fake` hides provider problems.
+2. P1 runs the full app with **no fakes** (`pnpm dev`, not `pnpm dev:fake`) and extends the e2e tests in `apps/desktop/e2e/` with the milestone's flow: one that runs in CI without a key, and `real.spec.ts`, which runs only with a real key, since `dev:fake` hides provider problems. M2's results: [m2-checkpoint.md](m2-checkpoint.md).
 3. P1 tags a release (`v0.1.0`, `v0.2.0` …), and GitHub builds the installers.
 
 ## Who waits on whom (and how not to)
