@@ -6,7 +6,7 @@ import {
   paperDedupKey,
   type SourceId,
 } from '@libre/contracts'
-import { asc, desc, eq, isNull, ne, or } from 'drizzle-orm'
+import { asc, desc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { SourcePaper } from '../sources/types'
 import { lit_Citations, lit_Papers } from './schema'
@@ -219,6 +219,30 @@ export function listStoredPapers(
 
 export function setPaperIncluded(db: BetterSQLite3Database, id: PaperId, included: boolean): void {
   db.update(lit_Papers).set({ included, updatedAt: Date.now() }).where(eq(lit_Papers.id, id)).run()
+}
+
+/** Papers the researcher has not decided on yet, most relevant first. */
+export function listUndecidedPapers(db: BetterSQLite3Database): Paper[] {
+  return db
+    .select()
+    .from(lit_Papers)
+    .where(isNull(lit_Papers.included))
+    .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
+    .all()
+    .map(toPaper)
+}
+
+/** Papers the researcher already decided, with the choice, for the ranker. */
+export function listDecidedPapers(
+  db: BetterSQLite3Database,
+): { paper: Paper; included: boolean }[] {
+  return db
+    .select()
+    .from(lit_Papers)
+    .where(isNotNull(lit_Papers.included))
+    .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
+    .all()
+    .map((row) => ({ paper: toPaper(row), included: row.included === true }))
 }
 
 export function saveCitations(db: BetterSQLite3Database, citations: Citation[]): void {
