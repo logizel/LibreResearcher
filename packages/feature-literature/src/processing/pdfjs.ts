@@ -1,3 +1,4 @@
+/// <reference path="../pdfjs-worker.d.ts" />
 import type { TextItem, TextMarkedContent } from 'pdfjs-dist/types/src/display/api'
 import { flagsForStyles, type TextStyle } from './hidden'
 import type { ExtractedText } from './types'
@@ -143,6 +144,10 @@ export async function extractPdf(
   opts: { signal?: AbortSignal } = {},
 ): Promise<ExtractedText[]> {
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+  // In Electron's utility process (the app's worker) PDF.js thinks it runs in a browser and asks
+  // for a worker file. Given the worker code here, it runs on this thread, as it does in Node.
+  const scope = globalThis as { pdfjsWorker?: unknown }
+  scope.pdfjsWorker ??= await import('pdfjs-dist/legacy/build/pdf.worker.mjs')
   const loading = pdfjs.getDocument({
     data,
     useSystemFonts: false,

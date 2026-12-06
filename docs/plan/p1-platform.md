@@ -36,7 +36,7 @@ Read `CLAUDE.md`, [workflow](../team/workflow.md), [writing-jobs](../team/writin
 | `apps/desktop/src/renderer/` | Screens: Projects, Jobs (live progress, audit log, a "Run demo" button for each module that declares one, cancel), Approvals, Settings (providers, a model per agent, keys with a Test button, source keys and the Unpaywall email, weak-storage warning, privacy note) |
 | `apps/desktop/src/modules.worker.ts`, `modules.ui.ts` | The lists of the four feature modules. **Written once. Nobody edits them.** |
 | `apps/desktop/testing/` | The app's own test module (jobs, queries, a table) for desktop tests and the e2e. Loaded with `LR_TEST_MODULE=1`, never in a packaged app. Use it instead of any area's jobs |
-| `apps/desktop/e2e/smoke.spec.ts` | Eight end-to-end tests (demo job, every screen, feature calls, real ports, locked-down page, no file access, weak key confirmation, worker crash). It finds links by address, so labels can change |
+| `apps/desktop/e2e/smoke.spec.ts` | End-to-end tests of the platform (demo job, every screen, feature calls, real ports, locked-down page, no file access, weak key confirmation, worker crash). It finds links by address, so labels can change |
 | `packages/core` | `openProject`, per-module migrations, `createJobRunner`, approvals, `listAudit`/`writeAudit`, `createQueryRunner`, `readProjectFile`, `createModelRegistry`, `createFakeModel`, `testProviderKey`, `createKeyVault`, key redaction, `wirePorts`, `assembleContext` |
 | `packages/ui` | `invoke`, `featureCall`, `useFeatureCall`, `useJobs`, `useApprovals`, `AppShell`, `ApprovalCard`, `Button`, `ProgressLog`, design tokens |
 | `.github/` | CI on three systems, the ownership check, tagged release builds into a draft release, PR template, CODEOWNERS |
@@ -116,7 +116,7 @@ Every box of the requirements diagram is in exactly one person's file. These are
 
 ## M2: integration
 
-- [ ] Run the integration checkpoint (see the [roadmap](roadmap.md)): the full app without fakes, and extend `apps/desktop/e2e/smoke.spec.ts`.
+- [ ] Run the integration checkpoint (see the [roadmap](roadmap.md)): the full app without fakes, and extend the e2e tests. *Built: `e2e/integration.spec.ts` (in CI: real literature data, read by the other areas through the real ports) and `e2e/real.spec.ts` (opt-in: the whole literature flow and a claim check with a real key). It found that the built app could process no paper and that screening could not run on a real library (both fixed), that writing never gets passages from the real port (P3), and that the worker crashes on the first library search of a large project (open). Left: fix that crash, a real-key run that passes end to end, then tag `v0.1.0`. See [m2-checkpoint.md](m2-checkpoint.md).*
 
 ## M3: experiments (`packages/feature-experiments`)
 

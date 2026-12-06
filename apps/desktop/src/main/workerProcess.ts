@@ -39,7 +39,11 @@ export function connectWorker(
         ours.close()
         cb()
       }
-      child.once('exit', end)
+      child.once('exit', (code) => {
+        // A native crash (such as a failed allocation in ONNX Runtime) leaves no other trace.
+        if (code !== 0) console.error(`The background worker exited with code ${code}`)
+        end()
+      })
       child.once('error', (type, location) => {
         // The third argument is a report that lists environment variables, so it is not logged.
         console.error(`The background worker failed: ${type} at ${location}`)

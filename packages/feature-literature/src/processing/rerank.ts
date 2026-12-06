@@ -23,6 +23,13 @@ export interface RerankerOptions {
 }
 
 const DEFAULT_MODEL = 'Xenova/ms-marco-MiniLM-L-6-v2'
+/**
+ * Pairs scored in one model call. Each pair is padded to the longest, up to 512 tokens. In Electron,
+ * 100 long pairs in one call made ONNX Runtime ask for one huge block, and the worker crashed (M2
+ * finding 7). Measured in Electron with 100 long pairs: 8 at a time takes 5.8 s and 770 MB, the same
+ * time as 16 at a time (1.2 GB).
+ */
+export const RERANK_BATCH = 8
 const cache = new Map<string, Promise<RerankPipeline>>()
 
 type TokenizerLike = (
@@ -80,10 +87,12 @@ export function createTransformersReranker(opts: RerankerOptions): Reranker {
     async rank(query, passages) {
       if (passages.length === 0) return []
       const score = await pipelineFor(opts)
-      return score(
-        query,
-        passages.map((passage) => passage.text),
-      )
+      const scores: number[] = []
+      for (let start = 0; start < passages.length; start += RERANK_BATCH) {
+        const texts = passages.slice(start, start + RERANK_BATCH).map((passage) => passage.text)
+        scores.push(...(await score(query, texts)))
+      }
+      return scores
     },
   }
 }

@@ -2,6 +2,7 @@ import { type FeatureModule, type JobHandler, type ProgressData, sharedJob } fro
 import { fixtures } from '@libre/contracts/testing'
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import { z } from 'zod'
+import { literatureSeedJobs, literatureSeedQueries } from './literature'
 
 // The desktop app's own module, for its tests. It exercises everything a feature area can use, so
 // these tests do not depend on any area's code. Loaded with LR_TEST_MODULE=1, never in a packaged
@@ -50,8 +51,9 @@ const parent: JobHandler<null> = {
 export const testModule: FeatureModule = {
   id: 'test',
   tablePrefix: 'test_',
-  jobs: [demo, parent],
+  jobs: [demo, parent, ...literatureSeedJobs],
   queries: {
+    ...literatureSeedQueries,
     'items.list': {
       input: z.undefined(),
       run: (ctx) => ctx.db.select().from(items).all(),

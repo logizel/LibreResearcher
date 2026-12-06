@@ -1,27 +1,62 @@
 import type { Paper, Passage } from '@libre/contracts'
 
 const MAX_PASSAGES = 8
+/** Longer passages and abstracts are cut in the prompt; the passage id stays, so it can be cited. */
+const MAX_PASSAGE_CHARS = 600
+const MAX_ABSTRACT_CHARS = 1500
+/** About 6000 tokens of papers per model call, which fits small models and free tiers. */
+export const SCREENING_BATCH_CHARS = 24_000
+
+const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text)
+
+function paperBlock(paper: Paper, index: number, passages: Map<string, Passage[]>): string {
+  const listed = (passages.get(paper.id) ?? []).slice(0, MAX_PASSAGES)
+  return [
+    `Paper ${index + 1}`,
+    `id: ${paper.id}`,
+    `title: ${paper.title}`,
+    `year: ${paper.year}`,
+    `venue: ${paper.venue ?? 'unknown'}`,
+    `abstract: ${paper.abstract ? cut(paper.abstract, MAX_ABSTRACT_CHARS) : '(none)'}`,
+    'passages:',
+    ...(listed.length > 0
+      ? listed.map((passage) => `[${passage.id}] ${cut(passage.text, MAX_PASSAGE_CHARS)}`)
+      : ['(none)']),
+  ].join('\n')
+}
+
+/**
+ * Splits the papers into groups whose prompt text stays under `maxChars`, keeping their order. A
+ * group always has at least one paper.
+ */
+export function screeningBatches(
+  ranked: Paper[],
+  passages: Map<string, Passage[]>,
+  maxChars = SCREENING_BATCH_CHARS,
+): Paper[][] {
+  const batches: Paper[][] = []
+  let batch: Paper[] = []
+  let size = 0
+  for (const paper of ranked) {
+    const length = paperBlock(paper, batch.length, passages).length
+    if (batch.length > 0 && size + length > maxChars) {
+      batches.push(batch)
+      batch = []
+      size = 0
+    }
+    batch.push(paper)
+    size += length
+  }
+  if (batch.length > 0) batches.push(batch)
+  return batches
+}
 
 /**
  * The screening agent's instructions. Every paper comes with its visible passages, so the model can
  * point each evidence cell at a real passage id.
  */
 export function screeningPrompt(ranked: Paper[], passages: Map<string, Passage[]>): string {
-  const blocks = ranked.map((paper, index) => {
-    const listed = (passages.get(paper.id) ?? []).slice(0, MAX_PASSAGES)
-    return [
-      `Paper ${index + 1}`,
-      `id: ${paper.id}`,
-      `title: ${paper.title}`,
-      `year: ${paper.year}`,
-      `venue: ${paper.venue ?? 'unknown'}`,
-      `abstract: ${paper.abstract ?? '(none)'}`,
-      'passages:',
-      ...(listed.length > 0
-        ? listed.map((passage) => `[${passage.id}] ${passage.text}`)
-        : ['(none)']),
-    ].join('\n')
-  })
+  const blocks = ranked.map((paper, index) => paperBlock(paper, index, passages))
 
   return [
     'You screen papers for a literature review. Decide include or exclude for every paper.',

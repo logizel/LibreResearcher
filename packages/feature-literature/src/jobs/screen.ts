@@ -11,7 +11,7 @@ import {
 import { generateText, Output } from 'ai'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { z } from 'zod'
-import { screeningPrompt } from '../agents/screening'
+import { screeningBatches, screeningPrompt } from '../agents/screening'
 import {
   getStoredPaper,
   listDecidedPapers,
@@ -34,8 +34,10 @@ export interface ScreeningDeps {
 }
 
 interface ScreenCheckpoint {
-  draft: ScreeningOutput
+  draft?: ScreeningOutput
   approved?: boolean
+  /** Batches answered so far, while the draft is not finished. */
+  partial?: ScreeningOutput & { done: string[] }
 }
 
 function sha256(text: string): string {
@@ -81,11 +83,12 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
   return {
     type: 'literature.screen',
     input: ScreenInputSchema,
-    limits: { maxSteps: 100, maxMs: 15 * 60_000 },
+    // One step per batch of papers; a large library has many batches.
+    limits: { maxSteps: 1000, maxMs: 60 * 60_000 },
 
     async run(ctx, input) {
       const checkpoint = ctx.getCheckpoint<ScreenCheckpoint>()
-      if (checkpoint?.approved) return counts(checkpoint.draft)
+      if (checkpoint?.approved && checkpoint.draft) return counts(checkpoint.draft)
 
       const papers: StoredPaper[] = input.paperIds
         ? input.paperIds
@@ -115,19 +118,36 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
             listPassages(ctx.db, paper.id).filter((passage) => !passage.hiddenTextFlag),
           ]),
         )
-        const prompt = screeningPrompt(ranked, passages)
-        ctx.progress(`Screening ${ranked.length} papers`)
-
-        const result = await generateText({
-          model: screening.model,
-          prompt,
-          output: Output.object({ schema: ScreeningOutputSchema }),
-          abortSignal: ctx.signal,
-        })
-        if (!result.output) throw new Error('The screening model returned no answer')
-        ctx.step()
-
-        draft = clean(ctx.db, ranked, result.output)
+        // One call per batch, so no prompt grows past a model's context. Each answered batch goes
+        // into the checkpoint, so a retry goes on with the next one.
+        const partial = checkpoint?.partial ?? { done: [], decisions: [], evidence: [] }
+        const done = new Set(partial.done)
+        const prompts: string[] = []
+        const todo = ranked.filter((paper) => !done.has(paper.id))
+        for (const batch of screeningBatches(todo, passages)) {
+          const prompt = screeningPrompt(batch, passages)
+          ctx.progress(`Screening ${ranked.length} papers`, {
+            done: done.size,
+            total: ranked.length,
+          })
+          const result = await generateText({
+            model: screening.model,
+            prompt,
+            output: Output.object({ schema: ScreeningOutputSchema }),
+            abortSignal: ctx.signal,
+          })
+          if (!result.output) throw new Error('The screening model returned no answer')
+          ctx.step()
+          const cleaned = clean(ctx.db, batch, result.output)
+          partial.decisions.push(...cleaned.decisions)
+          partial.evidence.push(...cleaned.evidence)
+          for (const paper of batch) done.add(paper.id)
+          partial.done = [...done]
+          prompts.push(prompt)
+          ctx.checkpoint({ partial })
+        }
+        const prompt = prompts.join('\n')
+        draft = { decisions: partial.decisions, evidence: partial.evidence }
         saveScreeningDecisions(ctx.db, draft.decisions)
         saveEvidence(
           ctx.db,
