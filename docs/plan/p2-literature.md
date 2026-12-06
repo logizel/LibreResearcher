@@ -148,7 +148,7 @@ Your packages and fakes are ready. Build in this order: sources, processing, lib
 
 ## M2: make your ports real
 
-- [x] Replace the fakes for `passages`, `papers`, `evidence`, `search` and `embed` with your tables, in `literatureModule.providePorts`.
+- [ ] Replace the fakes for `passages`, `papers`, `evidence`, `search` and `embed` with your tables, in `literatureModule.providePorts`.
 - [ ] Integration checkpoint: P3's writing area runs against your real data.
 
 ## M3 and M4
