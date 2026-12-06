@@ -75,6 +75,12 @@ test('demo job runs through approval and audit', async () => {
   await expect(page).toHaveTitle(/LibreResearcher/)
   await nav('/jobs').click()
   await startJob('test.demo', { label: 'demo' })
+  // While it waits, the job shows what it works on now.
+  const now = page.getByRole('article', { name: 'test.demo' }).getByRole('status', {
+    name: 'Progress now',
+  })
+  await expect(now.getByText('arXiv')).toBeVisible()
+  await expect(now.getByText('1 of 2')).toBeVisible()
   await nav('/approvals').click()
   await page.getByRole('button', { name: 'Approve', exact: true }).click()
   await expect(page.getByText('Nothing is waiting for you.')).toBeVisible()
