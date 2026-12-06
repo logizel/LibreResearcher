@@ -174,7 +174,11 @@ describe('worker session', () => {
     expect(approvalEvents.map((e) => e.channel)).toEqual(['approvals:created', 'approvals:updated'])
     expect(events).toContainEqual({
       channel: 'jobs:progress',
-      payload: { jobId: job.id, message: 'starting' },
+      payload: {
+        jobId: job.id,
+        message: 'starting',
+        data: { source: 'arxiv', paper: { title: 'a' }, done: 1, total: 2 },
+      },
     })
   })
 
