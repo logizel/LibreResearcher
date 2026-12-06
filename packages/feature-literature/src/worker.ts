@@ -19,14 +19,12 @@ export function createLiteratureModule(deps: LiteratureModuleDeps = {}): Feature
     id: 'literature',
     tablePrefix: 'lit_',
     jobs: [planJob, createResearchJob(deps.research), createProcessJob(deps.process)],
-    // TODO(P2): replace the remaining fakes as their chunks land.
+    // TODO(P2): replace the evidence fake when Chunk C lands.
     providePorts: (ctx) => {
       const fake = createFakePorts()
       return {
         ...createPorts(ctx),
-        passages: fake.passages,
         evidence: fake.evidence,
-        embed: fake.embed,
       }
     },
   }
