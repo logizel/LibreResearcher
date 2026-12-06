@@ -1,7 +1,8 @@
-import type { PaperId } from '@libre/contracts'
+import type { PaperId, PassageId } from '@libre/contracts'
 import { describe, expect, it } from 'vitest'
 import { savePapers, setPaperIncluded } from '../src/db/papers'
 import { replacePassages } from '../src/db/passages'
+import { saveEvidence } from '../src/db/screening'
 import { createPorts } from '../src/ports'
 import type { SourcePaper } from '../src/sources/types'
 import { setup } from './setup'
@@ -76,5 +77,35 @@ describe('literature ports', () => {
     expect(vectors).toHaveLength(1)
     expect(vectors?.[0]).toBeInstanceOf(Float32Array)
     expect(vectors?.[0]).toHaveLength(384)
+  })
+
+  it('serves only confirmed evidence cells through the port', async () => {
+    const { project, context } = setup()
+    const [paper] = savePapers({ db: project.db }, [
+      { doi: '10.1/a', title: 'A', year: 2024, authors: [], sources: ['crossref'] },
+    ])
+    const passageId = 'pas_00000000-0000-4000-8000-000000000001' as PassageId
+    saveEvidence(project.db, [
+      {
+        paperId: paper.id,
+        column: 'method',
+        value: 'GNN',
+        passageId,
+        confirmed: true,
+      },
+      {
+        paperId: paper.id,
+        column: 'dataset',
+        value: 'Cora',
+        passageId,
+        confirmed: false,
+      },
+    ])
+
+    const ports = createPorts(context)
+
+    expect(await ports.evidence?.getConfirmedTable()).toEqual([
+      { paperId: paper.id, column: 'method', value: 'GNN', passageId, confirmed: true },
+    ])
   })
 })

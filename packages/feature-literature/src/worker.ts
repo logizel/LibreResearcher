@@ -1,5 +1,4 @@
 import type { FeatureModule } from '@libre/contracts'
-import { createFakePorts } from '@libre/contracts/testing'
 import { planJob } from './jobs/plan'
 import { createProcessJob, type ProcessDeps } from './jobs/process'
 import { createResearchJob, type ResearchDeps } from './jobs/research'
@@ -27,14 +26,7 @@ export function createLiteratureModule(deps: LiteratureModuleDeps = {}): Feature
       createProcessJob(deps.process),
       createScreenJob(deps.screening),
     ],
-    // TODO(P2): replace the evidence fake when Chunk C lands.
-    providePorts: (ctx) => {
-      const fake = createFakePorts()
-      return {
-        ...createPorts(ctx),
-        evidence: fake.evidence,
-      }
-    },
+    providePorts: (ctx) => createPorts(ctx),
   }
 }
 
