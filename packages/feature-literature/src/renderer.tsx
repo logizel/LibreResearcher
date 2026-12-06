@@ -1,4 +1,5 @@
 import type { FeatureUI } from '@libre/contracts'
+import { Evidence } from './screens/Evidence'
 import { Home } from './screens/Home'
 import { Papers } from './screens/Papers'
 import { Screening } from './screens/Screening'
@@ -13,5 +14,6 @@ export const literatureUI: FeatureUI = {
     { path: '/literature', Component: Home },
     { path: '/literature/papers', Component: Papers },
     { path: '/literature/screening', Component: Screening },
+    { path: '/literature/evidence', Component: Evidence },
   ],
 }
