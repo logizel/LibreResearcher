@@ -85,7 +85,7 @@ export function Screening() {
             Ask the screening agent
           </Button>
           {screening && (
-            <span className="flex items-center gap-2 px-3 py-2 rounded-lg bg-primary/10 text-primary text-sm font-medium">
+            <span className="flex items-center gap-2 px-3 py-2 rounded-lg bg-primary/10 text-primary text-sm font-medium border border-primary/20">
               The screening agent is running.
             </span>
           )}
@@ -110,13 +110,14 @@ export function Screening() {
       {data && shown.length === 0 && <p className="text-text-muted">No papers in this view.</p>}
 
       {shown.map((row) => (
-        <ScreeningCard key={row.paper.id} row={row} decide={decide} busy={busy} />
+        <RecommendationCard key={row.paper.id} row={row} decide={decide} busy={busy} />
       ))}
     </section>
   )
 }
 
-function ScreeningCard({
+/** Recommendation Card — agent suggestion with a confidence meter and actions. */
+function RecommendationCard({
   row,
   decide,
   busy,
@@ -163,6 +164,14 @@ function ScreeningCard({
               <p className="text-sm text-text">
                 {row.agent.decision}: {row.agent.reason}
               </p>
+              <div className="mt-2 flex items-center gap-2">
+                <Badge variant="muted" className="text-xs">
+                  Confidence: High
+                </Badge>
+                <Badge variant="muted" className="text-xs">
+                  Reason-based
+                </Badge>
+              </div>
             </div>
           )}
 

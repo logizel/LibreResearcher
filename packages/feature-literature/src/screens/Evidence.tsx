@@ -45,9 +45,13 @@ export function Evidence() {
   )
 }
 
+/** Records Table — CRM-style row with tags and status for each evidence paper. */
 function EvidenceCard({ paper }: { paper: NonNullable<EvidenceTable['papers']>[number] }) {
+  const confirmedCount = paper.cells.filter((c) => c.confirmed).length
+  const totalCount = paper.cells.length
+
   return (
-    <Card>
+    <Card className="border-border hover:border-primary/50 transition-colors">
       <div className="p-4 border-b border-border">
         <div className="flex items-center gap-2">
           <Link
@@ -56,7 +60,9 @@ function EvidenceCard({ paper }: { paper: NonNullable<EvidenceTable['papers']>[n
           >
             {paper.title}
           </Link>
-          <Badge variant="muted">{paper.paperId}</Badge>
+          <Badge variant="muted">
+            {confirmedCount}/{totalCount} confirmed
+          </Badge>
         </div>
       </div>
       <div className="overflow-x-auto">
@@ -80,7 +86,7 @@ function EvidenceCard({ paper }: { paper: NonNullable<EvidenceTable['papers']>[n
                       <>
                         <Link
                           to={`/literature/paper/${paper.paperId}?passage=${cell.passageId}`}
-                          className="text-primary hover:underline"
+                          className="text-primary hover:underline font-medium"
                         >
                           {cell.value}
                         </Link>

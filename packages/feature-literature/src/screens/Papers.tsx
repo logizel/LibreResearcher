@@ -39,6 +39,18 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+/** Filter chips — status chips that reorganize live data (Beautiful UI Filter Table pattern). */
+type PaperFilter = 'all' | 'undecided' | 'included' | 'excluded'
+
+const FILTERS: PaperFilter[] = ['all', 'undecided', 'included', 'excluded']
+
+const FILTER_LABELS: Record<PaperFilter, string> = {
+  all: 'All',
+  undecided: 'Undecided',
+  included: 'Included',
+  excluded: 'Excluded',
+}
+
 /** The paper list. Shows sources, PDF state, and decisions. Starts jobs. */
 export function Papers() {
   const { data, error, loading } = useFeatureCall<PaperListAnswer>(
@@ -49,6 +61,7 @@ export function Papers() {
   )
   const jobs = useJobs()
   const progress = useLiteratureProgress()
+  const [filter, setFilter] = useState<PaperFilter>('all')
   const [actionError, setActionError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -95,6 +108,13 @@ export function Papers() {
 
   const decide = (paperId: string, decision: 'include' | 'exclude') =>
     run(() => featureCall('literature', 'papers.decide', { paperId, decision }))
+
+  const shown = papers.filter((row) => {
+    if (filter === 'undecided') return row.included === null
+    if (filter === 'included') return row.included === true
+    if (filter === 'excluded') return row.included === false
+    return true
+  })
 
   return (
     <section className="space-y-6">
@@ -192,13 +212,25 @@ export function Papers() {
         </Card>
       )}
 
-      {data && data.papers.length > 0 && (
-        <div className="space-y-3">
-          {data.papers.map((row) => (
-            <PaperRow key={row.paper.id} row={row} decide={decide} busy={busy} />
-          ))}
-        </div>
-      )}
+      <div className="flex flex-wrap gap-2 mb-4">
+        {FILTERS.map((name) => (
+          <Button
+            key={name}
+            variant={filter === name ? 'primary' : 'default'}
+            onClick={() => setFilter(name)}
+          >
+            {FILTER_LABELS[name]}
+          </Button>
+        ))}
+      </div>
+
+      {shown.length === 0 && data && <p className="text-text-muted">No papers in this view.</p>}
+
+      <div className="space-y-3">
+        {shown.map((row) => (
+          <PaperRow key={row.paper.id} row={row} decide={decide} busy={busy} />
+        ))}
+      </div>
     </section>
   )
 }

@@ -1,3 +1,4 @@
+import { Card } from '@libre/ui'
 import { Link } from 'react-router'
 
 /** Landing page for the literature area. */
@@ -10,19 +11,19 @@ export function Home() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <CardLink
+        <ScreenCard
           to="/literature/papers"
           label="Papers"
           description="Search progress, PDFs, and include/exclude decisions."
           icon="📄"
         />
-        <CardLink
+        <ScreenCard
           to="/literature/screening"
           label="Screening"
           description="Agent suggestions with reasons. You decide."
           icon="🔍"
         />
-        <CardLink
+        <ScreenCard
           to="/literature/evidence"
           label="Evidence"
           description="Method, dataset, metric, result — each linked to its passage."
@@ -33,7 +34,7 @@ export function Home() {
   )
 }
 
-function CardLink({
+function ScreenCard({
   to,
   label,
   description,
@@ -46,13 +47,15 @@ function CardLink({
 }) {
   return (
     <Link to={to} aria-label={label} className="block group">
-      <div className="rounded-xl border border-border bg-surface p-5 hover:bg-hover hover:border-primary transition-colors">
-        <div className="text-2xl mb-3" aria-hidden="true">
-          {icon}
+      <Card className="hover:border-primary/50 transition-colors">
+        <div className="p-5">
+          <div className="text-2xl mb-3" aria-hidden="true">
+            {icon}
+          </div>
+          <h3 className="font-semibold text-text">{label}</h3>
+          <p className="text-sm text-text-muted">{description}</p>
         </div>
-        <h3 className="font-semibold text-text">{label}</h3>
-        <p className="text-sm text-text-muted">{description}</p>
-      </div>
+      </Card>
     </Link>
   )
 }
