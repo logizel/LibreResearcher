@@ -35,7 +35,7 @@ const count = (project: ReturnType<typeof setup>['project'], table: string) =>
 describe('literature.screen', () => {
   it('suggests decisions and evidence, waits, then applies the approved answer', async () => {
     const script: string[] = []
-    const { project, runner } = setup({ module: literature(), fakeScript: script })
+    const { project, runner, events } = setup({ module: literature(), fakeScript: script })
     const [a, b] = savePapers({ db: project.db }, [
       source('10.1/a', 'Graph methods'),
       source('10.1/b', 'Protein methods'),
@@ -117,6 +117,9 @@ describe('literature.screen', () => {
     await runner.tick()
     expect(count(project, 'lit_screening')).toBe(4)
     expect(count(project, 'lit_evidence')).toBe(1)
+    expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'screening' })
+    expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'papers' })
+    expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'evidence' })
   })
 
   it('fails on an edited answer with the wrong shape and applies nothing', async () => {

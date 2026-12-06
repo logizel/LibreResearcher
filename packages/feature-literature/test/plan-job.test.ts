@@ -19,7 +19,7 @@ const input = { topic: 'graphs', venue: 'Conf', yearFrom: 2020, yearTo: 2024 }
 
 describe('literature.plan', () => {
   it('generates once, waits for approval, then starts one research job per sub-question', async () => {
-    const { project, runner } = setup({
+    const { project, runner, events } = setup({
       module: createLiteratureModule({ research: { clients: [] } }),
       fakeScript: [JSON.stringify(plan)],
     })
@@ -43,6 +43,7 @@ describe('literature.plan', () => {
         .prepare('select approved from lit_plans where job_id = ?')
         .get(runner.list().find((j) => j.type === 'literature.plan')?.id),
     ).toEqual({ approved: 1 })
+    expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'plan' })
   })
 
   it('rejects an invalid edited plan and starts nothing', async () => {

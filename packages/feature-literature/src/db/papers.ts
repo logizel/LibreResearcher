@@ -58,9 +58,9 @@ export function mergeSourcePapers(papers: SourcePaper[]): SourcePaper[] {
   return [...groups.values()]
 }
 
-type PaperRow = typeof lit_Papers.$inferSelect
+export type PaperRow = typeof lit_Papers.$inferSelect
 
-function toPaper(row: PaperRow): Paper {
+export function paperFromRow(row: PaperRow): Paper {
   return {
     id: row.id,
     doi: row.doi ?? undefined,
@@ -77,7 +77,7 @@ function toPaper(row: PaperRow): Paper {
 }
 
 function fromRow(row: PaperRow): SourcePaper {
-  return { ...toPaper(row), sourceIds: row.sourceIds }
+  return { ...paperFromRow(row), sourceIds: row.sourceIds }
 }
 
 function fromSource(id: PaperId, paper: SourcePaper): Paper {
@@ -169,7 +169,7 @@ export function savePapers(
       .run()
 
     const row = ctx.db.select().from(lit_Papers).where(eq(lit_Papers.dedupKey, key)).get()
-    if (row) saved.push(toPaper(row))
+    if (row) saved.push(paperFromRow(row))
   }
 
   return saved
@@ -177,7 +177,7 @@ export function savePapers(
 
 export function getStoredPaper(db: BetterSQLite3Database, id: PaperId): StoredPaper | null {
   const row = db.select().from(lit_Papers).where(eq(lit_Papers.id, id)).get()
-  return row ? { ...toPaper(row), sourceIds: row.sourceIds, ...pdfOf(row) } : null
+  return row ? { ...paperFromRow(row), sourceIds: row.sourceIds, ...pdfOf(row) } : null
 }
 
 function pdfOf(row: PaperRow): Pick<StoredPaper, 'pdfPath' | 'pdfStatus'> {
@@ -193,13 +193,13 @@ export function listPapersToProcess(db: BetterSQLite3Database, limit: number): S
     .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
     .limit(limit)
     .all()
-    .map((row) => ({ ...toPaper(row), sourceIds: row.sourceIds, ...pdfOf(row) }))
+    .map((row) => ({ ...paperFromRow(row), sourceIds: row.sourceIds, ...pdfOf(row) }))
 }
 
 /** A paper without the per-source ids, for other areas. */
 export function getPaper(db: BetterSQLite3Database, id: PaperId): Paper | null {
   const row = db.select().from(lit_Papers).where(eq(lit_Papers.id, id)).get()
-  return row ? toPaper(row) : null
+  return row ? paperFromRow(row) : null
 }
 
 export function listStoredPapers(
@@ -214,7 +214,7 @@ export function listStoredPapers(
           .where(eq(lit_Papers.included, filter.included))
           .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
           .all()
-  return rows.map(toPaper)
+  return rows.map(paperFromRow)
 }
 
 export function setPaperIncluded(db: BetterSQLite3Database, id: PaperId, included: boolean): void {
@@ -229,7 +229,7 @@ export function listUndecidedPapers(db: BetterSQLite3Database): Paper[] {
     .where(isNull(lit_Papers.included))
     .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
     .all()
-    .map(toPaper)
+    .map(paperFromRow)
 }
 
 /** Papers the researcher already decided, with the choice, for the ranker. */
@@ -242,7 +242,7 @@ export function listDecidedPapers(
     .where(isNotNull(lit_Papers.included))
     .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
     .all()
-    .map((row) => ({ paper: toPaper(row), included: row.included === true }))
+    .map((row) => ({ paper: paperFromRow(row), included: row.included === true }))
 }
 
 export function saveCitations(db: BetterSQLite3Database, citations: Citation[]): void {

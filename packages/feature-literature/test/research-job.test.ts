@@ -39,7 +39,7 @@ const reference: SourcePaper = {
 describe('literature.research', () => {
   it('searches with the approved years, chases citations, and is safe to re-run', async () => {
     const requests: { yearFrom?: number; yearTo?: number }[] = []
-    const { project, runner } = setup({
+    const { project, runner, events } = setup({
       module: createLiteratureModule({
         research: {
           clients: [
@@ -84,5 +84,6 @@ describe('literature.research', () => {
     expect(project.sqlite.prepare('select count(*) c from lit_papers').get()).toEqual({ c: 3 })
     expect(project.sqlite.prepare('select count(*) c from lit_citations').get()).toEqual({ c: 1 })
     expect(project.sqlite.prepare('select count(*) c from lit_search_log').get()).toEqual({ c: 1 })
+    expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'papers' })
   })
 })

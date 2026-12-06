@@ -38,7 +38,7 @@ const count = (project: ReturnType<typeof setup>['project'], table: string) =>
 
 describe('literature.process', () => {
   it('turns papers into passages, then does nothing on a re-run', async () => {
-    const { project, runner } = setup({
+    const { project, runner, events } = setup({
       module: createLiteratureModule({
         process: {
           download,
@@ -68,6 +68,7 @@ describe('literature.process', () => {
       { pdf_status: 'ok' },
       { pdf_status: 'ok' },
     ])
+    expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'papers' })
 
     project.sqlite.prepare("update core_jobs set status = 'queued' where id = ?").run(job?.id)
     await runner.tick()

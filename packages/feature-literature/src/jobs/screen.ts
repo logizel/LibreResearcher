@@ -133,6 +133,7 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
           ctx.db,
           draft.evidence.map((cell) => ({ ...cell, confirmed: false })),
         )
+        ctx.dataChanged('screening')
         ctx.audit({
           actor: 'agent',
           action: 'screening.generated',
@@ -175,6 +176,8 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
         ctx.db,
         final.evidence.map((cell) => ({ ...cell, confirmed: true })),
       )
+      ctx.dataChanged('papers')
+      ctx.dataChanged('evidence')
       ctx.audit({
         actor: 'researcher',
         action: 'screening.approved',

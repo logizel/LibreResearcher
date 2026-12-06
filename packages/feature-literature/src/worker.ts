@@ -4,6 +4,7 @@ import { createProcessJob, type ProcessDeps } from './jobs/process'
 import { createResearchJob, type ResearchDeps } from './jobs/research'
 import { createScreenJob, type ScreeningDeps } from './jobs/screen'
 import { createPorts } from './ports'
+import { literatureQueries } from './queries'
 
 // Worker entry: runs in the background Node process. May use `@libre/core` and the database.
 
@@ -26,6 +27,7 @@ export function createLiteratureModule(deps: LiteratureModuleDeps = {}): Feature
       createProcessJob(deps.process),
       createScreenJob(deps.screening),
     ],
+    queries: literatureQueries,
     providePorts: (ctx) => createPorts(ctx),
   }
 }

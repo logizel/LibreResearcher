@@ -115,6 +115,7 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
         ctx.step()
       }
 
+      ctx.dataChanged('papers')
       ctx.audit({
         actor: 'system',
         action: 'process.done',

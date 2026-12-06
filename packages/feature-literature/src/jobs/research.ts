@@ -80,6 +80,7 @@ export function createResearchJob(deps: ResearchDeps = {}): JobHandler<ResearchI
         ctx.step()
       }
 
+      ctx.dataChanged('papers')
       ctx.audit({
         actor: 'system',
         action: 'research.done',

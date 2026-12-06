@@ -52,6 +52,7 @@ export const planJob: JobHandler<PlannerInput> = {
       ctx.step()
 
       savePlan(ctx.db, { jobId: ctx.jobId, input, output: draft, approved: false })
+      ctx.dataChanged('plan')
       ctx.audit({
         actor: 'agent',
         action: 'plan.generated',
@@ -65,6 +66,7 @@ export const planJob: JobHandler<PlannerInput> = {
     const outcome = ctx.approval<PlannerOutput>('plan', 'plan', draft)
     if (outcome.status === 'rejected') {
       savePlan(ctx.db, { jobId: ctx.jobId, input, output: draft, approved: false })
+      ctx.dataChanged('plan')
       ctx.audit({
         actor: 'researcher',
         action: 'plan.rejected',
@@ -85,6 +87,7 @@ export const planJob: JobHandler<PlannerInput> = {
     }
 
     savePlan(ctx.db, { jobId: ctx.jobId, input, output: final, approved: true })
+    ctx.dataChanged('plan')
     ctx.audit({
       actor: 'researcher',
       action: 'plan.approved',
