@@ -67,7 +67,7 @@ describe('installing Docker Desktop', () => {
     const order = calls.map((c) => c.file.split('/').pop())
     expect(order.indexOf('codesign')).toBeLessThan(order.indexOf('osascript'))
     const osascript = calls.find((c) => c.file.endsWith('osascript'))
-    expect(osascript?.args.at(-2)).toMatch(/Docker\.app\/Contents\/MacOS\/install$/)
+    expect(osascript?.args.at(-2)).toMatch(/Docker\.app[/\\]Contents[/\\]MacOS[/\\]install$/)
   })
 
   it('on macOS, refuses an app signed by someone else', async () => {
