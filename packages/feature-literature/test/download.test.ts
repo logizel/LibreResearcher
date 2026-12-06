@@ -19,7 +19,7 @@ describe('downloadPdf', () => {
       paper,
     )
     expect(fetch.mock.calls[0][0]).toContain('arxiv.org/pdf/2401.00001')
-    expect(result.path).toBe(`pdfs/${paper.id}.pdf`)
+    expect(result.path).toBe(path.join('pdfs', `${paper.id}.pdf`))
     expect(
       project.sqlite.prepare('select pdf_status from lit_papers where id = ?').get(paper.id),
     ).toEqual({ pdf_status: 'ok' })
@@ -90,7 +90,7 @@ describe('downloadPdf', () => {
       { db: project.db, projectDir: project.dir, secret: () => null, settings: {}, fetch },
       paper,
     )
-    expect(result.path).toBe(`pdfs/${paper.id}.pdf`)
+    expect(result.path).toBe(path.join('pdfs', `${paper.id}.pdf`))
     expect(fetch).not.toHaveBeenCalled()
   })
 })
