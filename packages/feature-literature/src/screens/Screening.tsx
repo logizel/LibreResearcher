@@ -1,4 +1,4 @@
-import { Button, featureCall, invoke, useFeatureCall, useJobs } from '@libre/ui'
+import { Alert, Badge, Button, Card, featureCall, invoke, useFeatureCall, useJobs } from '@libre/ui'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type { PaperListAnswer, PaperListRow } from '../types'
@@ -17,10 +17,16 @@ function matches(row: PaperListRow, filter: Filter): boolean {
   return true
 }
 
-/**
- * The screening view. It shows the agent's suggestion with its reason next to each paper, and lets
- * the researcher include or exclude the paper. The agent runs as a job and asks for one approval.
- */
+const FILTERS: Filter[] = ['all', 'undecided', 'included', 'excluded']
+
+const FILTER_LABELS: Record<Filter, string> = {
+  all: 'All',
+  undecided: 'Undecided',
+  included: 'Included',
+  excluded: 'Excluded',
+}
+
+/** The screening view. Shows agent suggestions with reasons; you decide include/exclude. */
 export function Screening() {
   const { data, error, loading } = useFeatureCall<PaperListAnswer>(
     'literature',
@@ -60,68 +66,138 @@ export function Screening() {
   const shown = data?.papers.filter((row) => matches(row, filter)) ?? []
 
   return (
-    <section className="lit-screening">
-      <h1>Screening</h1>
-      {(error ?? actionError) && <p role="alert">{error ?? actionError}</p>}
+    <section className="space-y-6">
+      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-text">Screening</h1>
+          <p className="text-text-muted">
+            Review agent suggestions and decide which papers to include.
+          </p>
+        </div>
 
-      <div className="lit-actions">
-        <Button disabled={busy || screening} onClick={askAgent}>
-          Ask the screening agent
-        </Button>
-        {screening && <span className="lit-running">The screening agent is running.</span>}
+        <div className="flex items-end gap-2">
+          <Button
+            disabled={busy || screening}
+            variant="primary"
+            onClick={askAgent}
+            className="flex items-center gap-2"
+          >
+            Ask the screening agent
+          </Button>
+          {screening && (
+            <span className="flex items-center gap-2 px-3 py-2 rounded-lg bg-primary/10 text-primary text-sm font-medium">
+              The screening agent is running.
+            </span>
+          )}
+        </div>
       </div>
 
-      <div className="lit-filters">
-        {(
-          [
-            ['all', 'All'],
-            ['undecided', 'Undecided'],
-            ['included', 'Included'],
-            ['excluded', 'Excluded'],
-          ] as const
-        ).map(([name, label]) => (
+      {(error ?? actionError) && <Alert variant="error">{error ?? actionError}</Alert>}
+
+      <div className="flex flex-wrap gap-2">
+        {FILTERS.map((name) => (
           <Button
             key={name}
             variant={filter === name ? 'primary' : 'default'}
             onClick={() => setFilter(name)}
           >
-            {label}
+            {FILTER_LABELS[name]}
           </Button>
         ))}
       </div>
 
-      {!data && <p>{loading ? 'Loading…' : 'No papers yet.'}</p>}
-      {data && shown.length === 0 && <p>No papers in this view.</p>}
+      {!data && <p className="text-text-muted">{loading ? 'Loading…' : 'No papers yet.'}</p>}
+      {data && shown.length === 0 && <p className="text-text-muted">No papers in this view.</p>}
 
       {shown.map((row) => (
-        <article key={row.paper.id} className="lit-screening-card">
-          <header>
-            <Link to={`/literature/paper/${row.paper.id}`}>{row.paper.title}</Link>
-            <span className="lit-paper__meta">{row.paper.year}</span>
-            <span className="lit-paper__state">
-              {row.included === null ? 'undecided' : row.included ? 'included' : 'excluded'}
-            </span>
-          </header>
-          {row.agent && (
-            <p className="lit-suggestion">
-              Agent suggests {row.agent.decision}: {row.agent.reason}
-            </p>
-          )}
-          {row.researcher && (
-            <p className="lit-researcher">
-              You chose {row.researcher.decision}: {row.researcher.reason}
-            </p>
-          )}
-          <div className="lit-paper__actions">
-            <Button disabled={busy} onClick={() => decide(row.paper.id, 'include')}>
-              Include {row.paper.title}
-            </Button>
-            <Button disabled={busy} onClick={() => decide(row.paper.id, 'exclude')}>
-              Exclude {row.paper.title}
-            </Button>
-          </div>
-        </article>
+        <ScreeningCard key={row.paper.id} row={row} decide={decide} busy={busy} />
       ))}
     </section>
+  )
+}
+
+function ScreeningCard({
+  row,
+  decide,
+  busy,
+}: {
+  row: NonNullable<PaperListAnswer['papers']>[number]
+  decide: (id: string, decision: 'include' | 'exclude') => void
+  busy: boolean
+}) {
+  const stateColor =
+    row.included === null
+      ? 'bg-surface border-border text-text-muted'
+      : row.included
+        ? 'bg-green/10 border-green/20 text-green'
+        : 'bg-danger/10 border-danger/20 text-danger'
+
+  return (
+    <Card className="border-border hover:border-primary/50 transition-colors">
+      <div className="p-4">
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2">
+              <Link
+                to={`/literature/paper/${row.paper.id}`}
+                className="font-semibold text-text hover:text-primary transition-colors"
+              >
+                {row.paper.title}
+              </Link>
+              <Badge className={stateColor}>
+                {row.included === null ? 'Undecided' : row.included ? 'Included' : 'Excluded'}
+              </Badge>
+            </div>
+            <div className="flex items-center gap-2 text-xs text-text-muted">
+              <span>{row.paper.year}</span>
+              {row.paper.venue && <span>· {row.paper.venue}</span>}
+            </div>
+          </div>
+
+          {row.agent && (
+            <div className="rounded-lg border border-border bg-surface p-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-primary mb-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-primary" />
+                Agent suggests
+              </div>
+              <p className="text-sm text-text">
+                {row.agent.decision}: {row.agent.reason}
+              </p>
+            </div>
+          )}
+
+          {row.researcher && (
+            <div className="rounded-lg border border-border bg-surface p-3">
+              <div className="flex items-center gap-1.5 text-xs font-medium text-text-muted mb-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-border" />
+                You chose
+              </div>
+              <p className="text-sm text-text">
+                {row.researcher.decision}: {row.researcher.reason}
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button
+            disabled={busy}
+            size="sm"
+            variant={row.included === true ? 'primary' : 'default'}
+            onClick={() => decide(row.paper.id, 'include')}
+          >
+            Include {row.paper.title}
+          </Button>
+          <Button
+            disabled={busy}
+            size="sm"
+            variant={row.included === false ? 'danger' : 'default'}
+            onClick={() => decide(row.paper.id, 'exclude')}
+          >
+            Exclude {row.paper.title}
+          </Button>
+        </div>
+      </div>
+    </Card>
   )
 }

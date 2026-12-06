@@ -1,5 +1,5 @@
 import type { EvidenceCell } from '@libre/contracts'
-import { useFeatureCall } from '@libre/ui'
+import { Badge, Card, useFeatureCall } from '@libre/ui'
 import { Link } from 'react-router'
 import type { EvidenceTable } from '../types'
 
@@ -14,10 +14,7 @@ function cellFor(cells: EvidenceCell[], column: EvidenceCell['column']): Evidenc
   return cells.find((cell) => cell.column === column)
 }
 
-/**
- * The evidence table. Each cell links to the exact passage that supports it, so the researcher can
- * check it in the PDF. A cell the researcher has not confirmed yet is marked `suggested`.
- */
+/** The evidence table. Each cell links to its passage in the PDF. */
 export function Evidence() {
   const { data, error, loading } = useFeatureCall<EvidenceTable>(
     'literature',
@@ -27,51 +24,82 @@ export function Evidence() {
   )
 
   return (
-    <section className="lit-evidence-screen">
-      <h1>Evidence</h1>
-      {error && <p role="alert">{error}</p>}
-      {!data && <p>{loading ? 'Loading…' : 'No evidence yet.'}</p>}
-      {data && data.papers.length === 0 && <p>No included papers yet. Screen papers first.</p>}
+    <section className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold text-text">Evidence</h1>
+        <p className="text-text-muted">
+          Method, dataset, metric, result — each cell links to its passage.
+        </p>
+      </div>
+
+      {error && <div className="text-danger">{error}</div>}
+      {!data && <p className="text-text-muted">{loading ? 'Loading…' : 'No evidence yet.'}</p>}
+      {data && data.papers.length === 0 && (
+        <p className="text-text-muted">No included papers yet. Screen papers first.</p>
+      )}
 
       {data?.papers.map((paper) => (
-        <article key={paper.paperId} className="lit-evidence">
-          <h2>
-            <Link to={`/literature/paper/${paper.paperId}`}>{paper.title}</Link>
-          </h2>
-          <table>
-            <thead>
-              <tr>
-                {COLUMNS.map(([column, label]) => (
-                  <th key={column}>{label}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                {COLUMNS.map(([column]) => {
-                  const cell = cellFor(paper.cells, column)
-                  return (
-                    <td key={column}>
-                      {cell ? (
-                        <>
-                          <Link to={`/literature/paper/${paper.paperId}?passage=${cell.passageId}`}>
-                            {cell.value}
-                          </Link>
-                          {!cell.confirmed && (
-                            <span className="lit-evidence-suggested">suggested</span>
-                          )}
-                        </>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                  )
-                })}
-              </tr>
-            </tbody>
-          </table>
-        </article>
+        <EvidenceCard key={paper.paperId} paper={paper} />
       ))}
     </section>
+  )
+}
+
+function EvidenceCard({ paper }: { paper: NonNullable<EvidenceTable['papers']>[number] }) {
+  return (
+    <Card>
+      <div className="p-4 border-b border-border">
+        <div className="flex items-center gap-2">
+          <Link
+            to={`/literature/paper/${paper.paperId}`}
+            className="font-semibold text-text hover:text-primary transition-colors"
+          >
+            {paper.title}
+          </Link>
+          <Badge variant="muted">{paper.paperId}</Badge>
+        </div>
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full text-sm border-collapse">
+          <thead>
+            <tr className="text-text-muted border-b border-border">
+              {COLUMNS.map(([column, label]) => (
+                <th key={column} className="text-left pb-3">
+                  {label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="border-b border-border last:border-0">
+              {COLUMNS.map(([column]) => {
+                const cell = cellFor(paper.cells, column)
+                return (
+                  <td key={column} className="py-3">
+                    {cell ? (
+                      <>
+                        <Link
+                          to={`/literature/paper/${paper.paperId}?passage=${cell.passageId}`}
+                          className="text-primary hover:underline"
+                        >
+                          {cell.value}
+                        </Link>
+                        {!cell.confirmed && (
+                          <Badge variant="warning" className="ml-2">
+                            suggested
+                          </Badge>
+                        )}
+                      </>
+                    ) : (
+                      <span className="text-text-muted">—</span>
+                    )}
+                  </td>
+                )
+              })}
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </Card>
   )
 }

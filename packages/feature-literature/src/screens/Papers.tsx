@@ -1,4 +1,16 @@
-import { Button, featureCall, invoke, useFeatureCall, useJobs } from '@libre/ui'
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardBody,
+  CardHeader,
+  featureCall,
+  invoke,
+  ProgressLog,
+  useFeatureCall,
+  useJobs,
+} from '@libre/ui'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import type { PaperListAnswer } from '../types'
@@ -10,27 +22,24 @@ interface ProgressLine {
   message: string
 }
 
-function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
-}
-
 /** Live progress messages of the literature jobs, newest last. */
 function useLiteratureProgress(): ProgressLine[] {
   const [lines, setLines] = useState<ProgressLine[]>([])
   useEffect(
     () =>
       window.libre.on('jobs:progress', ({ jobId, message }) =>
-        setLines((old) => [...old.slice(-9), { jobId, message }]),
+        setLines((old) => [...old.slice(-12), { jobId, message }]),
       ),
     [],
   )
   return lines
 }
 
-/**
- * The paper list. It shows what each source found, the state of each paper's PDF, and the
- * researcher's decision. Buttons start the plan, the PDF processing and the screening job.
- */
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+/** The paper list. Shows sources, PDF state, and decisions. Starts jobs. */
 export function Papers() {
   const { data, error, loading } = useFeatureCall<PaperListAnswer>(
     'literature',
@@ -47,6 +56,14 @@ export function Papers() {
     (job) => job.type.startsWith('literature.') && !FINISHED.has(job.status),
   )
 
+  const papers = data?.papers ?? []
+  const stats = {
+    total: papers.length,
+    included: papers.filter((r) => r.included === true).length,
+    excluded: papers.filter((r) => r.included === false).length,
+    pdfOk: papers.filter((r) => r.pdfStatus === 'ok').length,
+  }
+
   async function run(action: () => Promise<unknown>): Promise<void> {
     setActionError(null)
     setBusy(true)
@@ -62,107 +79,228 @@ export function Papers() {
   const enqueue = (type: string, input: unknown) =>
     run(() => invoke('jobs:enqueue', { module: 'literature', type, input }))
 
-  const planSearch = () =>
-    run(async () => {
-      const project = await invoke('project:current')
-      if (!project) throw new Error('Open a project first.')
-      await invoke('jobs:enqueue', {
-        module: 'literature',
-        type: 'literature.plan',
-        input: {
-          topic: project.topic,
-          venue: project.venue,
-          yearFrom: project.yearFrom,
-          yearTo: project.yearTo,
-        },
-      })
+  const planSearch = async () => {
+    const project = await invoke('project:current')
+    if (!project) {
+      setActionError('Open a project first.')
+      return
+    }
+    await enqueue('literature.plan', {
+      topic: project.topic,
+      venue: project.venue,
+      yearFrom: project.yearFrom,
+      yearTo: project.yearTo,
     })
+  }
 
   const decide = (paperId: string, decision: 'include' | 'exclude') =>
     run(() => featureCall('literature', 'papers.decide', { paperId, decision }))
 
   return (
-    <section className="lit-papers">
-      <h1>Papers</h1>
-      {(error ?? actionError) && <p role="alert">{error ?? actionError}</p>}
+    <section className="space-y-6">
+      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-text">Papers</h1>
+          <p className="text-text-muted">Search, collect, and decide which papers to keep.</p>
+        </div>
 
-      <div className="lit-actions">
-        <Button disabled={busy} onClick={planSearch}>
-          Plan search
-        </Button>
-        <Button disabled={busy} onClick={() => enqueue('literature.process', {})}>
-          Process PDFs
-        </Button>
-        <Button disabled={busy} onClick={() => enqueue('literature.screen', {})}>
-          Screen papers
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            disabled={busy}
+            variant="primary"
+            onClick={planSearch}
+            className="flex items-center gap-2"
+          >
+            Plan search
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() => enqueue('literature.process', {})}
+            className="flex items-center gap-2"
+          >
+            Process PDFs
+          </Button>
+          <Button
+            disabled={busy}
+            onClick={() => enqueue('literature.screen', {})}
+            className="flex items-center gap-2"
+          >
+            Screen papers
+          </Button>
+        </div>
       </div>
 
-      {active.length > 0 && (
-        <p className="lit-running">Running: {active.map((job) => job.type).join(', ')}</p>
-      )}
-      {progress.length > 0 && (
-        <ol className="lit-progress-log" aria-live="polite">
-          {progress.map((line, i) => (
-            // Messages are append-only and have no id, so the position is the identity.
-            // biome-ignore lint/suspicious/noArrayIndexKey: append-only list
-            <li key={i}>{line.message}</li>
-          ))}
-        </ol>
+      {stats.total > 0 && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <StatCard label="Papers" value={stats.total} />
+          <StatCard label="Included" value={stats.included} variant="primary" />
+          <StatCard label="Excluded" value={stats.excluded} variant="danger" />
+          <StatCard label="PDFs ready" value={stats.pdfOk} />
+        </div>
       )}
 
-      {!data && <p>{loading ? 'Loading…' : 'No papers yet.'}</p>}
-      {data && data.papers.length === 0 && <p>No papers yet. Plan a search first.</p>}
+      {(error ?? actionError) && <Alert variant="error">{error ?? actionError}</Alert>}
+
+      {active.length > 0 && (
+        <Card className="border-primary/50">
+          <div className="flex items-center gap-2 p-3 border-b border-border">
+            <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
+            <span className="font-medium text-text">
+              Running: {active.map((j) => j.type).join(', ')}
+            </span>
+          </div>
+          <div className="p-3">
+            <ProgressLog events={progress} />
+          </div>
+        </Card>
+      )}
+
+      {!data && <p className="text-text-muted">{loading ? 'Loading…' : 'No papers yet.'}</p>}
+      {data && data.papers.length === 0 && (
+        <p className="text-text-muted">No papers yet. Plan a search first.</p>
+      )}
 
       {data && data.searchLog.length > 0 && (
-        <table className="lit-search-log">
-          <thead>
-            <tr>
-              <th>Source</th>
-              <th>Query</th>
-              <th>Results</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.searchLog.map((entry, i) => (
-              // The same source and query can appear again after a re-run.
-              // biome-ignore lint/suspicious/noArrayIndexKey: log rows have no id
-              <tr key={i}>
-                <td>{entry.source}</td>
-                <td>{entry.query}</td>
-                <td>{entry.resultCount} results</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <Card>
+          <CardHeader>
+            <h2 className="text-lg font-semibold text-text">Search log</h2>
+          </CardHeader>
+          <CardBody>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm border-collapse">
+                <thead>
+                  <tr className="text-text-muted border-b border-border">
+                    <th className="text-left pb-2">Source</th>
+                    <th className="text-left pb-2">Query</th>
+                    <th className="text-left pb-2">Results</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.searchLog.map((entry, i) => (
+                    // Search log rows are append-only and have no id.
+                    // biome-ignore lint/suspicious/noArrayIndexKey: append-only log
+                    <tr key={i} className="border-b border-border last:border-0">
+                      <td className="py-3">{entry.source}</td>
+                      <td className="py-3">{entry.query}</td>
+                      <td className="py-3">{entry.resultCount} results</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardBody>
+        </Card>
       )}
 
       {data && data.papers.length > 0 && (
-        <ul className="lit-paper-list">
+        <div className="space-y-3">
           {data.papers.map((row) => (
-            <li key={row.paper.id} className="lit-paper">
-              <Link to={`/literature/paper/${row.paper.id}`}>{row.paper.title}</Link>
-              <span className="lit-paper__meta">
-                {row.paper.year}
-                {row.paper.venue ? ` · ${row.paper.venue}` : ''}
-              </span>
-              <span className="lit-sources">{row.paper.sources.join(', ')}</span>
-              <span className="lit-paper__state">
-                {row.included === null ? 'undecided' : row.included ? 'included' : 'excluded'}
-              </span>
-              <span className="lit-paper__pdf">{row.pdfStatus ?? 'no PDF'}</span>
-              <span className="lit-paper__actions">
-                <Button disabled={busy} onClick={() => decide(row.paper.id, 'include')}>
-                  Include {row.paper.title}
-                </Button>
-                <Button disabled={busy} onClick={() => decide(row.paper.id, 'exclude')}>
-                  Exclude {row.paper.title}
-                </Button>
-              </span>
-            </li>
+            <PaperRow key={row.paper.id} row={row} decide={decide} busy={busy} />
           ))}
-        </ul>
+        </div>
       )}
     </section>
+  )
+}
+
+function StatCard({
+  label,
+  value,
+  variant,
+}: {
+  label: string
+  value: number
+  variant?: 'primary' | 'danger'
+}) {
+  return (
+    <Card>
+      <div className="p-4">
+        <div className="text-text-muted text-sm">{label}</div>
+        <div
+          className={`text-2xl font-bold mt-1 ${variant === 'primary' ? 'text-primary' : variant === 'danger' ? 'text-danger' : 'text-text'}`}
+        >
+          {value}
+        </div>
+      </div>
+    </Card>
+  )
+}
+
+function PaperRow({
+  row,
+  decide,
+  busy,
+}: {
+  row: NonNullable<PaperListAnswer['papers']>[number]
+  decide: (id: string, decision: 'include' | 'exclude') => void
+  busy: boolean
+}) {
+  const stateColor =
+    row.included === null
+      ? 'bg-surface border-border text-text-muted'
+      : row.included
+        ? 'bg-green/10 border-green/20 text-green'
+        : 'bg-danger/10 border-danger/20 text-danger'
+
+  const pdfColor =
+    row.pdfStatus === 'ok'
+      ? 'bg-green/10 border-green/20 text-green'
+      : row.pdfStatus === 'failed'
+        ? 'bg-danger/10 border-danger/20 text-danger'
+        : 'bg-surface border-border text-text-muted'
+
+  return (
+    <Card className="border-border hover:border-primary/50 transition-colors">
+      <div className="p-4">
+        <Link
+          to={`/literature/paper/${row.paper.id}`}
+          aria-label={row.paper.title}
+          className="block"
+        >
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            <div className="flex flex-col gap-1">
+              <h3 className="font-semibold text-text hover:text-primary transition-colors">
+                {row.paper.title}
+              </h3>
+              <div className="flex items-center gap-2 text-xs text-text-muted">
+                <span>{row.paper.year}</span>
+                {row.paper.venue && <span>· {row.paper.venue}</span>}
+              </div>
+              <div className="flex items-center gap-2 text-xs text-text-muted mt-1">
+                {row.paper.sources.map((s) => (
+                  <Badge key={s} variant="muted">
+                    {s}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <Badge className={stateColor}>
+                {row.included === null ? 'Undecided' : row.included ? 'Included' : 'Excluded'}
+              </Badge>
+              <Badge className={pdfColor}>{row.pdfStatus ?? 'No PDF'}</Badge>
+            </div>
+          </div>
+        </Link>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button
+            disabled={busy}
+            size="sm"
+            variant={row.included === true ? 'primary' : 'default'}
+            onClick={() => decide(row.paper.id, 'include')}
+          >
+            Include {row.paper.title}
+          </Button>
+          <Button
+            disabled={busy}
+            size="sm"
+            variant={row.included === false ? 'danger' : 'default'}
+            onClick={() => decide(row.paper.id, 'exclude')}
+          >
+            Exclude {row.paper.title}
+          </Button>
+        </div>
+      </div>
+    </Card>
   )
 }

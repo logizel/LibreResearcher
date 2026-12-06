@@ -1,5 +1,5 @@
 import type { Passage } from '@libre/contracts'
-import { useFeatureCall } from '@libre/ui'
+import { Badge, Card, useFeatureCall } from '@libre/ui'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import * as pdfjs from 'pdfjs-dist'
 import { useEffect, useRef, useState } from 'react'
@@ -59,24 +59,42 @@ function PdfPage({
   }, [doc, pageNumber])
 
   useEffect(() => {
-    if (target) pageRef.current?.scrollIntoView?.({ block: 'start' })
+    if (target) {
+      pageRef.current?.scrollIntoView?.({ block: 'start', behavior: 'smooth' })
+    }
   }, [target])
 
   const box = target && passage?.bbox && size ? highlightBox(passage.bbox, size) : null
 
   return (
-    <div className="lit-viewer__page" ref={pageRef}>
-      <canvas ref={canvasRef} />
-      {box && <div className="lit-viewer__highlight" style={box} />}
-      {error && <p role="alert">{error}</p>}
+    <div
+      ref={pageRef}
+      className="flex flex-col items-center gap-4 mb-8 border border-border rounded-xl bg-surface p-2 shadow-sm transition-all"
+    >
+      <div className="relative w-full max-w-2xl rounded-lg border border-border overflow-hidden shadow-inner">
+        <canvas ref={canvasRef} />
+        {box && (
+          <div
+            className="lit-viewer__highlight absolute bg-primary/30 border border-primary/50 pointer-events-none transition-all"
+            style={{
+              left: box.left,
+              top: box.top,
+              width: box.width,
+              height: box.height,
+            }}
+          />
+        )}
+        {error && (
+          <div className="absolute inset-0 flex items-center justify-center bg-surface/90 backdrop-blur-sm">
+            <p className="text-danger text-center p-4">{error}</p>
+          </div>
+        )}
+      </div>
     </div>
   )
 }
 
-/**
- * The PDF viewer. It reads the PDF through `pdf.get`, draws each page, and when the URL carries
- * `?passage=` it scrolls to that page and highlights the passage box.
- */
+/** The PDF viewer. Reads the PDF through `pdf.get`, draws pages, highlights passages. */
 export function PaperViewer() {
   const { id = '' } = useParams()
   const [params] = useSearchParams()
@@ -117,24 +135,56 @@ export function PaperViewer() {
   }, [data])
 
   const passage = data?.passage
+
   return (
-    <section className="lit-viewer">
-      <p>
-        <Link to="/literature/papers">← Papers</Link>
-      </p>
-      {(error ?? loadError) && <p role="alert">{error ?? loadError}</p>}
-      {!data && <p>{loading ? 'Loading…' : 'No PDF.'}</p>}
+    <section className="flex flex-col gap-6">
+      <div className="flex items-center gap-2">
+        <Link
+          to="/literature/papers"
+          className="text-text-muted hover:text-primary transition-colors"
+        >
+          ← Papers
+        </Link>
+        <span className="w-1 h-1 rounded-full bg-border" />
+        <span className="text-sm text-text-muted font-medium">Paper {id}</span>
+      </div>
+
+      {(error ?? loadError) && (
+        <Card>
+          <div className="p-4" role="alert">
+            <p className="text-danger">{error ?? loadError}</p>
+          </div>
+        </Card>
+      )}
+
+      {!data && <p className="text-text-muted">{loading ? 'Loading…' : 'No PDF.'}</p>}
+
       {doc && (
-        <>
-          <p>
-            Page {passage?.page ?? 1} of {doc.numPages}
-          </p>
-          {Array.from({ length: doc.numPages }, (_, index) => (
-            // A page list never reorders, so the page number is the identity.
-            // biome-ignore lint/suspicious/noArrayIndexKey: fixed page list
-            <PdfPage key={`page-${index + 1}`} doc={doc} pageNumber={index + 1} passage={passage} />
-          ))}
-        </>
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center gap-4">
+            <Badge variant="muted">
+              Page {passage?.page ?? 1} of {doc.numPages}
+            </Badge>
+            {passage && (
+              <div className="flex items-center gap-2 text-xs text-text-muted">
+                <span className="w-1 h-1 rounded-full bg-primary" />
+                Highlighting:{' '}
+                {passage.text.length > 40 ? `${passage.text.slice(0, 40)}…` : passage.text}
+              </div>
+            )}
+          </div>
+          <div className="flex flex-col gap-4">
+            {Array.from({ length: doc.numPages }, (_, index) => (
+              <PdfPage
+                // biome-ignore lint/suspicious/noArrayIndexKey: pages are numbered, page number is identity
+                key={`page-${index + 1}`}
+                doc={doc}
+                pageNumber={index + 1}
+                passage={passage}
+              />
+            ))}
+          </div>
+        </div>
       )}
     </section>
   )
