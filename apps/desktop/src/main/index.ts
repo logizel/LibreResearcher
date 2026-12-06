@@ -20,6 +20,7 @@ import { readFlags } from './flags'
 import { createIpcRouter, registerIpc } from './ipc'
 import { appName } from './profile'
 import { createSettingsStore } from './settings'
+import { startUpdates } from './updater'
 import { createDesktopVault } from './vault'
 import { createWorkerHost } from './workerHost'
 import { spawnWorker } from './workerProcess'
@@ -203,8 +204,24 @@ async function main(): Promise<void> {
 
   if (app.isPackaged) {
     const { default: updater } = await import('electron-updater')
-    updater.autoUpdater.checkForUpdatesAndNotify().catch((e: Error) => {
-      console.error(`Checking for updates failed: ${e.message}`)
+    startUpdates({
+      updater: updater.autoUpdater,
+      askToRestart: async (version) => {
+        const options = {
+          type: 'info' as const,
+          message: `LibreResearcher ${version} is ready to install.`,
+          detail:
+            'Restart now to use it. Running jobs stop, and continue when you open their project again. If you choose Later, it installs when you quit.',
+          buttons: ['Restart now', 'Later'],
+          defaultId: 0,
+          cancelId: 1,
+        }
+        const answer = window
+          ? await dialog.showMessageBox(window, options)
+          : await dialog.showMessageBox(options)
+        return answer.response === 0
+      },
+      log: (message) => console.error(message),
     })
   }
 }
