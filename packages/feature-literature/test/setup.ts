@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { FeatureModule } from '@libre/contracts'
 import {
   coreMigrationsFolder,
   createBaseContext,
@@ -25,12 +26,13 @@ afterEach(() => {
 })
 
 /** A new project in a temporary folder, with this module's jobs and queries ready to run. */
-export function setup() {
+export function setup(opts: { module?: FeatureModule; fakeScript?: string[] } = {}) {
+  const module = opts.module ?? literatureModule
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libre-literature-'))
   tmpDirs.push(dir)
   const project = openProject(dir, [
     { id: 'core', migrationsFolder: coreMigrationsFolder },
-    { id: literatureModule.id, migrationsFolder },
+    { id: module.id, migrationsFolder },
   ])
   projects.push(project)
   const events: RunnerEvent[] = []
@@ -38,10 +40,11 @@ export function setup() {
     settings: { providers: [], assignments: [] },
     getKey: () => null,
     fake: true,
+    fakeScript: opts.fakeScript,
   })
   const shared = {
     project,
-    modules: [literatureModule],
+    modules: [module],
     ports: wirePorts([], { fakes: true }),
     models,
     emit: (e: RunnerEvent) => void events.push(e),
