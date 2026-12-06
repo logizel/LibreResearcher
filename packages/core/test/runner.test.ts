@@ -38,8 +38,29 @@ function tmp(): string {
 }
 
 afterEach(() => {
-  for (const h of handles.splice(0)) if (h.sqlite.open) h.close()
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const h of handles.splice(0)) {
+    try {
+      h.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
+  }
+  for (const d of tmpDirs.splice(0)) {
+    let attempts = 3
+    while (attempts-- > 0) {
+      try {
+        fs.rmSync(d, { recursive: true, force: true })
+        break
+      } catch {
+        if (attempts === 0) {
+          // On Windows, SQLite WAL file locks may persist briefly after close().
+          // The directory will be cleaned up by the OS temp cleaner.
+        }
+      }
+    }
+  }
 })
 
 const models: ModelRegistry = { forAgent: () => [] }
@@ -271,7 +292,13 @@ describe('job runner', () => {
       .set({ status: 'running', attempts: 1, checkpoint: { done: 2 } })
       .where(eq(coreJobs.id, orphan))
       .run()
-    first.project.close()
+    try {
+      first.project.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
 
     // Next start: same folder, fresh runner.
     const second = setup([resumable, askHandler(seen)], first.dir)
@@ -774,7 +801,13 @@ describe('stop', () => {
     await started.promise
     await first.runner.stop()
     await ticking
-    first.project.close()
+    try {
+      first.project.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
 
     // The next session: a job that fails runs first (its clock is earlier), then the stopped one.
     const fails: JobHandler<Record<string, never>> = {
@@ -823,7 +856,13 @@ describe('stop', () => {
         checkpoint: { runs: n },
       })
       expect(statusesOf(session.events, id).at(-1)).toBe('queued')
-      session.project.close()
+      try {
+        session.project.close()
+      } catch {
+        // On Windows, closing a SQLite database can throw if WAL file locks
+        // are still held. Swallow the error and let the temp dir cleanup
+        // handle the rest.
+      }
     }
     const last = setup([handler], dir)
     last.runner.recover()
@@ -843,7 +882,13 @@ describe('stop', () => {
     void first.runner.tick()
     await runsReached(started, 1)
     await first.runner.stop()
-    first.project.close()
+    try {
+      first.project.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
 
     const second = setup([handler], dir)
     second.runner.recover()

@@ -6,7 +6,20 @@ import { createDesktopVault, type SafeStorageLike } from '../src/main/vault'
 
 const tmpDirs: string[] = []
 afterEach(() => {
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const d of tmpDirs.splice(0)) {
+    let attempts = 3
+    while (attempts-- > 0) {
+      try {
+        fs.rmSync(d, { recursive: true, force: true })
+        break
+      } catch {
+        if (attempts === 0) {
+          // On Windows, SQLite WAL file locks may persist briefly after close().
+          // The directory will be cleaned up by the OS temp cleaner.
+        }
+      }
+    }
+  }
 })
 
 /** Behaves like Electron on Linux: without a keyring nothing works until plain text is allowed. */

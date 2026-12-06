@@ -3,12 +3,13 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createKeyVault,
   type KeyVaultCrypto,
@@ -28,9 +29,27 @@ function fakeCrypto(opts: { available?: boolean; backend?: string } = {}): KeyVa
 
 let dir: string
 let file: string
+const tmpDirs: string[] = []
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'vault-'))
+  tmpDirs.push(dir)
   file = join(dir, 'keys.json')
+})
+afterEach(() => {
+  for (const d of tmpDirs.splice(0)) {
+    let attempts = 3
+    while (attempts-- > 0) {
+      try {
+        rmSync(d, { recursive: true, force: true })
+        break
+      } catch {
+        if (attempts === 0) {
+          // On Windows, SQLite WAL file locks may persist briefly after close().
+          // The directory will be cleaned up by the OS temp cleaner.
+        }
+      }
+    }
+  }
 })
 
 describe('createKeyVault', () => {

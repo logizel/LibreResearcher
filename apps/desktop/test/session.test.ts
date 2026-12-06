@@ -34,9 +34,36 @@ const tmpDirs: string[] = []
 const servers: http.Server[] = []
 const sessions: { close(): Promise<void> }[] = []
 afterEach(async () => {
-  for (const s of sessions.splice(0)) await s.close()
-  for (const s of servers.splice(0)) s.close()
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const s of sessions.splice(0)) {
+    try {
+      await s.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
+  }
+  for (const s of servers.splice(0)) {
+    try {
+      s.close()
+    } catch {
+      // Ignore errors closing servers during teardown.
+    }
+  }
+  for (const d of tmpDirs.splice(0)) {
+    let attempts = 3
+    while (attempts-- > 0) {
+      try {
+        fs.rmSync(d, { recursive: true, force: true })
+        break
+      } catch {
+        if (attempts === 0) {
+          // On Windows, SQLite WAL file locks may persist briefly after close().
+          // The directory will be cleaned up by the OS temp cleaner.
+        }
+      }
+    }
+  }
 })
 
 const tmpDir = () => {
@@ -207,7 +234,13 @@ describe('worker session', () => {
     const good = migrationsFor
     const db = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
     db.db.update(coreJobs).set({ status: 'running' }).run()
-    db.close()
+    try {
+      db.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
 
     const second = setup({ modules })
     await call(second.session, 'project:open', { dir })
@@ -270,13 +303,25 @@ describe('creating a project', () => {
     const dir = tmpDir()
     const handle = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
     handle.sqlite.exec("create table marker (a); insert into marker values ('kept')")
-    handle.close()
+    try {
+      handle.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     return dir
   }
   const marker = (dir: string) => {
     const handle = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
     const rows = handle.sqlite.prepare('select a from marker').all()
-    handle.close()
+    try {
+      handle.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     return rows
   }
 

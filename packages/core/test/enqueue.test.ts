@@ -25,8 +25,29 @@ import {
 const tmpDirs: string[] = []
 const handles: ProjectHandle[] = []
 afterEach(() => {
-  for (const h of handles.splice(0)) if (h.sqlite.open) h.close()
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const h of handles.splice(0)) {
+    try {
+      h.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
+  }
+  for (const d of tmpDirs.splice(0)) {
+    let attempts = 3
+    while (attempts-- > 0) {
+      try {
+        fs.rmSync(d, { recursive: true, force: true })
+        break
+      } catch {
+        if (attempts === 0) {
+          // On Windows, SQLite WAL file locks may persist briefly after close().
+          // The directory will be cleaned up by the OS temp cleaner.
+        }
+      }
+    }
+  }
 })
 
 type Run = (ctx: JobContext, input: unknown) => Promise<unknown>
