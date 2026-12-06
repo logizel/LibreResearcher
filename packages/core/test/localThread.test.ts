@@ -1,11 +1,9 @@
 import { performance } from 'node:perf_hooks'
-import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createLocalModelThread, type LocalModelThread, localModelThread } from '../src'
 
-const transformersUrl = pathToFileURL(
-  new URL('./fixtures/fake-transformers/index.mjs', import.meta.url).pathname,
-).href
+// Already a file: URL. Going through `.pathname` breaks on Windows (`/D:/...`).
+const transformersUrl = new URL('./fixtures/fake-transformers/index.mjs', import.meta.url).href
 const opts = { transformersUrl, cacheDir: '/data/models' }
 const embedOpts = { pooling: 'mean', normalize: true, dtype: 'q8' } as const
 
