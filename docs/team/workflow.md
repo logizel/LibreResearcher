@@ -162,6 +162,7 @@ From the next PR on, the `ownership` check works for real. None of this has been
 2. Tag the commit with the same number and push the tag: `git tag v0.1.0 && git push origin v0.1.0`. The tag must be `v` plus the app version, or the release stops at once.
 3. `.github/workflows/release.yml` runs the same checks as CI, then builds installers on Windows, macOS and Linux into a **draft** release.
 4. When all installers are there, open the draft on GitHub, read it, and **publish it by hand**. The auto-updater only sees published releases.
+5. Installed apps look for a published release at the start and every six hours (`src/main/updater.ts`). They download it in the background and ask once: **Restart now** or **Later**. Later installs it when the app quits. Failures (offline, an unsigned Mac app) are only logged. To test it, install the previous release, publish the new one, and start the old app: it must ask within a minute.
 
 ## Known limits (read before you promise anything)
 
