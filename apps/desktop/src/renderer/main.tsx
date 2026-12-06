@@ -1,4 +1,4 @@
-import '@libre/ui/tokens.css'
+import '@libre/ui/tailwind.css'
 import './app.css'
 import { createRoot } from 'react-dom/client'
 import { HashRouter } from 'react-router'

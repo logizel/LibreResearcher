@@ -1,19 +1,22 @@
-import type { SecretId } from '@libre/contracts'
+import type { SecretId, SettingHelp } from '@libre/contracts'
 import { Button, invoke } from '@libre/ui'
 import { useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { useAction } from '../useAction'
+import { HelpNote } from './HelpNote'
 import { WeakStorageQuestion } from './WeakStorageQuestion'
 
 /** One source key, such as the CORE key. The key itself never comes back from the app. */
 export function SecretRow({
   id,
   label,
+  help,
   stored,
   onChanged,
 }: {
   id: SecretId
   label: string
+  help: SettingHelp
   stored: boolean
   onChanged: () => Promise<void>
 }) {
@@ -63,6 +66,7 @@ export function SecretRow({
           </Button>
         )}
       </div>
+      <HelpNote help={help} />
       {confirming && (
         <WeakStorageQuestion onStore={() => save(true)} onCancel={() => setConfirming(false)} />
       )}

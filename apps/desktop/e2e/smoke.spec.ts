@@ -294,6 +294,9 @@ test('a weakly stored key needs a confirmation, and never reaches files or the p
   await row.getByRole('button', { name: 'Store it anyway' }).click()
   await expect(row.getByText('Key stored')).toBeVisible()
   await expect(row.getByLabel('API key')).toHaveValue('')
+  // No model name yet, so the key could not be tested by itself.
+  await expect(row.getByText(/Enter a model name and press Test/)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'core.ac.uk' })).toBeVisible()
   await row.getByLabel('Model to test with').fill('any')
   await row.getByRole('button', { name: 'Test' }).click()
   await expect(row.getByText('The key works.')).toBeVisible()

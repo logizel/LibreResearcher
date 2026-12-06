@@ -1,0 +1,197 @@
+import { createHash } from 'node:crypto'
+import type { AppSettings, Paper, SearchLogEntry, SecretId, SourceId } from '@libre/contracts'
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
+import { savePapers } from '../db/papers'
+import { lit_SearchLog } from '../db/schema'
+import { arxivClient } from '../sources/arxiv'
+import { coreClient } from '../sources/core'
+import { crossrefClient } from '../sources/crossref'
+import { dblpClient } from '../sources/dblp'
+import { createSourceHttp } from '../sources/http'
+import { openAlexClient } from '../sources/openalex'
+import { pubmedClient } from '../sources/pubmed'
+import { semanticScholarClient } from '../sources/semanticscholar'
+import type { SourceClient, SourceContext, SourcePaper } from '../sources/types'
+
+export interface SearchToolContext {
+  db: BetterSQLite3Database
+  secret(id: SecretId): string | null
+  settings: AppSettings
+  signal?: AbortSignal
+  progress?(message: string): void
+  step?(): void
+  jobId?: string
+}
+
+export interface SearchToolRequest {
+  text: string
+  yearFrom?: number
+  yearTo?: number
+  limit?: number
+  subQuestionId?: string
+  jobId?: string
+  signal?: AbortSignal
+}
+
+export interface SearchDeps {
+  clients?: SourceClient[]
+  http?: ReturnType<typeof createSourceHttp>
+  fetch?: typeof globalThis.fetch
+  sleep?: (ms: number) => Promise<void>
+  now?: () => number
+}
+
+export interface SearchToolResult {
+  papers: Paper[]
+  searchLog: SearchLogEntry[]
+  errors: { source: SourceId; message: string }[]
+}
+
+/** Every source that can search. Unpaywall only looks up a known DOI, so it is not here. */
+export const defaultSearchClients: SourceClient[] = [
+  openAlexClient,
+  semanticScholarClient,
+  arxivClient,
+  crossrefClient,
+  pubmedClient,
+  dblpClient,
+  coreClient,
+]
+
+/**
+ * A rough relevance score from 0 upward: query words in the title count more than in the abstract.
+ * A paper found by several sources also gets a boost in the search tool.
+ */
+export function relevanceScore(paper: Pick<Paper, 'title' | 'abstract'>, query: string): number {
+  const terms = [
+    ...new Set(
+      query
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter(Boolean),
+    ),
+  ]
+  if (terms.length === 0) return 0
+  const title = paper.title.toLowerCase()
+  const abstract = (paper.abstract ?? '').toLowerCase()
+  let score = 0
+  for (const term of terms) {
+    if (title.includes(term)) score += 2
+    if (abstract.includes(term)) score += 1
+  }
+  return score / (3 * terms.length)
+}
+
+function logId(jobId: string | undefined, entry: SearchLogEntry): string {
+  const hash = createHash('sha1')
+    .update(`${jobId ?? ''}|${entry.source}|${entry.query}|${entry.subQuestionId ?? ''}`)
+    .digest('hex')
+  return `sl_${hash}`
+}
+
+/**
+ * Search every client at once, merge the answers, save them, and log what each source said. A
+ * failing source is reported, not thrown: the healthy sources still produce papers.
+ */
+export async function searchSources(
+  ctx: SearchToolContext,
+  req: SearchToolRequest,
+  deps: SearchDeps = {},
+): Promise<SearchToolResult> {
+  const clients = deps.clients ?? defaultSearchClients
+  const http =
+    deps.http ?? createSourceHttp({ fetch: deps.fetch, sleep: deps.sleep, now: deps.now })
+  const jobId = req.jobId ?? ctx.jobId
+  const sourceCtx: SourceContext = {
+    http,
+    secret: ctx.secret,
+    settings: ctx.settings,
+    signal: req.signal ?? ctx.signal,
+    progress: ctx.progress,
+  }
+
+  const settled = await Promise.allSettled(
+    clients.map(async (client) => {
+      ctx.progress?.(`Searching ${client.id} for "${req.text}"`)
+      try {
+        return await client.search(
+          {
+            text: req.text,
+            yearFrom: req.yearFrom,
+            yearTo: req.yearTo,
+            limit: req.limit ?? 20,
+            signal: req.signal ?? ctx.signal,
+          },
+          sourceCtx,
+        )
+      } finally {
+        ctx.step?.()
+      }
+    }),
+  )
+
+  const errors: SearchToolResult['errors'] = []
+  const searchLog: SearchLogEntry[] = []
+  const found: SourcePaper[] = []
+  const ts = Date.now()
+
+  settled.forEach((result, index) => {
+    const client = clients[index]
+    if (result.status === 'fulfilled') {
+      found.push(...result.value)
+      searchLog.push({
+        source: client.id,
+        query: req.text,
+        subQuestionId: req.subQuestionId,
+        resultCount: result.value.length,
+        ts,
+      })
+    } else {
+      const reason = result.reason
+      errors.push({
+        source: client.id,
+        message: reason instanceof Error ? reason.message : String(reason),
+      })
+      searchLog.push({
+        source: client.id,
+        query: req.text,
+        subQuestionId: req.subQuestionId,
+        resultCount: 0,
+        ts,
+      })
+    }
+  })
+
+  if (searchLog.length > 0) {
+    ctx.db
+      .insert(lit_SearchLog)
+      .values(
+        searchLog.map((entry) => ({
+          id: logId(jobId, entry),
+          source: entry.source,
+          query: entry.query,
+          subQuestionId: entry.subQuestionId ?? null,
+          resultCount: entry.resultCount,
+          ts: entry.ts,
+          jobId: jobId ?? null,
+        })),
+      )
+      .onConflictDoNothing()
+      .run()
+  }
+
+  const saved = savePapers({ db: ctx.db, signal: ctx.signal }, found, {
+    relevance: (paper) => relevanceScore(paper, req.text) + 0.5 * (paper.sources.length - 1),
+  })
+
+  const ranked = saved
+    .map((paper) => ({
+      paper,
+      score: relevanceScore(paper, req.text) + 0.5 * (paper.sources.length - 1),
+    }))
+    .sort((a, b) => b.score - a.score || a.paper.title.localeCompare(b.paper.title))
+    .slice(0, req.limit ?? 20)
+    .map((entry) => entry.paper)
+
+  return { papers: ranked, searchLog, errors }
+}

@@ -744,6 +744,66 @@ describe('stop', () => {
     while (started.length < n) await new Promise((r) => setTimeout(r, 1))
   }
 
+  it('a failing job leaves waiting and cleanly stopped jobs alone', async () => {
+    const dir = tmp()
+    const seen: unknown[] = []
+    const started = deferred()
+    const waits: JobHandler<Record<string, never>> = {
+      type: 'waits',
+      input: z.object({}),
+      async run(ctx) {
+        ctx.approval('ok', 'generic', {})
+      },
+    }
+    const stops: JobHandler<Record<string, never>> = {
+      type: 'stops',
+      input: z.object({}),
+      async run(ctx) {
+        seen.push(ctx.getCheckpoint())
+        ctx.checkpoint({ part: 1 })
+        started.resolve()
+        await new Promise((_resolve, reject) => {
+          ctx.signal.addEventListener('abort', () => reject(ctx.signal.reason))
+        })
+      },
+    }
+    const first = setup([waits, stops], dir)
+    const waiting = first.runner.enqueue('literature', 'waits', {})
+    const stopped = first.runner.enqueue('literature', 'stops', {})
+    const ticking = first.runner.tick()
+    await started.promise
+    await first.runner.stop()
+    await ticking
+    first.project.close()
+
+    // The next session: a job that fails runs first (its clock is earlier), then the stopped one.
+    const fails: JobHandler<Record<string, never>> = {
+      type: 'fails',
+      input: z.object({}),
+      limits: { maxAttempts: 1 },
+      async run() {
+        throw new Error('broken')
+      },
+    }
+    const resumes: JobHandler<Record<string, never>> = {
+      ...stops,
+      async run(ctx) {
+        seen.push(ctx.getCheckpoint())
+      },
+    }
+    const second = setup([waits, resumes, fails], dir, undefined, { now: () => 0 })
+    second.runner.recover()
+    const failing = second.runner.enqueue('literature', 'fails', {})
+    await second.runner.tick()
+
+    expect(jobOf(second.runner, failing)).toMatchObject({ status: 'failed', error: 'broken' })
+    expect(jobOf(second.runner, waiting).status).toBe('waiting_approval')
+    expect(pendingApproval(second.runner, waiting).status).toBe('pending')
+    // The stopped job kept its checkpoint and its one attempt, and finished.
+    expect(seen).toEqual([null, { part: 1 }])
+    expect(jobOf(second.runner, stopped)).toMatchObject({ status: 'succeeded', attempts: 1 })
+  })
+
   it('five clean stops use no attempts, and the job resumes from its checkpoint', async () => {
     const { handler, started, release } = stoppable()
     const dir = tmp()

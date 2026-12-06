@@ -22,10 +22,25 @@ export function KeyRow({
   const [confirming, setConfirming] = useState(false)
   const [model, setModel] = useState(suggestedModel)
   const [test, setTest] = useState<KeyTestResult | 'running' | null>(null)
+  /** Saved, but no model name to test it with. */
+  const [untested, setUntested] = useState(false)
+
+  /** One tiny call with the stored key ("each key is tested with a small call when it's added"). */
+  const testWith = async (modelId: string) => {
+    setUntested(false)
+    setTest('running')
+    try {
+      setTest(await window.libre.invoke('keys:test', { providerId, modelId }))
+    } catch (e) {
+      setTest(null)
+      throw e
+    }
+  }
 
   const save = (allowWeak: boolean) =>
     run(async () => {
       setTest(null)
+      setUntested(false)
       const result = await window.libre.invoke('keys:set', {
         providerId,
         key,
@@ -36,19 +51,13 @@ export function KeyRow({
       if (result.stored) {
         setKey('')
         await onStored()
+        // Test it at once, if we know a model to test it with.
+        if (model.trim() === '') setUntested(true)
+        else await testWith(model.trim())
       }
     })
 
-  const runTest = () =>
-    run(async () => {
-      setTest('running')
-      try {
-        setTest(await window.libre.invoke('keys:test', { providerId, modelId: model.trim() }))
-      } catch (e) {
-        setTest(null)
-        throw e
-      }
-    })
+  const runTest = () => run(() => testWith(model.trim()))
 
   return (
     <fieldset className="app-card" aria-label={`Key for ${providerId}`}>
@@ -91,7 +100,14 @@ export function KeyRow({
         )}
       </div>
       {test !== null && test !== 'running' && !test.ok && (
-        <ErrorNote message={`The test failed: ${test.error ?? 'unknown reason'}`} />
+        <ErrorNote
+          message={`The key is saved, but the test failed: ${test.error ?? 'unknown reason'}`}
+        />
+      )}
+      {untested && (
+        <p className="app-muted" role="status">
+          The key is saved. Enter a model name and press Test to check that it works.
+        </p>
       )}
     </fieldset>
   )

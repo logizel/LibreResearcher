@@ -41,14 +41,15 @@ Each schema is a Zod object with a matching TypeScript type of the same name wit
 |---|---|
 | [`ids.ts`](../../packages/contracts/src/ids.ts) | Branded ids `<prefix>_<uuid>`: `ProjectId`, `PaperId`, `PassageId`, `ClaimId`, `RunId`, `JobId`, `ApprovalId`, `GapId`, `SectionId`, with a `*IdSchema` each. `newId(prefix)` makes one (it returns a plain string: check it with the matching schema) |
 | [`project.ts`](../../packages/contracts/src/project.ts) | `Project`, `ResearchBrief`, `SubQuestion`, `SearchQuery` |
-| [`literature.ts`](../../packages/contracts/src/literature.ts) | `SourceId` (the 8 sources), `Paper`, `Passage` (with `page`, `bbox`, `hiddenTextFlag`), `PassageHit`, `Citation`, `SearchLogEntry`, `ScreeningDecision`, `EvidenceCell`, and the function `paperDedupKey()` for merging duplicates |
+| [`literature.ts`](../../packages/contracts/src/literature.ts) | `SourceId` (the 8 sources), `Paper`, `Passage` (with `page`, `bbox`, `hiddenTextFlag`), `PassageHit`, `Citation`, `SearchLogEntry`, `ScreeningDecision`, `EvidenceCell`, `SOURCE_LABELS` (how screens name each source), and the function `paperDedupKey()` for merging duplicates |
 | [`ideas.ts`](../../packages/contracts/src/ideas.ts) | `Gap`, `DebateArgument`, `ArgumentMap` |
 | [`experiments.ts`](../../packages/contracts/src/experiments.ts) | `ExperimentSetup` (locked dataset, evaluation and metric), `Run` |
 | [`writing.ts`](../../packages/contracts/src/writing.ts) | `Claim`, `ManuscriptSection`, `SectionVersion`, `CheckResult`, `Review` |
 | [`platform.ts`](../../packages/contracts/src/platform.ts) | `AgentId` (nine ids: the eight agents plus `claimChecker`), `ProviderConfig`, `ModelRef`, `ModelAssignment`, `ModelAssignments` (provider list plus model per agent, with the "two families" rule), `AGENT_LABELS`, `Job`, `JobStatus`, `ApprovalKind`, `Approval`, `AuditEntry` |
 | [`agents.ts`](../../packages/contracts/src/agents.ts) | An input and output schema for each agent: `PlannerInput`/`PlannerOutput`, `ResearchInput`/`ResearchOutput`, `ScreeningInput`/`ScreeningOutput`, `GapFinderInput`/`GapFinderOutput`, `IdeaDebateInput`/`IdeaDebateOutput`, `ExperimentInput`/`ExperimentOutput`, `DraftingInput`/`DraftingOutput`, `MockReviewerInput`/`MockReviewerOutput`, `ClaimCheckerInput`/`ClaimCheckerOutput` |
 | [`jobs.ts`](../../packages/contracts/src/jobs.ts) | `sharedJobs` and `sharedJob()`: jobs that one area starts in another. See below |
-| [`sources.ts`](../../packages/contracts/src/sources.ts) | `SecretId` (source keys) and `AppSettings` (other settings), with their labels on the Settings screen |
+| [`sources.ts`](../../packages/contracts/src/sources.ts) | `SecretId` (source keys) and `AppSettings` (other settings), with their labels (`SECRET_LABELS`, `APP_SETTING_LABELS`) and help texts with a link (`SECRET_HELP`, `APP_SETTING_HELP`) on the Settings screen |
+| [`progress.ts`](../../packages/contracts/src/progress.ts) | `ProgressData`: what a job may put in `ctx.progress(message, data)` (`source`, `paper`, `experiment`, `done`, `total`), so the Jobs screen shows it |
 | [`channels.ts`](../../packages/contracts/src/channels.ts) | Plain lists of all channels, for the preload. Also `@libre/contracts/channels` |
 | [`api.ts`](../../packages/contracts/src/api.ts) | `LibreApi`, the type of `window.libre` |
 | [`ipc.ts`](../../packages/contracts/src/ipc.ts) | Messages between the window and the app: see below |
@@ -94,7 +95,7 @@ What worker code can use:
 
 ## Jobs that one area starts in another
 
-Their names and inputs are in [`jobs.ts`](../../packages/contracts/src/jobs.ts). The owner uses exactly this `type` for the handler, and the schema from `sharedJobs[...]`.
+Their names and inputs are in [`jobs.ts`](../../packages/contracts/src/jobs.ts). The owner uses exactly this `type` for the handler, and the schema from `sharedJobs[...]` itself, not a copy: `input: sharedJobs['literature.plan'].input`. The job runner refuses to start otherwise, and a desktop test fails in CI first.
 
 | Type | Owner | Input | Started by |
 |---|---|---|---|
@@ -125,6 +126,8 @@ Requests (`IpcInvoke`):
 Events pushed to the window (`IpcEvents`): `project:changed` (also when no project is open any more, with the reason), `jobs:updated`, `jobs:progress`, `approvals:created`, `approvals:updated`, `data:changed { module, topic? }`.
 
 A channel that is in the contract but not handled yet answers "not available yet".
+
+`Settings` (what `settings:get` and `settings:set` carry) holds providers, a model per agent, `app` (the `AppSettings`) and `jobConcurrency`, how many jobs run at the same time (1 to `MAX_JOB_CONCURRENCY`, `DEFAULT_JOB_CONCURRENCY` when left out). A `settings:set` without `app` or `jobConcurrency` keeps what is stored.
 
 The window never receives an API key or source key. `keys:status` and `secrets:status` say only whether a key is stored. `keys:set` and `secrets:set` ask the researcher to confirm first when the system has no real key encryption.
 

@@ -60,12 +60,12 @@ Nothing. Your work never waits on P2 or P3.
 
 Known gaps from the setup. Check each against the code before you start, in case it was fixed since:
 
-- [ ] **M1, do this first (security; must be done before experiments at M3): reading project files.** `packages/core/src/db/projectFiles.ts` checks the path, then opens the file. If a program swaps the file for a link in between, a file outside the project is read. Open the file once, check that the opened file is inside the project, and read from that handle. Add a test. The interface does not change.
-- [ ] **M1: query time limit.** `maxMs` of `Infinity`, or above about 24 days, makes a query time out at once (`packages/core/src/queries.ts`). Copy the guard that jobs have in `runner.ts`.
-- [ ] **M1: binary replies.** `apps/desktop/src/worker/reply.ts` copies only `Uint8Array`. Another typed array, such as `Float32Array`, may send the larger memory block around it to the window. Copy every typed array.
-- [ ] **M1: jobs that start jobs.** Nothing limits a job that keeps starting new ones. Add a cap per parent job. Also add tests for enqueue after a cancel, and that failing one job leaves waiting and cleanly stopped jobs alone.
-- [ ] **M1: shared job schemas.** Nothing checks that an owner's handler uses the schema from `sharedJobs` in contracts. A mismatch shows only when the app runs.
-- [ ] **M1: two sentences in the docs.** `docs/team/workflow.md` says "rule 6 above", but there are five rules. `README.md` says keys are hidden only in errors; source keys are also removed from what goes through `ctx` and from query answers.
+- [x] **M1, do this first (security; must be done before experiments at M3): reading project files.** `packages/core/src/db/projectFiles.ts` checks the path, then opens the file. If a program swaps the file for a link in between, a file outside the project is read. Open the file once, check that the opened file is inside the project, and read from that handle. Add a test. The interface does not change. *Done: the file is opened once and checked through its handle. Linux asks the system where the opened file is; macOS and Windows check that the path still leads to the same file after the open, which leaves a gap of microseconds that Node cannot close there.*
+- [x] **M1: query time limit.** `maxMs` of `Infinity`, or above about 24 days, makes a query time out at once (`packages/core/src/queries.ts`). Copy the guard that jobs have in `runner.ts`. *Done: both use `MAX_TIMER_MS` from `src/timers.ts`.*
+- [x] **M1: binary replies.** `apps/desktop/src/worker/reply.ts` copies only `Uint8Array`. Another typed array, such as `Float32Array`, may send the larger memory block around it to the window. Copy every typed array. *Done, also `DataView`.*
+- [x] **M1: jobs that start jobs.** Nothing limits a job that keeps starting new ones. Add a cap per parent job. Also add tests for enqueue after a cancel, and that failing one job leaves waiting and cleanly stopped jobs alone. *Done: 1000 jobs per job, 10 levels deep (`DEFAULT_CHILD_LIMITS`).*
+- [x] **M1: shared job schemas.** Nothing checks that an owner's handler uses the schema from `sharedJobs` in contracts. A mismatch shows only when the app runs. *Done: `checkSharedJobs` in core, run by the job runner and by a desktop test.*
+- [x] **M1: two sentences in the docs.** `docs/team/workflow.md` says "rule 6 above", but there are five rules. `README.md` says keys are hidden only in errors; source keys are also removed from what goes through `ctx` and from query answers.
 - [ ] **M1: macOS.** The build is for the runner's chip only (no Intel build), and the first dmg must be tested on a real Mac.
 - [ ] **M1: embeddings on Windows and macOS.** The library loads and runs in the packaged Linux app. Check the same in a packaged Windows and macOS app: start a project and import `@huggingface/transformers` in the worker. `electron-builder.yml` leaves out the ONNX Runtime programs of other systems.
 - [ ] **M1: `sharp` on Linux.** It prints a warning that it may not fit Electron's own libraries. Importing it works. Processing an image was not tried. Text embeddings do not need it.
@@ -88,12 +88,12 @@ Every box of the requirements diagram is in exactly one person's file. These are
 | Key vault | 1 | Exists. Remaining: tryout on real keyrings (macOS, Windows, GNOME, KWallet) |
 | AI SDK providers | 3 | Exists. Remaining: tryout against real providers |
 | OpenAI-compatible | 3 | Exists (server address and key). Remaining: tryout against a real server |
-| Job queue | 4 | Exists, with crash recovery. Remaining: parallel jobs with a concurrency setting (M1) |
+| Job queue | 4 | Exists, with crash recovery and parallel jobs (3 by default, 1 to 8 in Settings) |
 | Approvals | 4 | Exists (approve, edit as JSON, reject). Remaining: nicer editing per approval kind as features need it |
 | Retries + limits | 4 | Exists (3 attempts, 200 steps per job, 30 minutes per run) |
 | Live progress | 4 | Exists as a log per job. Remaining: richer display (which source, which paper) once features send it (M1) |
 | Docker | 5 | Not started (M3) |
-| uv + Python | 5 | Not started. **First task of M1**, because P2 needs it |
+| uv + Python | 5 | The app's own Python is done (M1). Python per experiment comes with M3 |
 | Sandbox rules | 5 | Not started (M3) |
 | Experiment | 6 (agent 6) | Not started (M3) |
 | SQLite | 11 | Exists: one `project.sqlite` per project |
@@ -106,11 +106,11 @@ Every box of the requirements diagram is in exactly one person's file. These are
 
 ## M1: v0.1 release (literature review)
 
-- [ ] **Python bootstrap.** Download `uv` into the app's data folder on first use, then use it to install a pinned Python and run scripts, with a progress bar. No admin rights. *Do this first, because P2 needs it for Docling.* Offer `ensurePython()` and `runPython()` from `@libre/core`.
-- [ ] **Model settings.** Providers, a model per agent, a Test button, and the "two families for the claim checker" note are **already done**. Left: make adding a key test it automatically, and polish.
-- [ ] **Scholarly-source settings.** The fields, the vault and `ctx.secret` are **already done**. Left: help texts that say where to get each key.
+- [x] **Python bootstrap.** Download `uv` into the app's data folder on first use, then use it to install a pinned Python and run scripts, with a progress bar. No admin rights. *Do this first, because P2 needs it for Docling.* Offer `ensurePython()` and `runPython()` from `@libre/core`. *Done: uv 0.13.12 and Python 3.12.16 in `<dataDir>/python`, one shared environment, plus `installPythonPackages()` for pinned packages. See [writing-jobs](../team/writing-jobs.md#running-python). The real download was tried on Linux x64 only.*
+- [x] **Model settings.** Providers, a model per agent, a Test button, and the "two families for the claim checker" note are **already done**. Left: make adding a key test it automatically, and polish. *Done: saving a key tests it at once when a model name is known; otherwise the row says to enter one. A failed test says the key is still saved.*
+- [x] **Scholarly-source settings.** The fields, the vault and `ctx.secret` are **already done**. Left: help texts that say where to get each key. *Done: `SECRET_HELP` and `APP_SETTING_HELP` in contracts, shown under each field. Their links open in the browser; main opens only those addresses.*
 - [ ] **First-run onboarding.** Add a key, create a project (topic, venue, time window), and the planner starts: `invoke('jobs:enqueue', sharedJob('literature.plan', {...}))`.
-- [ ] **Parallel jobs.** Research agents (one per sub-question) run in parallel, with a concurrency limit setting. The runner today runs one job at a time.
+- [x] **Parallel jobs.** Research agents (one per sub-question) run in parallel, with a concurrency limit setting. *Done: the runner runs up to `concurrency()` jobs at once (oldest first; a job waiting for approval does not count). Settings has "Jobs at the same time" (`jobConcurrency`, 1 to 8, default 3). Still one thread: see [writing-jobs](../team/writing-jobs.md#jobs-run-at-the-same-time).*
 - [ ] **Live progress.** Show which source, which paper, which experiment, per job.
 - [ ] **Auto-update** from GitHub Releases. Tag `v0.1.0`. Test it on a real published release.
 

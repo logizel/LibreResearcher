@@ -9,11 +9,13 @@ import {
   sharedJob,
 } from '@libre/contracts'
 import { createFakePorts, fixtures } from '@libre/contracts/testing'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import {
+  ChildLimitError,
   coreJobs,
   createJobRunner,
+  DEFAULT_CHILD_LIMITS,
   type JobRunnerOptions,
   openProject,
   type ProjectHandle,
@@ -244,6 +246,153 @@ describe('ctx.enqueue', () => {
     await runner.tick()
     expect(() => kept?.enqueue('late', child(1))).toThrow(/ended/)
     expect(runner.list()).toHaveLength(1)
+  })
+})
+
+describe('limits on jobs that start jobs', () => {
+  it('are 1000 jobs per job and 10 levels deep by default', () => {
+    expect(DEFAULT_CHILD_LIMITS).toEqual({ perJob: 1000, depth: 10 })
+  })
+
+  it('one job may start 1000 jobs, and the next one fails it for good', async () => {
+    const childRuns = vi.fn()
+    let refused: unknown
+    const { runner } = setup(
+      [
+        job('fan', async (ctx) => {
+          for (let n = 0; n < 1000; n++) ctx.enqueue(`paper:${n}`, child(n))
+          try {
+            ctx.enqueue('one more', child(1000))
+          } catch (e) {
+            // Catching it does not help: the job still fails.
+            refused = e
+          }
+        }),
+      ],
+      [job('child', async () => childRuns())],
+    )
+    const parent = runner.enqueue('literature', 'fan', null)
+    await runner.tick()
+    expect(refused).toBeInstanceOf(ChildLimitError)
+    const jobs = runner.list()
+    expect(jobs[0]).toMatchObject({
+      id: parent,
+      status: 'failed',
+      attempts: 1,
+      error: `Job ${parent} has already started 1000 jobs, the most one job may start`,
+    })
+    // The jobs it started before the limit stay, and run.
+    expect(jobs).toHaveLength(1001)
+    expect(childRuns).toHaveBeenCalledTimes(1000)
+    // 1001 jobs: well under a second on Linux, several seconds on Windows CI.
+  }, 60_000)
+
+  it('counts every run of the job, but not the same key twice', async () => {
+    const { runner } = setup(
+      [
+        job('parent', async (ctx) => {
+          ctx.enqueue('a', child(1))
+          ctx.enqueue('b', child(2))
+          ctx.approval('go', 'generic', {})
+          // After the approval the handler runs again: `a` and `b` are the same jobs as before.
+          ctx.enqueue('a', child(1))
+          ctx.enqueue('b', child(2))
+          ctx.enqueue('c', child(3))
+        }),
+      ],
+      [job('child', async () => {})],
+      { childLimits: { perJob: 2 } },
+    )
+    const parent = runner.enqueue('literature', 'parent', null)
+    await runner.tick()
+    const [approval] = runner.listApprovals('pending')
+    runner.respond(approval?.id as never, { decision: 'approved', value: {} })
+    await runner.tick()
+    const failed = runner.list().find((j) => j.id === parent)
+    expect(failed).toMatchObject({
+      status: 'failed',
+      error: expect.stringMatching(/started 2 jobs/),
+    })
+    expect(runner.list().filter((j) => j.parentJobId === parent)).toHaveLength(2)
+  })
+
+  it('a chain of jobs that start jobs may go 10 levels deep, and no deeper', async () => {
+    const { runner } = setup([
+      job('chain', async (ctx) =>
+        ctx.enqueue('next', { module: 'literature', type: 'chain', input: null }),
+      ),
+    ])
+    const first = runner.enqueue('literature', 'chain', null)
+    await runner.tick()
+    const jobs = runner.list()
+    // The first job and 10 levels below it.
+    expect(jobs).toHaveLength(11)
+    expect(jobs.slice(0, 10).every((j) => j.status === 'succeeded')).toBe(true)
+    const last = jobs[10]
+    expect(last).toMatchObject({
+      status: 'failed',
+      attempts: 1,
+      error: `Job ${last?.id} may not start a job: jobs that start jobs may go at most 10 levels deep`,
+    })
+    // Each job is one level below the one before it.
+    for (let n = 1; n < jobs.length; n++) expect(jobs[n]?.parentJobId).toBe(jobs[n - 1]?.id)
+    expect(jobs[0]?.id).toBe(first)
+  })
+
+  it('a job that hits a limit is not retried', async () => {
+    const runs = vi.fn()
+    const { runner } = setup(
+      [
+        job('parent', async (ctx) => {
+          runs()
+          ctx.enqueue('a', child(1))
+          ctx.enqueue('b', child(2))
+        }),
+      ],
+      [job('child', async () => {})],
+      { childLimits: { perJob: 1 } },
+    )
+    runner.enqueue('literature', 'parent', null)
+    await runner.tick()
+    expect(runs).toHaveBeenCalledTimes(1)
+    expect(runner.list()[0]).toMatchObject({ status: 'failed', attempts: 1 })
+  })
+})
+
+describe('ctx.enqueue after a cancel', () => {
+  it('is refused once the job was cancelled, and stores nothing', async () => {
+    let cancelled!: () => void
+    const wasCancelled = new Promise<void>((resolve) => {
+      cancelled = resolve
+    })
+    let refused: unknown
+    let started!: () => void
+    const running = new Promise<void>((resolve) => {
+      started = resolve
+    })
+    const { runner } = setup(
+      [
+        job('parent', async (ctx) => {
+          started()
+          await wasCancelled
+          try {
+            ctx.enqueue('late', child(1))
+          } catch (e) {
+            refused = e
+          }
+        }),
+      ],
+      [job('child', async () => {})],
+    )
+    const parent = runner.enqueue('literature', 'parent', null)
+    const ticking = runner.tick()
+    await running
+    runner.cancel(parent)
+    cancelled()
+    await ticking
+    // The handler kept running after its run ended, so its context is closed.
+    await vi.waitFor(() => expect(refused).toBeInstanceOf(Error))
+    expect(runner.list()).toEqual([expect.objectContaining({ id: parent, status: 'cancelled' })])
   })
 })
 

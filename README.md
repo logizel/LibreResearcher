@@ -33,7 +33,7 @@ Check your setup with `pnpm lint && pnpm typecheck && pnpm test`.
 ## Limits to know about
 
 - Installers are unsigned, so Windows and macOS show a warning.
-- API keys are hidden only in error messages.
+- API keys are removed from error messages only. Source keys (CORE, Semantic Scholar, Zotero) are also removed from what background work saves or shows. A server that sends a key back inside a successful answer is not caught.
 - Most of the platform has been tested on Linux only. Windows, macOS and the GitHub workflows are untested so far. See [docs/team/workflow.md](docs/team/workflow.md#known-limits-read-before-you-promise-anything).
 
 ## License

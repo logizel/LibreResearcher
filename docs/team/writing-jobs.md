@@ -60,11 +60,25 @@ ctx.enqueue('redraft', sharedJob('writing.draft', { gapId, request: point.text }
 
 - `ctx.enqueue(key, request)` returns the new job's id. Because your handler runs again from the top, the `key` names the request: **the same key in the same job always means the same new job.** Use a key that stays the same, such as `screen:${paper.id}`.
 - If the input differs the next time, the first one counts.
-- The new job runs after the jobs that are already waiting. It does not wait for you, and you cannot wait for it. It stays when your job fails or is cancelled.
+- The new job runs after the jobs that are already waiting, and it may start **while your job still runs** (see [Jobs run at the same time](#jobs-run-at-the-same-time)). It does not wait for you, and you cannot wait for it. It stays when your job fails or is cancelled.
 - An unknown type or a wrong input throws at once. The one exception is a job of another area that its owner has not built yet. It is stored and then fails by itself with "not available yet".
 - The jobs that areas start in each other are listed in [contracts.md](contracts.md#jobs-that-one-area-starts-in-another). Agree on new ones there.
+- **Limits.** One job may start at most **1000** jobs, over all its runs. A key it already used does not count again. A chain of jobs that start jobs may go at most **10 levels** below the job that began it. Going over fails the job, without a retry, even if you catch the error. The jobs it started before stay and run. If you need more, start the work in batches.
 
 A screen starts a job with `invoke('jobs:enqueue', ...)`, with the same kind of request.
+
+## Jobs run at the same time
+
+Up to 3 jobs of the open project run at the same time. The researcher can set 1 to 8 on the Settings screen ("Jobs at the same time"). The oldest waiting job starts first. A job that waits for an approval does not count.
+
+It is still one thread. Your handler and the others take turns at each `await`, and all of them use the one database connection. So:
+
+1. **Never assume order between jobs.** A job you start may run beside you, and two research jobs may write at the same time. Make each job's writes stand on their own: stable ids, `onConflictDoNothing()`, no "read, then write later" across an `await`.
+2. **Never leave a transaction open across an `await`.** Another job's statements would land inside it. Keep `ctx.db.transaction(...)` and `project.sqlite.transaction(...)` bodies synchronous.
+3. **Do not block.** A loop that computes for five seconds stops every other job, and every screen, for five seconds.
+4. **Mind outside limits.** Three research jobs may call the same source at once. Rate limits belong in the source client, shared by all jobs, not in each job.
+
+A new limit counts for jobs that start after it is saved. Running jobs are never stopped because of it.
 
 ## When a job fails
 
@@ -115,6 +129,33 @@ ctx.step()
 - Use `generateText` with `Output.object`. **Do not use `generateObject`**. It is deprecated in the AI SDK version we use.
 - If the researcher has not assigned a model to the agent, `forAgent` throws `UnassignedAgentError`. With `LR_FAKE_MODELS=1` it returns fake models instead, and they answer `fake response` unless a script is given.
 
+## Running Python
+
+`@libre/core` sets up Python for you, the first time a job needs it: it downloads uv, has it install Python 3.12, and creates one environment that all projects share, in the app's data folder. Nothing needs admin rights. Later calls return at once.
+
+```ts
+import { installPythonPackages, runPython } from '@libre/core'
+
+const opts = {
+  dataDir: ctx.dataDir,
+  signal: ctx.signal,
+  onProgress: (p) => ctx.progress(p.message, p), // "Downloading uv (3.1 of 17.3 MB)" and so on
+}
+await installPythonPackages(['docling==2.15.0'], opts) // pinned: name==version only
+const { code, stdout, stderr } = await runPython(['-m', 'docling', file, '--to', 'json'], {
+  ...opts,
+  cwd: ctx.projectDir,
+})
+if (code !== 0) throw new Error(`Docling failed: ${stderr.slice(-2000)}`)
+```
+
+- `ensurePython(opts)` only sets Python up and returns `{ python }`, the path of its program.
+- `installPythonPackages` skips packages already there at that version. Another version replaces the old one. Unpinned names, version ranges, URLs and options are refused.
+- `runPython` resolves with the exit code whatever it is. It rejects only if Python cannot start, `signal` is aborted, or it prints more than 64 MB (`maxOutputBytes`). Write large results to a file in the project folder instead.
+- The script sees only safe variables (`PATH`, the user's folders, temporary space, proxies) plus `env`. It never sees API keys, and never loads packages from the user's own Python.
+- The first setup downloads about 50 MB, and a package like Docling much more. Raise your job's `maxMs` if needed, and pass `ctx.signal` so a cancel stops it.
+- The pinned versions are in `packages/core/src/python/release.ts`. Changing them sets everything up again on each computer's next use.
+
 ## Never copy a whole error into the database
 
 A model or network error can contain the researcher's API key (inside a request header or URL, for example). The worker removes keys from error messages that pass through its model wrapper and from `job.error`. It cannot clean what **you** copy somewhere else.
@@ -126,7 +167,7 @@ A model or network error can contain the researcher's API key (inside a request 
 
 - After you write to your tables, call `ctx.dataChanged(topic?)`, so open screens load again.
 - Folders: `ctx.projectDir` (the project) and `ctx.dataDir` (downloaded models and tools, shared by all projects). Source keys: [queries-and-screens.md](queries-and-screens.md#source-keys-and-settings).
-- `ctx.progress(message, data?)` is what the researcher sees live. Say which source, which paper, which experiment.
+- `ctx.progress(message, data?)` is what the researcher sees live. Say which source, which paper, which experiment. Put the same in `data` as a `ProgressData` from contracts, so the Jobs screen can show it: `ctx.progress('Searching arXiv', { source: 'arxiv', done: 3, total: 8 } satisfies ProgressData)`.
 - Read other areas only through `ctx.ports`. Never import another feature package.
 - Table names start with your prefix. No foreign keys to another area's tables. See [workflow.md](workflow.md#database-migrations).
 - Test a handler by running it through `createJobRunner` with a real project from `openProject` in a temp folder. `test/setup.ts` and `test/demo.test.ts` in your package show how.

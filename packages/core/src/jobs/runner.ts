@@ -18,12 +18,13 @@ import {
   type Ports,
   sharedJobs,
 } from '@libre/contracts'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm'
 import { writeAudit } from '../audit'
 import type { ProjectHandle } from '../db/open'
 import { coreApprovals, coreJobs } from '../db/schema'
 import { type AppHost, createBaseContext } from '../host'
 import type { DataEvent } from '../queries'
+import { MAX_TIMER_MS } from '../timers'
 import {
   type ApprovalAnswer,
   CANCELLED_RESPONSE,
@@ -36,6 +37,7 @@ import {
   toApproval,
 } from './approvals'
 import {
+  ChildLimitError,
   defaultSleep,
   JobCancelledError,
   JobStoppedError,
@@ -46,11 +48,15 @@ import {
 
 export const DEFAULT_LIMITS = { maxSteps: 200, maxMs: 30 * 60_000, maxAttempts: 3 } as const
 
+/**
+ * How many jobs one job may start (`perJob`, over all its runs), and how many levels a chain of jobs
+ * that start jobs may go below the job that began it (`depth`). They stop runaway loops.
+ */
+export const DEFAULT_CHILD_LIMITS = { perJob: 1000, depth: 10 } as const
+
 /** Base wait before the first retry; doubles on each further retry. */
 const RETRY_BASE_MS = 500
 const DEFAULT_STOP_WAIT_MS = 2000
-/** setTimeout cannot wait longer than this; longer limits mean "no time limit". */
-const MAX_TIMER_MS = 2 ** 31 - 1
 const FINISHED: JobStatus[] = ['succeeded', 'failed', 'cancelled']
 
 export type RunnerEvent =
@@ -77,12 +83,23 @@ export interface JobRunnerOptions {
   host?: AppHost
   /** How long `stop()` waits for a handler that ignores its signal. Defaults to 2 seconds. */
   stopWaitMs?: number
+  /** Limits on jobs that start jobs. Defaults to `DEFAULT_CHILD_LIMITS`. */
+  childLimits?: { perJob?: number; depth?: number }
+  /**
+   * How many jobs may run at the same time. It is read each time a job could start, so a new value
+   * counts for the next job; running jobs are never stopped because of it. Defaults to 1.
+   */
+  concurrency?: () => number
 }
 
 export interface JobRunner {
   /** Validates `input` with the handler's schema and stores a `queued` job. */
   enqueue(module: ModuleId, type: string, input: unknown): JobId
-  /** Runs queued jobs, one at a time, until none is queued. Calls are serialized. */
+  /**
+   * Runs queued jobs, oldest first and up to `concurrency` at the same time, until none is queued
+   * or running. A call while jobs run makes the runner look for queued jobs again, and returns the
+   * same promise. It rejects if the runner itself failed, not when a job failed.
+   */
   tick(): Promise<void>
   /**
    * Records and audits the researcher's answer, emits the resolved approval and re-queues the job
@@ -122,7 +139,32 @@ const toJob = ({ parentKey: _key, ...row }: JobRow): Job => ({
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
 
 /**
- * Single-threaded job runner. Approvals use a replay model: a handler that asks for an approval
+ * Throws if a module handles a job of `sharedJobs` (in `@libre/contracts`) that is not its own, or
+ * with another input schema than the one there. Other areas start these jobs with `sharedJob()`,
+ * which checks their input against that schema, so the owner must use exactly the same one.
+ */
+export function checkSharedJobs(modules: readonly FeatureModule[]): void {
+  for (const m of modules) {
+    for (const h of m.jobs) {
+      if (!Object.hasOwn(sharedJobs, h.type)) continue
+      const shared = sharedJobs[h.type as keyof typeof sharedJobs]
+      if (shared.module !== m.id) {
+        throw new Error(
+          `Job "${h.type}" belongs to module "${shared.module}", so "${m.id}" may not handle it`,
+        )
+      }
+      if (h.input !== shared.input) {
+        throw new Error(
+          `Job "${h.type}" in "${m.id}" must use its input schema from sharedJobs in @libre/contracts`,
+        )
+      }
+    }
+  }
+}
+
+/**
+ * Job runner. It runs up to `concurrency` jobs at the same time, in one thread: their handlers take
+ * turns at each `await`, and every database statement runs on the one connection. Approvals use a replay model: a handler that asks for an approval
  * that is not answered yet is unwound with `PauseForApproval` and the job waits; once answered the
  * job is re-queued and the handler runs again from the start, skipping finished work via its
  * checkpoint, and the same approval key now returns the stored outcome.
@@ -147,6 +189,8 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   const now = opts.now ?? Date.now
   const redact = opts.redact ?? ((text: string) => text)
   const scrub = opts.scrub ?? (<T>(value: T) => value)
+  const maxChildren = opts.childLimits?.perJob ?? DEFAULT_CHILD_LIMITS.perJob
+  const maxDepth = opts.childLimits?.depth ?? DEFAULT_CHILD_LIMITS.depth
 
   let stopping: Promise<void> | null = null
   let stopped = false
@@ -163,6 +207,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
   }
 
   const handlerKey = (module: ModuleId, type: string) => `${module}:${type}`
+  checkSharedJobs(opts.modules)
   const handlers = new Map<string, JobHandler<unknown>>()
   for (const m of opts.modules) {
     for (const h of m.jobs) {
@@ -172,11 +217,27 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     }
   }
 
-  /** The job `tick` is working on, including while it waits between retries. */
-  let currentJob: JobId | null = null
-  /** Aborts the handler run in progress (cancel or time limit). */
-  let activeRun: { jobId: JobId; controller: AbortController } | null = null
-  let tickChain: Promise<void> = Promise.resolve()
+  /** Jobs being worked on, also while they wait between retries. Each settles when its job is done with. */
+  const inFlight = new Map<JobId, Promise<void>>()
+  /** Aborts each handler run in progress (cancel, time limit or stop). */
+  const activeRuns = new Map<JobId, AbortController>()
+  /** The loop that starts jobs, while it runs. */
+  let draining: Promise<void> | null = null
+  /** Set by `tick`, so the loop looks for queued jobs once more before it ends. */
+  let rerun = false
+  /** Wakes the loop while it waits for a job to end, so that it can start more. */
+  let wakeLoop = () => {}
+
+  /** How many jobs may run now. A broken setting must not stop jobs from running at all. */
+  function limit(): number {
+    let n = 1
+    try {
+      n = opts.concurrency?.() ?? 1
+    } catch {
+      // Ignored on purpose: one job at a time is always safe.
+    }
+    return Number.isFinite(n) ? Math.max(1, Math.floor(n)) : 1
+  }
 
   function readJob(id: JobId): Job | undefined {
     const row = db.select().from(coreJobs).where(eq(coreJobs.id, id)).get()
@@ -288,6 +349,38 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     return id
   }
 
+  /** Throws `ChildLimitError` if `parent` may not start one more job. */
+  function checkChildLimits(parent: Job): void {
+    const started =
+      db
+        .select({ n: sql<number>`count(*)` })
+        .from(coreJobs)
+        .where(eq(coreJobs.parentJobId, parent.id))
+        .get()?.n ?? 0
+    if (started >= maxChildren) {
+      throw new ChildLimitError(
+        `Job ${parent.id} has already started ${started} jobs, the most one job may start`,
+      )
+    }
+    // The new job would be one level below `parent`. Count the levels above it.
+    let levels = 0
+    let above: string | null = parent.parentJobId ?? null
+    while (above !== null) {
+      levels++
+      if (levels >= maxDepth) {
+        throw new ChildLimitError(
+          `Job ${parent.id} may not start a job: jobs that start jobs may go at most ${maxDepth} levels deep`,
+        )
+      }
+      const row: { parent: string | null } | undefined = db
+        .select({ parent: coreJobs.parentJobId })
+        .from(coreJobs)
+        .where(eq(coreJobs.id, above))
+        .get()
+      above = row?.parent ?? null
+    }
+  }
+
   /** The job that `parent` started with this key, starting it if there is none yet. */
   function startChild(parent: Job, key: string, request: EnqueueRequest): JobId {
     const existing = db
@@ -296,12 +389,15 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       .where(and(eq(coreJobs.parentJobId, parent.id), eq(coreJobs.parentKey, key)))
       .get()
     if (existing) return existing.id as JobId
+    checkChildLimits(parent)
     const { module, type } = request
     const input = scrub(request.input)
     checkRequest(module, type, input)
-    // One insert, so a crash leaves either no job or the whole job. `drain` runs it: it looks for
-    // queued jobs again after each job.
-    return insertJob({ module, type, input }, { id: parent.id, key })
+    // One insert, so a crash leaves either no job or the whole job. `drain` runs it, at once if
+    // fewer jobs than the limit are running.
+    const id = insertJob({ module, type, input }, { id: parent.id, key })
+    wakeLoop()
+    return id
   }
 
   function patchJob(
@@ -331,7 +427,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
 
     const controller = new AbortController()
     const { signal } = controller
-    activeRun = { jobId, controller }
+    activeRuns.set(jobId, controller)
     let steps = current.steps
     let closed = false
     // The first pause or step-limit signal wins even if the handler catches it.
@@ -364,7 +460,16 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       },
       enqueue(key, request) {
         assertRunning()
-        return startChild(job, scrub(key), request)
+        try {
+          return startChild(job, scrub(key), request)
+        } catch (e) {
+          // Like the step limit: the job fails for good, even if the handler catches this.
+          if (e instanceof ChildLimitError) {
+            fatal ??= e
+            throw fatal
+          }
+          throw e
+        }
       },
       step() {
         assertRunning()
@@ -428,7 +533,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     } finally {
       closed = true
       clearTimeout(timer)
-      activeRun = null
+      activeRuns.delete(jobId)
     }
   }
 
@@ -460,7 +565,6 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     const used = Math.max(job.attempts, 1)
     if (job.attempts === 0) patchJob(job.id, { attempts: 1 })
 
-    currentJob = job.id
     try {
       await withRetry((attempt) => runAttempt(job, handler, parsed.data, limits, attempt > 0), {
         maxAttempts: Math.max(1, limits.maxAttempts - used + 1),
@@ -481,30 +585,62 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
         // No-op when the job was cancelled meanwhile: it stays cancelled.
         fail(job.id, ['running'], messageOf(e))
       }
-    } finally {
-      currentJob = null
     }
   }
 
-  async function drain(): Promise<void> {
-    while (!stopped) {
-      const next = db
-        .select()
-        .from(coreJobs)
-        .where(eq(coreJobs.status, 'queued'))
-        .orderBy(asc(coreJobs.createdAt), asc(sql`rowid`))
-        .limit(1)
-        .get()
+  /** The oldest queued job that is not being worked on already. */
+  function nextQueued(): Job | undefined {
+    const busy = [...inFlight.keys()]
+    const row = db
+      .select()
+      .from(coreJobs)
+      .where(
+        and(
+          eq(coreJobs.status, 'queued'),
+          busy.length === 0 ? undefined : notInArray(coreJobs.id, busy),
+        ),
+      )
+      .orderBy(asc(coreJobs.createdAt), asc(sql`rowid`))
+      .limit(1)
+      .get()
+    return row && toJob(row)
+  }
+
+  /** Starts queued jobs until `limit()` of them are being worked on. */
+  function fill(errors: unknown[]): void {
+    while (!stopped && inFlight.size < limit()) {
+      const next = nextQueued()
       if (!next) return
-      await runJob(toJob(next))
+      const work = runJob(next)
+        .catch((e: unknown) => void errors.push(e))
+        .finally(() => {
+          inFlight.delete(next.id)
+          wakeLoop()
+        })
+      inFlight.set(next.id, work)
     }
+  }
+
+  /** Runs jobs until none is queued or being worked on. Rejects with the runner's first own error. */
+  async function drain(): Promise<void> {
+    const errors: unknown[] = []
+    for (;;) {
+      fill(errors)
+      if (inFlight.size === 0) break
+      // Wakes when a job ends, a job starts another, or `tick` is called.
+      await new Promise<void>((resolve) => {
+        wakeLoop = resolve
+      })
+    }
+    wakeLoop = () => {}
+    if (errors.length > 0) throw errors[0]
   }
 
   async function shutDown(): Promise<void> {
     interruptWaits()
-    activeRun?.controller.abort(new JobStoppedError(activeRun.jobId))
-    // The loop ends by itself now: its handler was aborted and its waits were interrupted.
-    await tickChain
+    for (const [jobId, controller] of activeRuns) controller.abort(new JobStoppedError(jobId))
+    // The loop ends by itself now: its handlers were aborted and their waits were interrupted.
+    await draining?.catch(() => {})
     let timer: NodeJS.Timeout | undefined
     const waitedLongEnough = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, opts.stopWaitMs ?? DEFAULT_STOP_WAIT_MS)
@@ -522,9 +658,20 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
 
     tick() {
       if (stopped) return Promise.resolve()
-      const run = tickChain.then(drain)
-      tickChain = run.catch(() => {})
-      return run
+      rerun = true
+      wakeLoop()
+      draining ??= (async () => {
+        try {
+          // `rerun` is checked with no await before `draining` is cleared, so no call is lost.
+          while (rerun && !stopped) {
+            rerun = false
+            await drain()
+          }
+        } finally {
+          draining = null
+        }
+      })()
+      return draining
     },
 
     respond(approvalId, r) {
@@ -604,7 +751,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       })()
       emitJob(jobId)
       for (const id of closed) emitApproval(id)
-      if (activeRun?.jobId === jobId) activeRun.controller.abort(new JobCancelledError(jobId))
+      activeRuns.get(jobId)?.abort(new JobCancelledError(jobId))
     },
 
     recover() {
@@ -616,7 +763,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
         .all()
         .map(toJob)
       for (const job of orphans) {
-        if (job.id === currentJob) continue
+        if (inFlight.has(job.id)) continue
         const handler = handlers.get(handlerKey(job.module, job.type))
         const maxAttempts = handler?.limits?.maxAttempts ?? DEFAULT_LIMITS.maxAttempts
         if (job.attempts >= maxAttempts) {

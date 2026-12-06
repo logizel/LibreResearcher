@@ -23,6 +23,17 @@ export class TimeLimitError extends Error {
   }
 }
 
+/**
+ * A job tried to start more jobs than one job may, or a chain of jobs that start jobs grew too deep.
+ * It stops runaway loops. Not retried.
+ */
+export class ChildLimitError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ChildLimitError'
+  }
+}
+
 /** The researcher cancelled the job. It is `ctx.signal.reason` after a cancel. Not retried. */
 export class JobCancelledError extends Error {
   readonly jobId: JobId
@@ -53,6 +64,7 @@ export function isRetryable(e: unknown): boolean {
   return !(
     e instanceof StepLimitError ||
     e instanceof TimeLimitError ||
+    e instanceof ChildLimitError ||
     e instanceof JobCancelledError ||
     e instanceof JobStoppedError ||
     e instanceof PauseForApproval

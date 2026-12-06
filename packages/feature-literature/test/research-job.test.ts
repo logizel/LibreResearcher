@@ -1,0 +1,89 @@
+import { PlannerOutputSchema } from '@libre/contracts'
+import { describe, expect, it } from 'vitest'
+import { savePlan } from '../src/db/plans'
+import type { SourcePaper } from '../src/sources/types'
+import { createLiteratureModule } from '../src/worker'
+import { setup } from './setup'
+
+const plan = PlannerOutputSchema.parse({
+  brief: { summary: 'S', inclusionCriteria: ['I'], exclusionCriteria: ['E'] },
+  subQuestions: [{ id: 'q1', text: 'How?' }],
+  queries: [{ subQuestionId: 'q1', text: 'graph', synonyms: [] }],
+})
+
+const input = { topic: 'graphs', venue: 'Conf', yearFrom: 2020, yearTo: 2024 }
+
+const found: SourcePaper = {
+  doi: '10.1/a',
+  title: 'Graph A',
+  year: 2022,
+  authors: ['Ada Lovelace'],
+  sources: ['openalex'],
+}
+
+const noId: SourcePaper = {
+  title: 'Graph B',
+  year: 2023,
+  authors: ['Grace Hopper'],
+  sources: ['crossref'],
+}
+
+const reference: SourcePaper = {
+  doi: '10.1/ref',
+  title: 'Referenced',
+  year: 2018,
+  authors: ['Alan Turing'],
+  sources: ['openalex'],
+}
+
+describe('literature.research', () => {
+  it('searches with the approved years, chases citations, and is safe to re-run', async () => {
+    const requests: { yearFrom?: number; yearTo?: number }[] = []
+    const { project, runner, events } = setup({
+      module: createLiteratureModule({
+        research: {
+          clients: [
+            {
+              id: 'openalex',
+              search: async (req) => {
+                requests.push(req)
+                return [found, noId]
+              },
+            },
+          ],
+          citationClients: [
+            {
+              id: 'openalex',
+              search: async () => [],
+              citations: async () => ({ references: [reference], citing: [] }),
+            },
+          ],
+        },
+      }),
+    })
+    savePlan(project.db, { jobId: 'job_seed', input, output: plan, approved: true })
+
+    runner.enqueue('literature', 'literature.research', {
+      subQuestion: { id: 'q1', text: 'How?' },
+      queries: [{ subQuestionId: 'q1', text: 'graph', synonyms: [] }],
+    })
+    await runner.tick()
+
+    const job = runner.list().find((j) => j.type === 'literature.research')
+    expect(job?.status).toBe('succeeded')
+    expect(requests[0]).toMatchObject({ yearFrom: 2020, yearTo: 2024 })
+    expect(project.sqlite.prepare('select count(*) c from lit_papers').get()).toEqual({ c: 3 })
+    expect(project.sqlite.prepare('select count(*) c from lit_citations').get()).toEqual({ c: 1 })
+    expect(project.sqlite.prepare('select sub_question_id from lit_search_log').all()).toEqual([
+      { sub_question_id: 'q1' },
+    ])
+
+    project.sqlite.prepare("update core_jobs set status = 'queued' where id = ?").run(job?.id)
+    await runner.tick()
+
+    expect(project.sqlite.prepare('select count(*) c from lit_papers').get()).toEqual({ c: 3 })
+    expect(project.sqlite.prepare('select count(*) c from lit_citations').get()).toEqual({ c: 1 })
+    expect(project.sqlite.prepare('select count(*) c from lit_search_log').get()).toEqual({ c: 1 })
+    expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'papers' })
+  })
+})

@@ -1,0 +1,55 @@
+{
+  "schema_name": "DoclingDocument",
+  "version": "1.0.0",
+  "name": "sample",
+  "origin": { "mimetype": "application/pdf", "filename": "sample.pdf" },
+  "pages": {
+    "1": { "size": { "width": 612.0, "height": 792.0 }, "page_no": 1 }
+  },
+  "texts": [
+    {
+      "self_ref": "#/texts/0",
+      "label": "section_header",
+      "prov": [
+        {
+          "page_no": 1,
+          "bbox": { "l": 72, "t": 100, "r": 500, "b": 80, "coord_origin": "TOPLEFT" }
+        }
+      ],
+      "text": "Methods"
+    },
+    {
+      "self_ref": "#/texts/1",
+      "label": "text",
+      "prov": [
+        {
+          "page_no": 1,
+          "bbox": { "l": 72, "t": 700, "r": 500, "b": 680, "coord_origin": "TOPLEFT" }
+        }
+      ],
+      "text": "Graph neural networks work well."
+    }
+  ],
+  "tables": [
+    {
+      "self_ref": "#/tables/0",
+      "label": "table",
+      "prov": [
+        {
+          "page_no": 1,
+          "bbox": { "l": 72, "t": 600, "r": 400, "b": 560, "coord_origin": "TOPLEFT" }
+        }
+      ],
+      "data": {
+        "table_cells": [
+          { "text": "Dataset", "start_row_offset_idx": 0, "start_col_offset_idx": 0 },
+          { "text": "Score", "start_row_offset_idx": 0, "start_col_offset_idx": 1 },
+          { "text": "Cora", "start_row_offset_idx": 1, "start_col_offset_idx": 0 },
+          { "text": "0.9", "start_row_offset_idx": 1, "start_col_offset_idx": 1 }
+        ],
+        "num_rows": 2,
+        "num_cols": 2
+      }
+    }
+  ]
+}
