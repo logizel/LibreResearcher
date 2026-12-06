@@ -21,13 +21,27 @@ const tmpDirs: string[] = []
 const projects: ProjectHandle[] = []
 
 afterEach(() => {
-  for (const p of projects.splice(0)) p.close()
-  for (const d of tmpDirs.splice(0)) {
+  for (const p of projects.splice(0)) {
     try {
-      fs.rmSync(d, { recursive: true, force: true })
+      p.close()
     } catch {
-      // On Windows, SQLite WAL file locks may persist briefly after close().
-      // The directory will be cleaned up by the OS temp cleaner.
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
+  }
+  for (const d of tmpDirs.splice(0)) {
+    let attempts = 3
+    while (attempts-- > 0) {
+      try {
+        fs.rmSync(d, { recursive: true, force: true })
+        break
+      } catch {
+        if (attempts === 0) {
+          // On Windows, SQLite WAL file locks may persist briefly after close().
+          // The directory will be cleaned up by the OS temp cleaner.
+        }
+      }
     }
   }
 })
