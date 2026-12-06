@@ -32,6 +32,13 @@ export {
   VaultUnavailableError,
 } from './keys/vault'
 export { createFakeModel } from './models/fake'
+export {
+  createLocalModelThread,
+  type EmbedThreadOptions,
+  type LocalModelThread,
+  type LocalModelThreadOptions,
+  localModelThread,
+} from './models/localThread'
 export { redactModel } from './models/redact'
 export {
   createModelRegistry,
