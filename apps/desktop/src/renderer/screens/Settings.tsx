@@ -19,20 +19,13 @@ import {
 import { Button } from '@libre/ui'
 import { useEffect, useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
+import { familyOf, PROVIDER_KINDS } from '../providers'
 import { useAction } from '../useAction'
 import { HelpNote } from './HelpNote'
 import { KeyRow } from './KeyRow'
 import { SecretRow } from './SecretRow'
 
 type Agent = ModelAssignment['agentId']
-
-const KINDS: { id: ProviderConfig['kind']; label: string; family: string }[] = [
-  { id: 'openai', label: 'OpenAI', family: 'gpt' },
-  { id: 'anthropic', label: 'Anthropic', family: 'claude' },
-  { id: 'google', label: 'Google', family: 'gemini' },
-  { id: 'openai-compatible', label: 'OpenAI-compatible server', family: '' },
-]
-const familyOf = (kind: ProviderConfig['kind']) => KINDS.find((k) => k.id === kind)?.family ?? ''
 
 const appSettingIds = Object.keys(APP_SETTING_LABELS) as (keyof AppSettings)[]
 
@@ -168,7 +161,7 @@ export function Settings() {
               value={p.kind}
               onChange={(e) => editProvider(i, { kind: e.target.value as ProviderConfig['kind'] })}
             >
-              {KINDS.map((k) => (
+              {PROVIDER_KINDS.map((k) => (
                 <option key={k.id} value={k.id}>
                   {k.label}
                 </option>

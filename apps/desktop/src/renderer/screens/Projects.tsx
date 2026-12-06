@@ -1,10 +1,10 @@
-import type { Project, RecentProject } from '@libre/contracts'
+import type { Project, ProjectCreateRequest, RecentProject } from '@libre/contracts'
 import { Button } from '@libre/ui'
-import { type FormEvent, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
+import { createProject, planNotStarted } from '../setup'
 import { useAction } from '../useAction'
-
-const thisYear = new Date().getFullYear()
+import { ProjectForm } from './ProjectForm'
 
 export function Projects({
   project,
@@ -18,7 +18,7 @@ export function Projects({
   const { error, run } = useAction()
   const [busy, setBusy] = useState(false)
   const [recent, setRecent] = useState<RecentProject[]>([])
-  const [dir, setDir] = useState('')
+  const [planError, setPlanError] = useState<string | null>(null)
 
   useEffect(() => {
     window.libre.invoke('project:recent').then(setRecent, () => setRecent([]))
@@ -26,6 +26,7 @@ export function Projects({
 
   const change = (action: () => Promise<unknown>) =>
     run(async () => {
+      setPlanError(null)
       setBusy(true)
       try {
         await action()
@@ -46,33 +47,20 @@ export function Projects({
       if (folder !== null) await open(folder)
     })
 
-  const pickForNew = () =>
-    run(async () => {
-      const folder = await window.libre.invoke('project:pickDir')
-      if (folder !== null) setDir(folder)
+  const create = (req: ProjectCreateRequest) =>
+    change(async () => {
+      const { plan } = await createProject(req)
+      if (!plan.ok) {
+        setPlanError(planNotStarted(plan.error))
+      }
     })
-
-  const create = (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault()
-    const form = new FormData(e.currentTarget)
-    const text = (name: string) => String(form.get(name) ?? '').trim()
-    return change(() =>
-      window.libre.invoke('project:create', {
-        dir,
-        name: text('name'),
-        topic: text('topic'),
-        venue: text('venue'),
-        yearFrom: Number(text('yearFrom')),
-        yearTo: Number(text('yearTo')),
-      }),
-    )
-  }
 
   return (
     <section className="app-screen">
       <h1>Projects</h1>
       <ErrorNote message={error} />
       <ErrorNote message={closedReason} />
+      <ErrorNote message={planError} />
       <p>{project ? `Open now: ${project.name}` : 'No project is open.'}</p>
 
       <h2>Open a project</h2>
@@ -93,35 +81,11 @@ export function Projects({
       )}
 
       <h2>New project</h2>
-      <form className="app-form" onSubmit={create}>
-        <div className="app-row">
-          <Button onClick={pickForNew}>Choose folder…</Button>
-          <span className="app-muted">{dir || 'No folder chosen'}</span>
-        </div>
-        <label>
-          Name
-          <input name="name" required />
-        </label>
-        <label>
-          Topic
-          <input name="topic" required />
-        </label>
-        <label>
-          Venue
-          <input name="venue" />
-        </label>
-        <label>
-          From year
-          <input name="yearFrom" type="number" defaultValue={thisYear - 5} required />
-        </label>
-        <label>
-          To year
-          <input name="yearTo" type="number" defaultValue={thisYear} required />
-        </label>
-        <Button type="submit" variant="primary" disabled={busy || dir === ''}>
-          Create project
-        </Button>
-      </form>
+      <p className="app-muted">
+        A new project starts with the planner: it drafts a research brief and search queries for
+        your topic, and asks you to approve them in Approvals.
+      </p>
+      <ProjectForm busy={busy} submitLabel="Create project" onSubmit={create} />
     </section>
   )
 }

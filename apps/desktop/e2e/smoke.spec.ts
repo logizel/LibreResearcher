@@ -336,6 +336,40 @@ test('a weakly stored key needs a confirmation, and never reaches files or the p
   await expect(again.getByText('The key works.')).toBeVisible()
 })
 
+test('the first run asks for a model, tests its key, and then gets out of the way', async () => {
+  const KEY = 'sk-e2e-first-run-5151'
+  // A project is open (the test opens one), but no key is stored: the first run starts.
+  await expect(page.getByRole('heading', { name: 'Welcome to LibreResearcher' })).toBeVisible()
+  // A function, because a new launch gives a new page.
+  const getStarted = () => page.locator('nav[aria-label="Main"] a[href="#/welcome"]')
+  await expect(getStarted()).toBeVisible()
+
+  await page.getByLabel('Provider').selectOption('openai')
+  await page.getByLabel('Model name').fill('any')
+  await page.getByLabel('API key').fill(KEY)
+  await page.getByRole('button', { name: 'Save and test' }).click()
+  await page.getByRole('button', { name: 'Store it anyway' }).click()
+  await expect(page.getByText('A model with a stored key is set up')).toBeVisible()
+  await expect(getStarted()).toHaveCount(0)
+
+  expect(await invoke('settings:get')).toMatchObject({
+    providers: [{ id: 'openai', kind: 'openai' }],
+    assignments: expect.arrayContaining([
+      { agentId: 'planner', models: [{ providerId: 'openai', modelId: 'any' }] },
+    ]),
+  })
+  expect(await page.content()).not.toContain(KEY)
+  for (const file of ['keys.json', 'settings.json']) {
+    expect(fs.readFileSync(path.join(tmp, 'profile', file), 'utf8')).not.toContain(KEY)
+  }
+
+  // Setup is done, so the next start opens Projects.
+  await app.close()
+  await launch()
+  await expect(page.getByRole('heading', { name: 'Projects', exact: true })).toBeVisible()
+  await expect(getStarted()).toHaveCount(0)
+})
+
 test('the worker restarts once after a crash, then reports the error', async () => {
   const workerPid = () =>
     app.evaluate(
