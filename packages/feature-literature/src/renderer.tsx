@@ -1,8 +1,12 @@
 import type { FeatureUI } from '@libre/contracts'
+import { lazy } from 'react'
 import { Evidence } from './screens/Evidence'
 import { Home } from './screens/Home'
 import { Papers } from './screens/Papers'
 import { Screening } from './screens/Screening'
+
+// PDF.js needs a browser page as soon as it is imported, so the viewer loads only when opened.
+const PaperViewer = lazy(() => import('./screens/PaperViewer'))
 
 // Renderer entry: runs in the browser page. Never import Node modules, `@libre/core`,
 // `better-sqlite3` or drizzle from here or from anything it imports (test/renderer-safety.test.ts
@@ -15,5 +19,6 @@ export const literatureUI: FeatureUI = {
     { path: '/literature/papers', Component: Papers },
     { path: '/literature/screening', Component: Screening },
     { path: '/literature/evidence', Component: Evidence },
+    { path: '/literature/paper/:id', Component: PaperViewer },
   ],
 }
