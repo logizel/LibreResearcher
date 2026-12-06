@@ -50,6 +50,7 @@ export function createSourceHttp(opts: SourceHttpOptions = {}): SourceHttp {
     url: string,
     o: { headers?: Record<string, string>; ttlMs?: number; signal?: AbortSignal } | undefined,
     signal: AbortSignal,
+    parse: (res: Response) => Promise<T>,
   ): Promise<T> {
     const last = lastAt.get(source)
     if (last !== undefined) {
@@ -66,26 +67,42 @@ export function createSourceHttp(opts: SourceHttpOptions = {}): SourceHttp {
     }
     if (!res.ok) throw new Error(`${source} answered HTTP ${res.status}`)
 
-    const value = (await res.json()) as T
+    const value = await parse(res)
     cache.set(`${source}\n${url}`, { expires: now() + (o?.ttlMs ?? ttlMs), value })
     return value
   }
 
+  async function fetchWith<T>(
+    source: SourceId,
+    url: string,
+    o: { headers?: Record<string, string>; ttlMs?: number; signal?: AbortSignal } | undefined,
+    parse: (res: Response) => Promise<T>,
+  ): Promise<T> {
+    const key = `${source}\n${url}`
+    const hit = cache.get(key)
+    if (hit && hit.expires > now()) return hit.value as T
+    if (hit) cache.delete(key)
+
+    const signal = o?.signal
+      ? AbortSignal.any([o.signal, AbortSignal.timeout(TIMEOUT_MS)])
+      : AbortSignal.timeout(TIMEOUT_MS)
+    return request<T>(source, url, o, signal, parse)
+  }
+
   return {
-    async get<T>(
+    get<T>(
       source: SourceId,
       url: string,
       o?: { headers?: Record<string, string>; ttlMs?: number; signal?: AbortSignal },
     ): Promise<T> {
-      const key = `${source}\n${url}`
-      const hit = cache.get(key)
-      if (hit && hit.expires > now()) return hit.value as T
-      if (hit) cache.delete(key)
-
-      const signal = o?.signal
-        ? AbortSignal.any([o.signal, AbortSignal.timeout(TIMEOUT_MS)])
-        : AbortSignal.timeout(TIMEOUT_MS)
-      return request<T>(source, url, o, signal)
+      return fetchWith<T>(source, url, o, (res) => res.json() as Promise<T>)
+    },
+    getText(
+      source: SourceId,
+      url: string,
+      o?: { headers?: Record<string, string>; ttlMs?: number; signal?: AbortSignal },
+    ): Promise<string> {
+      return fetchWith(source, url, o, (res) => res.text())
     },
   }
 }

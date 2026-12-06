@@ -41,6 +41,12 @@ describe('source http', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 
+  it('returns text for XML sources', async () => {
+    const fetch = vi.fn(async () => new Response('<feed/>', { status: 200 }))
+    const http = createSourceHttp({ fetch, sleep: async () => {} })
+    expect(await http.getText('arxiv', 'https://x/feed')).toBe('<feed/>')
+  })
+
   it('throws a message with the source and status, without the URL', async () => {
     const http = createSourceHttp({
       fetch: async () => json({}, 500),

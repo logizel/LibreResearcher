@@ -7,6 +7,12 @@ export interface SourceHttp {
     url: string,
     opts?: { headers?: Record<string, string>; ttlMs?: number; signal?: AbortSignal },
   ): Promise<T>
+  /** For APIs that answer XML, such as arXiv. Same limits and cache as `get`. */
+  getText(
+    source: SourceId,
+    url: string,
+    opts?: { headers?: Record<string, string>; ttlMs?: number; signal?: AbortSignal },
+  ): Promise<string>
 }
 
 /** What every source client may use. */
