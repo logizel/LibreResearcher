@@ -176,6 +176,12 @@ export function getStoredPaper(db: BetterSQLite3Database, id: PaperId): StoredPa
   return row ? { ...toPaper(row), sourceIds: row.sourceIds } : null
 }
 
+/** A paper without the per-source ids, for other areas. */
+export function getPaper(db: BetterSQLite3Database, id: PaperId): Paper | null {
+  const row = db.select().from(lit_Papers).where(eq(lit_Papers.id, id)).get()
+  return row ? toPaper(row) : null
+}
+
 export function listStoredPapers(
   db: BetterSQLite3Database,
   filter: { included?: boolean } = {},
