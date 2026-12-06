@@ -21,8 +21,15 @@ const tmpDirs: string[] = []
 const projects: ProjectHandle[] = []
 
 afterEach(() => {
-  for (const p of projects.splice(0)) if (p.sqlite.open) p.close()
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const p of projects.splice(0)) p.close()
+  for (const d of tmpDirs.splice(0)) {
+    try {
+      fs.rmSync(d, { recursive: true, force: true })
+    } catch {
+      // On Windows, SQLite WAL file locks may persist briefly after close().
+      // The directory will be cleaned up by the OS temp cleaner.
+    }
+  }
 })
 
 /** A new project in a temporary folder, with this module's jobs and queries ready to run. */
