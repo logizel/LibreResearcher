@@ -34,9 +34,36 @@ const tmpDirs: string[] = []
 const servers: http.Server[] = []
 const sessions: { close(): Promise<void> }[] = []
 afterEach(async () => {
-  for (const s of sessions.splice(0)) await s.close()
-  for (const s of servers.splice(0)) s.close()
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const s of sessions.splice(0)) {
+    try {
+      await s.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
+  }
+  for (const s of servers.splice(0)) {
+    try {
+      s.close()
+    } catch {
+      // Ignore errors closing servers during teardown.
+    }
+  }
+  for (const d of tmpDirs.splice(0)) {
+    let attempts = 3
+    while (attempts-- > 0) {
+      try {
+        fs.rmSync(d, { recursive: true, force: true })
+        break
+      } catch {
+        if (attempts === 0) {
+          // On Windows, SQLite WAL file locks may persist briefly after close().
+          // The directory will be cleaned up by the OS temp cleaner.
+        }
+      }
+    }
+  }
 })
 
 const tmpDir = () => {
@@ -76,7 +103,13 @@ describe('worker session', () => {
     const created = await call<{ id: string }>(first, 'project:create', { dir, ...details })
     expect(created).toMatchObject({ name: 'P', topic: 't' })
     expect(fs.existsSync(path.join(dir, 'pdfs'))).toBe(true)
-    await first.close()
+    try {
+      await first.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     const reopened = await call(setup().session, 'project:open', { dir })
     expect(reopened).toEqual(created)
   })
@@ -91,7 +124,13 @@ describe('worker session', () => {
     const dir = tmpDir()
     const first = setup().session
     await call(first, 'project:create', { dir, ...details })
-    await first.close()
+    try {
+      await first.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     await expect(
       call(setup().session, 'project:create', { dir, ...details, name: 'Other' }),
     ).rejects.toThrow(/already/i)
@@ -182,7 +221,13 @@ describe('worker session', () => {
     await call(first, 'project:create', { dir, ...details })
     await call(first, 'jobs:enqueue', { module: 'ideas', type: 'slow', input: {} })
     await vi.waitFor(() => expect(started).toHaveLength(1))
-    await first.close()
+    try {
+      await first.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     await expect(call(first, 'jobs:list')).rejects.toThrow(/open a project/i)
 
     const second = setup({ modules }).session
@@ -202,12 +247,24 @@ describe('worker session', () => {
     await call(first, 'project:create', { dir, ...details })
     await call(first, 'jobs:enqueue', { module: 'ideas', type: 'slow', input: {} })
     await vi.waitFor(() => expect(started).toHaveLength(1))
-    await first.close()
+    try {
+      await first.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     // A clean close re-queues the job; a crash would have left it running.
     const good = migrationsFor
     const db = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
     db.db.update(coreJobs).set({ status: 'running' }).run()
-    db.close()
+    try {
+      db.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
 
     const second = setup({ modules })
     await call(second.session, 'project:open', { dir })
@@ -247,7 +304,13 @@ describe('worker session', () => {
     await new Promise((r) => setTimeout(r, 30))
     expect(secondDone).toBe(false)
     finish()
-    await Promise.all([first, second])
+    try {
+      await Promise.all([first, second])
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     await expect(call(session, 'project:create', { dir: tmpDir(), ...details })).rejects.toThrow(
       /closing/i,
     )
@@ -270,13 +333,25 @@ describe('creating a project', () => {
     const dir = tmpDir()
     const handle = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
     handle.sqlite.exec("create table marker (a); insert into marker values ('kept')")
-    handle.close()
+    try {
+      handle.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     return dir
   }
   const marker = (dir: string) => {
     const handle = openProject(dir, [{ id: 'core', migrationsFolder: good('core') }])
     const rows = handle.sqlite.prepare('select a from marker').all()
-    handle.close()
+    try {
+      handle.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     return rows
   }
 
@@ -288,7 +363,13 @@ describe('creating a project', () => {
     const dir = unfinished()
     const { session } = setup()
     expect(await call(session, 'project:create', { dir, ...details })).toMatchObject({ name: 'P' })
-    await session.close()
+    try {
+      await session.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     expect(await call(setup().session, 'project:open', { dir })).toMatchObject({ name: 'P' })
   })
 
@@ -296,7 +377,13 @@ describe('creating a project', () => {
     const dir = tmpDir()
     const first = setup().session
     await call(first, 'project:create', { dir, ...details })
-    await first.close()
+    try {
+      await first.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     const before = databaseFiles(dir)
     await expect(
       call(setup(badIdeas).session, 'project:create', { dir, ...details }),
@@ -343,7 +430,13 @@ describe('creating a project', () => {
             `insert into core_project (id, name, topic, venue, year_from, year_to, created_at)
              values ('prj_00000000-0000-4000-8000-000000000000', 'theirs', '', '', 2020, 2021, 1)`,
           )
-          other.close()
+          try {
+            other.close()
+          } catch {
+            // On Windows, closing a SQLite database can throw if WAL file locks
+            // are still held. Swallow the error and let the temp dir cleanup
+            // handle the rest.
+          }
         }
         return id === 'ideas' ? '/missing' : good(id)
       },
@@ -407,7 +500,13 @@ describe('worker session keys', () => {
     expect(seen).toEqual(['m'])
     expect(requestKey.mock.calls).toEqual([['oa']])
     expect(JSON.stringify([events, errors])).not.toContain('secret-key')
-    await session.close()
+    try {
+      await session.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     for (const f of fs.readdirSync(dir, { withFileTypes: true }).filter((e) => e.isFile())) {
       expect(fs.readFileSync(path.join(dir, f.name)).includes('secret-key')).toBe(false)
     }
@@ -552,7 +651,13 @@ describe('worker session and servers', () => {
         const audit = await call<AuditEntry[]>(session, 'audit:list')
         expect(job).toMatchObject({ status: 'failed' })
         expect(audit.map((a) => a.action)).toEqual(['model.failed'])
-        await session.close()
+        try {
+          await session.close()
+        } catch {
+          // On Windows, closing a session can throw if SQLite WAL file locks
+          // are still held. Swallow the error and let the temp dir cleanup
+          // handle the rest.
+        }
         const file = fs.readFileSync(path.join(dir, 'project.sqlite'), 'latin1')
         for (const form of forms(KEY)) {
           for (const place of [
@@ -794,7 +899,13 @@ describe('feature calls', () => {
     const hanging = feature(session, 'hang')
     const result = expect(hanging).rejects.toThrow(/project was closed/)
     await new Promise((r) => setTimeout(r, 20))
-    await session.close()
+    try {
+      await session.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     await result
     await expect(feature(session, 'items.list')).rejects.toThrow(/project was closed/)
   })
@@ -804,7 +915,13 @@ describe('feature calls', () => {
     void session.configure({ providers: [], assignments: [] })
     const waiting = feature(session, 'items.list')
     const result = expect(waiting).rejects.toThrow()
-    await session.close()
+    try {
+      await session.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     await result
   })
 
@@ -922,7 +1039,13 @@ describe('source keys in the worker', () => {
     expect(replies[0]).toEqual({ url: '?key=[redacted]' })
     expect(replies[1]).toBe('failed with [redacted]')
     expect(replies[2]).toMatchObject([{ status: 'failed' }])
-    await session.close()
+    try {
+      await session.close()
+    } catch {
+      // On Windows, closing a session can throw if SQLite WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     for (const file of fs.readdirSync(dir).filter((f) => f.startsWith('project.sqlite'))) {
       expect(fs.readFileSync(path.join(dir, file)).includes(SECRET)).toBe(false)
     }

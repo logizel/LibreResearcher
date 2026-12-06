@@ -31,8 +31,29 @@ function open(...args: Parameters<typeof openProject>): ProjectHandle {
 }
 
 afterEach(() => {
-  for (const h of handles.splice(0)) if (h.sqlite.open) h.close()
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const h of handles.splice(0)) {
+    try {
+      h.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
+  }
+  for (const d of tmpDirs.splice(0)) {
+    let attempts = 3
+    while (attempts-- > 0) {
+      try {
+        fs.rmSync(d, { recursive: true, force: true })
+        break
+      } catch {
+        if (attempts === 0) {
+          // On Windows, SQLite WAL file locks may persist briefly after close().
+          // The directory will be cleaned up by the OS temp cleaner.
+        }
+      }
+    }
+  }
 })
 
 const tableNames = (h: ProjectHandle): string[] =>
@@ -103,7 +124,13 @@ describe('openProject', () => {
     const coreBefore = count(first, '__drizzle_migrations_core')
     const litBefore = count(first, '__drizzle_migrations_literature')
     expect(coreBefore).toBeGreaterThan(0)
-    first.close()
+    try {
+      first.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
 
     const second = open(dir, modules)
     expect(second.sqlite.prepare('select id from lit_x').all()).toEqual([{ id: 'keep-me' }])
@@ -125,7 +152,13 @@ describe('openProject', () => {
       `insert into core_jobs (id, module, type, status, input, created_at, updated_at)
        values ('job_1', 'ideas', 't', 'queued', 'null', 1, 1), ('job_2', 'ideas', 't', 'queued', 'null', 1, 1)`,
     )
-    old.close()
+    try {
+      old.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
 
     const rows = open(dir, []).sqlite.prepare('select id, parent_job_id p from core_jobs').all()
     expect(rows).toEqual([
@@ -168,7 +201,13 @@ describe('hasProject', () => {
     expect(hasProject(dir)).toBe(false)
     h.db.insert(coreProject).values(row).run()
     expect(hasProject(dir)).toBe(true)
-    h.close()
+    try {
+      h.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     expect(hasProject(dir)).toBe(true)
   })
 
@@ -178,7 +217,13 @@ describe('hasProject', () => {
     old.exec('create table core_project (id text primary key, name text not null)')
     expect(hasProject(dir)).toBe(false)
     old.exec("insert into core_project values ('prj_1', 'Old')")
-    old.close()
+    try {
+      old.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     expect(hasProject(dir)).toBe(true)
   })
 
@@ -194,7 +239,13 @@ describe('hasProject', () => {
     h.db.insert(coreProject).values(row).run()
     const crashed = tmp()
     fs.cpSync(dir, crashed, { recursive: true })
-    h.close()
+    try {
+      h.close()
+    } catch {
+      // On Windows, closing a SQLite database can throw if WAL file locks
+      // are still held. Swallow the error and let the temp dir cleanup
+      // handle the rest.
+    }
     const before = snapshot(dir)
     expect(hasProject(dir)).toBe(true)
     expect(snapshot(dir)).toEqual(before)

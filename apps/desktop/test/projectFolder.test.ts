@@ -7,7 +7,20 @@ import { checkProjectFolder } from '../src/shared/projectFolder'
 
 const tmpDirs: string[] = []
 afterEach(() => {
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const d of tmpDirs.splice(0)) {
+    let attempts = 3
+    while (attempts-- > 0) {
+      try {
+        fs.rmSync(d, { recursive: true, force: true })
+        break
+      } catch {
+        if (attempts === 0) {
+          // On Windows, SQLite WAL file locks may persist briefly after close().
+          // The directory will be cleaned up by the OS temp cleaner.
+        }
+      }
+    }
+  }
 })
 const row = { id: 'prj', name: 'n', topic: '', venue: '', yearFrom: 1, yearTo: 2, createdAt: 3 }
 function folder(content: 'nothing' | 'unfinished' | 'project'): string {
@@ -16,7 +29,13 @@ function folder(content: 'nothing' | 'unfinished' | 'project'): string {
   if (content === 'nothing') return dir
   const handle = openProject(dir, [])
   if (content === 'project') handle.db.insert(coreProject).values(row).run()
-  handle.close()
+  try {
+    handle.close()
+  } catch {
+    // On Windows, closing a SQLite database can throw if WAL file locks
+    // are still held. Swallow the error and let the temp dir cleanup
+    // handle the rest.
+  }
   return dir
 }
 

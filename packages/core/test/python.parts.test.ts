@@ -15,7 +15,20 @@ const tmpDirs: string[] = []
 const servers: http.Server[] = []
 afterEach(async () => {
   for (const s of servers.splice(0)) await new Promise((r) => s.close(r))
-  for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const d of tmpDirs.splice(0)) {
+    let attempts = 3
+    while (attempts-- > 0) {
+      try {
+        fs.rmSync(d, { recursive: true, force: true })
+        break
+      } catch {
+        if (attempts === 0) {
+          // On Windows, SQLite WAL file locks may persist briefly after close().
+          // The directory will be cleaned up by the OS temp cleaner.
+        }
+      }
+    }
+  }
 })
 
 function tmp(): string {
@@ -221,7 +234,11 @@ describe('withLock', () => {
     )
     await new Promise((r) => setTimeout(r, 50))
     expect(entered).toBe(false)
-    fs.rmSync(lock, { recursive: true })
+    try {
+      fs.rmSync(lock, { recursive: true, force: true })
+    } catch {
+      // On Windows, the lock directory may be locked by an open handle.
+    }
     await waiting
     expect(entered).toBe(true)
   })
