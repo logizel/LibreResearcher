@@ -1,5 +1,5 @@
 import type { AuditEntry, Job } from '@libre/contracts'
-import { Button, invoke, ProgressLog } from '@libre/ui'
+import { Button, invoke, ProgressLog, ProgressSummary } from '@libre/ui'
 import { useEffect, useState } from 'react'
 import { uiModules } from '../../modules.ui'
 import { ErrorNote } from '../ErrorNote'
@@ -71,6 +71,7 @@ export function Jobs({ workspace }: { workspace: Workspace }) {
             )}
           </header>
           <ErrorNote message={job.error} />
+          {!FINISHED.includes(job.status) && <ProgressSummary latest={progress[job.id]?.at(-1)} />}
           <ProgressLog events={progress[job.id] ?? []} />
         </article>
       ))}

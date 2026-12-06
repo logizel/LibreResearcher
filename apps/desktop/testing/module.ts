@@ -1,4 +1,4 @@
-import { type FeatureModule, type JobHandler, sharedJob } from '@libre/contracts'
+import { type FeatureModule, type JobHandler, type ProgressData, sharedJob } from '@libre/contracts'
 import { fixtures } from '@libre/contracts/testing'
 import { sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import { z } from 'zod'
@@ -19,7 +19,8 @@ const demo: JobHandler<z.infer<typeof Label>> = {
   type: 'test.demo',
   input: Label,
   async run(ctx, { label }) {
-    ctx.progress('starting')
+    const now: ProgressData = { source: 'arxiv', paper: { title: label }, done: 1, total: 2 }
+    ctx.progress('starting', now)
     const outcome = ctx.approval('confirm', 'generic', { label })
     if (outcome.status === 'rejected') return
     if (ctx.getCheckpoint() !== null) return

@@ -162,6 +162,7 @@ From the next PR on, the `ownership` check works for real. None of this has been
 2. Tag the commit with the same number and push the tag: `git tag v0.1.0 && git push origin v0.1.0`. The tag must be `v` plus the app version, or the release stops at once.
 3. `.github/workflows/release.yml` runs the same checks as CI, then builds installers on Windows, macOS and Linux into a **draft** release.
 4. When all installers are there, open the draft on GitHub, read it, and **publish it by hand**. The auto-updater only sees published releases.
+5. Installed apps look for a published release at the start and every six hours (`src/main/updater.ts`). They download it in the background and ask once: **Restart now** or **Later**. Later installs it when the app quits. Failures (offline, an unsigned Mac app) are only logged. To test it, install the previous release, publish the new one, and start the old app: it must ask within a minute.
 
 ## Known limits (read before you promise anything)
 
@@ -170,7 +171,8 @@ From the next PR on, the `ownership` check works for real. None of this has been
 - **Auto-update on macOS needs a signed app.** It will not work until signing exists.
 - **Untested so far:** the GitHub workflows (CI, ownership, release) have never run on GitHub; Windows and macOS have not been tried; the Linux `.deb` installer has not been built or run; real keyrings (macOS Keychain, Windows, GNOME Keyring, KWallet) and real model providers have not been tried. Everything has been run on Linux with fakes.
 - **API keys are hidden only in errors.** The app removes keys from error messages. Source keys are also removed from what jobs and queries save or show through their context. It does not rewrite successful model answers, so a hostile server that echoes your key in a good answer would have it stored. Do not point the app at servers you do not trust.
-- **Queries and jobs share one thread.** Heavy computing in one of them holds up all the others.
+- **No image decoding with `sharp` on Linux.** It crashes the whole Electron process (electron#46323). Text embeddings are fine. Do not use image models from `@huggingface/transformers` (they decode with `sharp`); show images with PDF.js in the page instead.
+- **Queries and jobs share one thread.** Heavy computing in one of them holds up all the others. Local models must run in `localModelThread` (see [writing-jobs](writing-jobs.md#running-local-models-embeddings-rerankers)); the literature area's embedder and reranker do not yet.
 - **Jobs run at the same time** (3 by default, 1 to 8 in Settings), but in one thread. See [writing-jobs](writing-jobs.md#jobs-run-at-the-same-time).
 
 ## Conflict drill log

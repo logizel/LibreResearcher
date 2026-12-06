@@ -75,6 +75,12 @@ test('demo job runs through approval and audit', async () => {
   await expect(page).toHaveTitle(/LibreResearcher/)
   await nav('/jobs').click()
   await startJob('test.demo', { label: 'demo' })
+  // While it waits, the job shows what it works on now.
+  const now = page.getByRole('article', { name: 'test.demo' }).getByRole('status', {
+    name: 'Progress now',
+  })
+  await expect(now.getByText('arXiv')).toBeVisible()
+  await expect(now.getByText('1 of 2')).toBeVisible()
   await nav('/approvals').click()
   await page.getByRole('button', { name: 'Approve', exact: true }).click()
   await expect(page.getByText('Nothing is waiting for you.')).toBeVisible()
@@ -158,39 +164,52 @@ test('without fake ports, the areas’ own ports are used', async () => {
 
 test('the page is locked down', async () => {
   await expect(nav('/jobs')).toBeVisible()
-  const probe = await page.evaluate(async () => {
-    const w = window as unknown as {
-      require?: unknown
-      process?: unknown
-      libre: {
-        invoke(k: string, arg?: unknown): Promise<unknown>
-        on(k: string, cb: () => void): void
-      }
-    }
-    const message = (p: Promise<unknown>) => p.then(String, (e: Error) => e.message)
-    let badEvent = ''
-    try {
-      w.libre.on('keys:leak', () => {})
-    } catch (e) {
-      badEvent = (e as Error).message
-    }
-    const blocked = new Promise<string>((resolve) => {
-      document.addEventListener('securitypolicyviolation', (e) => resolve(e.effectiveDirective))
-      setTimeout(() => resolve('nothing was blocked'), 2000)
-    })
-    const script = document.createElement('script')
-    script.textContent = 'window.inlineScriptRan = true'
-    document.body.append(script)
-    return {
-      node: [typeof w.require, typeof w.process],
-      api: Object.keys(w.libre).sort(),
-      badChannel: await message(w.libre.invoke('keys:get', 'oa')),
-      badRequest: await message(w.libre.invoke('project:open', { dir: 1 })),
-      badEvent,
-      inlineScript: [await blocked, 'inlineScriptRan' in window],
-      popup: window.open('https://example.com') === null,
-    }
+  // This test failed once with Playwright's "Execution context was destroyed", which also stands
+  // for errors it does not know. Navigations are recorded so a failure says what really happened.
+  const navigations: string[] = []
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) navigations.push(frame.url())
   })
+  const explain = (step: string) => (e: Error) => {
+    throw new Error(
+      `${step} failed at ${page.url()} (navigations: ${JSON.stringify(navigations)}): ${e.message}`,
+    )
+  }
+  const probe = await page
+    .evaluate(async () => {
+      const w = window as unknown as {
+        require?: unknown
+        process?: unknown
+        libre: {
+          invoke(k: string, arg?: unknown): Promise<unknown>
+          on(k: string, cb: () => void): void
+        }
+      }
+      const message = (p: Promise<unknown>) => p.then(String, (e: Error) => e.message)
+      let badEvent = ''
+      try {
+        w.libre.on('keys:leak', () => {})
+      } catch (e) {
+        badEvent = (e as Error).message
+      }
+      const blocked = new Promise<string>((resolve) => {
+        document.addEventListener('securitypolicyviolation', (e) => resolve(e.effectiveDirective))
+        setTimeout(() => resolve('nothing was blocked'), 2000)
+      })
+      const script = document.createElement('script')
+      script.textContent = 'window.inlineScriptRan = true'
+      document.body.append(script)
+      return {
+        node: [typeof w.require, typeof w.process],
+        api: Object.keys(w.libre).sort(),
+        badChannel: await message(w.libre.invoke('keys:get', 'oa')),
+        badRequest: await message(w.libre.invoke('project:open', { dir: 1 })),
+        badEvent,
+        inlineScript: [await blocked, 'inlineScriptRan' in window],
+        popup: window.open('https://example.com') === null,
+      }
+    })
+    .catch(explain('The page probe'))
   expect(probe).toMatchObject({
     node: ['undefined', 'undefined'],
     api: ['invoke', 'on'],
@@ -201,19 +220,35 @@ test('the page is locked down', async () => {
     popup: true,
   })
   // Asked from main: Playwright's page would wait for the cancelled page load to finish.
-  const after = await app.evaluate(async ({ BrowserWindow }) => {
-    const contents = BrowserWindow.getAllWindows()[0]?.webContents
-    if (!contents) throw new Error('no window')
-    const prevented = new Promise<boolean>((resolve) => {
-      contents.on('will-navigate', (e) => setImmediate(() => resolve(e.defaultPrevented)))
-      setTimeout(() => resolve(false), 5000)
+  // Errors are returned, not thrown, so Playwright cannot replace them with a message of its own.
+  const after = await app
+    .evaluate(async ({ BrowserWindow }) => {
+      try {
+        const contents = BrowserWindow.getAllWindows()[0]?.webContents
+        if (!contents) throw new Error('no window')
+        const prevented = new Promise<boolean>((resolve) => {
+          contents.on('will-navigate', (e) => setImmediate(() => resolve(e.defaultPrevented)))
+          setTimeout(() => resolve(false), 5000)
+        })
+        // The script may report an error when the page starts to leave; what counts is below.
+        const script = await contents
+          .executeJavaScript("location.href = 'https://example.com/'; undefined")
+          .then(
+            () => 'ran',
+            (e: Error) => `failed: ${e.message}`,
+          )
+        const wasPrevented = await prevented
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        return { wasPrevented, url: contents.getURL(), script }
+      } catch (e) {
+        return { error: e instanceof Error ? `${e.message}\n${e.stack}` : String(e) }
+      }
     })
-    await contents.executeJavaScript("location.href = 'https://example.com/'; undefined")
-    const wasPrevented = await prevented
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    return { wasPrevented, url: contents.getURL() }
-  })
-  expect(after.wasPrevented).toBe(true)
+    .catch(explain('Navigating away from main'))
+  if ('error' in after) throw new Error(`Navigating away from main failed: ${after.error}`)
+  if (after.script !== 'ran')
+    test.info().annotations.push({ type: 'script', description: after.script })
+  expect(after.wasPrevented, `script ${after.script}`).toBe(true)
   expect(after.url).toMatch(/^app:\/\/libre\/index\.html/)
 })
 
