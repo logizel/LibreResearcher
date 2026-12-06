@@ -1,0 +1,1 @@
+DROP TABLE `lit_demo_items`;

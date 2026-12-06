@@ -1,0 +1,99 @@
+import { newId, type PaperId, type Passage, type PassageId } from '@libre/contracts'
+import { eq, sql } from 'drizzle-orm'
+import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
+import type { Embedder } from '../processing/embed'
+import type { ExtractedText } from '../processing/types'
+import { lit_Passages } from './schema'
+
+export interface PassageStoreContext {
+  db: BetterSQLite3Database
+  signal?: AbortSignal
+}
+
+type PassageRow = typeof lit_Passages.$inferSelect
+
+export function passageFromRow(row: PassageRow): Passage {
+  return {
+    id: row.id,
+    paperId: row.paperId,
+    text: row.text,
+    page: row.page,
+    bbox: row.bbox,
+    section: row.section ?? undefined,
+    kind: row.kind,
+    hiddenTextFlag: row.hiddenTextFlag,
+  }
+}
+
+/** All passages of a paper, hidden ones included, in the order they appear. */
+export function listPassages(db: BetterSQLite3Database, paperId: PaperId): Passage[] {
+  return db
+    .select()
+    .from(lit_Passages)
+    .where(eq(lit_Passages.paperId, paperId))
+    .orderBy(sql`rowid`)
+    .all()
+    .map(passageFromRow)
+}
+
+/** One passage, or null when it is hidden: hidden text never reaches an agent. */
+export function getPassage(db: BetterSQLite3Database, id: PassageId): Passage | null {
+  const row = db.select().from(lit_Passages).where(eq(lit_Passages.id, id)).get()
+  if (!row || row.hiddenTextFlag) return null
+  return passageFromRow(row)
+}
+
+/**
+ * Replace every passage of a paper. The FTS and vector triggers follow the delete, visible text is
+ * embedded in one call, and each vector's row id is stored on its passage. Safe to call again.
+ */
+export async function replacePassages(
+  ctx: PassageStoreContext,
+  paperId: PaperId,
+  passages: ExtractedText[],
+  embedder: Embedder,
+): Promise<Passage[]> {
+  ctx.signal?.throwIfAborted()
+  ctx.db.delete(lit_Passages).where(eq(lit_Passages.paperId, paperId)).run()
+
+  const now = Date.now()
+  const visible: { id: PassageId; text: string }[] = []
+  for (const passage of passages) {
+    const id = newId('pas') as PassageId
+    ctx.db
+      .insert(lit_Passages)
+      .values({
+        id,
+        paperId,
+        text: passage.text,
+        page: passage.page,
+        bbox: passage.bbox,
+        section: passage.section ?? null,
+        kind: passage.kind,
+        hiddenTextFlag: passage.hidden,
+        createdAt: now,
+      })
+      .run()
+    if (!passage.hidden) visible.push({ id, text: passage.text })
+  }
+
+  if (visible.length > 0) {
+    const vectors = await embedder.embed(
+      visible.map((passage) => passage.text),
+      { signal: ctx.signal },
+    )
+    for (let i = 0; i < visible.length; i++) {
+      const vector = vectors[i]
+      const result = ctx.db.run(
+        sql`insert into lit_passage_vec(embedding) values (${Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength)})`,
+      )
+      ctx.db
+        .update(lit_Passages)
+        .set({ vecRowid: Number(result.lastInsertRowid) })
+        .where(eq(lit_Passages.id, visible[i].id))
+        .run()
+    }
+  }
+
+  return listPassages(ctx.db, paperId)
+}

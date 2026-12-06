@@ -1,0 +1,47 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/** Design tokens. Import once from the app entry. */
+:root {
+  --lr-color-bg: #ffffff;
+  --lr-color-surface: #f6f7f9;
+  --lr-color-border: #e2e8f0;
+  --lr-color-text: #0f172a;
+  --lr-color-text-muted: #64748b;
+  --lr-color-primary: #2563eb;
+  --lr-color-primary-text: #ffffff;
+  --lr-color-danger: #dc2626;
+  --lr-space-1: 0.25rem;
+  --lr-space-2: 0.5rem;
+  --lr-space-3: 1rem;
+  --lr-space-4: 1.5rem;
+  --lr-radius: 8px;
+  --lr-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --lr-font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --lr-color-bg: #0f172a;
+    --lr-color-surface: #1e293b;
+    --lr-color-border: #334155;
+    --lr-color-text: #f8fafc;
+    --lr-color-text-muted: #94a3b8;
+    --lr-color-primary: #3b82f6;
+    --lr-color-primary-text: #ffffff;
+    --lr-color-danger: #f87171;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--lr-color-bg);
+  color: var(--lr-color-text);
+  font-family: var(--lr-font);
+  line-height: 1.5;
+}
