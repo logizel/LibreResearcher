@@ -129,6 +129,27 @@ ctx.step()
 - Use `generateText` with `Output.object`. **Do not use `generateObject`**. It is deprecated in the AI SDK version we use.
 - If the researcher has not assigned a model to the agent, `forAgent` throws `UnassignedAgentError`. With `LR_FAKE_MODELS=1` it returns fake models instead, and they answer `fake response` unless a script is given.
 
+## Running local models (embeddings, rerankers)
+
+Jobs and queries share one thread, so a local model run in a job holds up every screen. Measured in Electron: embedding 512 passages in batches of 16 blocked that thread 92% of the time, about 190 ms per batch. Run local models with `localModelThread` from `@libre/core` instead. It runs transformers.js in a thread of its own, keeps each model loaded once per process, and gives exactly the same results in the same total time; the longest stall drops to a few milliseconds.
+
+```ts
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { localModelThread } from '@libre/core'
+
+const thread = localModelThread({
+  // Your package depends on transformers, so you say where it is.
+  transformersUrl: pathToFileURL(createRequire(import.meta.url).resolve('@huggingface/transformers')).href,
+  cacheDir: path.join(ctx.dataDir, 'models'),
+})
+const { data, dims } = await thread.embed('Xenova/all-MiniLM-L6-v2', texts, { pooling: 'mean', normalize: true, dtype: 'q8' })
+const logits = await thread.scorePairs('Xenova/ms-marco-MiniLM-L-6-v2', query, texts) // one row per text
+```
+
+For the literature area this is one line each in `createTransformersEmbedder` and `createTransformersReranker`: pass a `load` that calls `thread.embed` or `thread.scorePairs`. A thread that dies fails the calls waiting on it, and the next call starts a new one. Do not use image models: `sharp` crashes Electron on Linux when it decodes an image.
+
 ## Running Python
 
 `@libre/core` sets up Python for you, the first time a job needs it: it downloads uv, has it install Python 3.12, and creates one environment that all projects share, in the app's data folder. Nothing needs admin rights. Later calls return at once.
