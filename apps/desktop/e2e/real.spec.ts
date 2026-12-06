@@ -58,7 +58,15 @@ test('a real model takes a new project through literature to a checked claim', a
   const profileDir = path.join(tmp, 'profile')
   const projectDir = path.join(tmp, 'project')
   const { app, page } = await launchApp({ profileDir, env: { LR_TEST_MODULE: '1' } })
-  const { invoke, feature } = invoker(page)
+  const { invoke, feature: call } = invoker(page)
+  /** A query's answer. The app's error ends the test with its own message. */
+  const feature = async (module: string, name: string, input?: unknown) => {
+    const answer = await call(module, name, input)
+    if (typeof answer === 'string' && answer.startsWith('Error: ')) {
+      throw new Error(`${module} ${name}: ${answer}`)
+    }
+    return answer
+  }
   const summary: Record<string, unknown> = { provider: kind, model: MODEL, topic: TOPIC }
   const started = Date.now()
   const timed = async <T>(name: string, step: () => Promise<T>): Promise<T> =>
@@ -184,8 +192,16 @@ test('a real model takes a new project through literature to a checked claim', a
     })
 
     await timed('screening', async () => {
-      await papersScreen()
-      await page.getByRole('button', { name: 'Screen papers' }).click()
+      // The Screen papers button screens every paper: hundreds of model calls on a real library.
+      // The test screens the 20 best ranked, which takes a few calls.
+      const ranked = (await feature('test', 'ports.papers')) as { id: string }[]
+      const paperIds = ranked.slice(0, 20).map((p) => p.id)
+      const queued = await invoke('jobs:enqueue', {
+        module: 'literature',
+        type: 'literature.screen',
+        input: { paperIds },
+      })
+      if (typeof queued === 'string') throw new Error(`literature.screen did not start: ${queued}`)
       await approve('screened_papers', 'literature.screen', 20 * MINUTE)
       await waitForJobs('literature.screen', 5 * MINUTE)
       summary.confirmedEvidence = ((await feature('test', 'ports.evidence')) as unknown[]).length

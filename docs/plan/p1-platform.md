@@ -116,7 +116,7 @@ Every box of the requirements diagram is in exactly one person's file. These are
 
 ## M2: integration
 
-- [ ] Run the integration checkpoint (see the [roadmap](roadmap.md)): the full app without fakes, and extend the e2e tests. *Built: `e2e/integration.spec.ts` (in CI: real literature data, read by the other areas through the real ports) and `e2e/real.spec.ts` (opt-in: the whole literature flow and a claim check with a real key). It found that the built app could process no paper (fixed) and that writing never gets passages from the real port (P3). Left: the real-key run, then tag `v0.1.0`. See [m2-checkpoint.md](m2-checkpoint.md).*
+- [ ] Run the integration checkpoint (see the [roadmap](roadmap.md)): the full app without fakes, and extend the e2e tests. *Built: `e2e/integration.spec.ts` (in CI: real literature data, read by the other areas through the real ports) and `e2e/real.spec.ts` (opt-in: the whole literature flow and a claim check with a real key). It found that the built app could process no paper and that screening could not run on a real library (both fixed), that writing never gets passages from the real port (P3), and that the worker crashes on the first library search of a large project (open). Left: fix that crash, a real-key run that passes end to end, then tag `v0.1.0`. See [m2-checkpoint.md](m2-checkpoint.md).*
 
 ## M3: experiments (`packages/feature-experiments`)
 
