@@ -125,15 +125,15 @@ Your packages and fakes are ready. Build in this order: sources, processing, lib
 - [x] Use paper search and citation chase. Write papers, citation links, and the search log (`ResearchInput` and `ResearchOutput`). No approval step.
 
 **Full text and on-device processing** (no paper text goes to an AI provider)
-- [ ] Get full text legally, in this order: arXiv, PubMed Central, Unpaywall, Semantic Scholar and OpenAlex links, then CORE. Store PDFs in `<project>/pdfs/`.
-- [ ] **Docling** splits each PDF into passages, sections and tables, with page positions (`page`, `bbox`) so PDF.js can highlight them. It installs through uv on the first PDF, with a progress bar.
-- [ ] **PDF.js fallback**: if Docling fails, use basic text extraction with positions instead, *so no paper is lost*.
-- [ ] **Hidden-text check**: flag text invisible to a reader (white, tiny or off-page) but readable by AI. Set `hiddenTextFlag`. **Flagged text is hidden from agents.**
-- [ ] **Embeddings**: a small transformers.js model, downloaded once, runs on the CPU, no API key. Vectors go into sqlite-vec in the project file (the extension is already loaded when a project opens).
+- [x] Get full text legally, in this order: arXiv, PubMed Central, Unpaywall, Semantic Scholar and OpenAlex links, then CORE. Store PDFs in `<project>/pdfs/`.
+- [x] **Docling** splits each PDF into passages, sections and tables, with page positions (`page`, `bbox`) so PDF.js can highlight them. It installs through uv on the first PDF, with a progress bar.
+- [x] **PDF.js fallback**: if Docling fails, use basic text extraction with positions instead, *so no paper is lost*.
+- [x] **Hidden-text check**: flag text invisible to a reader (white, tiny or off-page) but readable by AI. Set `hiddenTextFlag`. **Flagged text is hidden from agents.**
+- [x] **Embeddings**: a small transformers.js model, downloaded once, runs on the CPU, no API key. Vectors go into sqlite-vec in the project file (the extension is already loaded when a project opens).
 
 **Library search tool**
-- [ ] SQLite FTS5 keyword search plus sqlite-vec meaning search, then the **reranker** (transformers.js) returns the **best 8 to 15 passages**.
-- [ ] Every result carries its passage id, so agents can only cite what they were shown.
+- [x] SQLite FTS5 keyword search plus sqlite-vec meaning search, then the **reranker** (transformers.js) returns the **best 8 to 15 passages**.
+- [x] Every result carries its passage id, so agents can only cite what they were shown.
 
 **Screening (agent 3) and ranker**
 - [ ] **Screening ranker**: a simple TypeScript model that learns from the researcher's include and exclude choices and moves likely-relevant papers to the top.
