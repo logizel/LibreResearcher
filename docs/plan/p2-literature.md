@@ -141,14 +141,14 @@ Your packages and fakes are ready. Build in this order: sources, processing, lib
 - [x] **Evidence table**: method, dataset, metric and result per included paper. **Each cell is linked to its passage.** The researcher confirms it.
 
 **Screens**
-- [ ] Paper list, with search progress showing which source and which paper.
-- [ ] Screening view.
-- [ ] Evidence table.
-- [ ] **PDF viewer** (PDF.js) at `/literature/paper/:id`. `?passage=` jumps to the exact page and highlights the passage.
+- [x] Paper list, with search progress showing which source and which paper.
+- [x] Screening view.
+- [x] Evidence table.
+- [x] **PDF viewer** (PDF.js) at `/literature/paper/:id`. `?passage=` jumps to the exact page and highlights the passage.
 
 ## M2: make your ports real
 
-- [ ] Replace the fakes for `passages`, `papers`, `evidence`, `search` and `embed` with your tables, in `literatureModule.providePorts`.
+- [x] Replace the fakes for `passages`, `papers`, `evidence`, `search` and `embed` with your tables, in `literatureModule.providePorts`.
 - [ ] Integration checkpoint: P3's writing area runs against your real data.
 
 ## M3 and M4
