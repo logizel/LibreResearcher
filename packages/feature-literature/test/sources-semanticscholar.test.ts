@@ -23,7 +23,9 @@ function ctx(get: ReturnType<typeof vi.fn>, key: string | null = 'key-123'): Sou
 
 describe('semantic scholar client', () => {
   it('maps a search hit and sends the key in a header', async () => {
-    const get = vi.fn(async () => ({ data: [paper] }))
+    const get = vi.fn(async (_source: string, _url: string, _opts?: unknown) => ({
+      data: [paper],
+    }))
     const papers = await semanticScholarClient.search(
       { text: 'graph', yearFrom: 2020, yearTo: 2024, limit: 5 },
       ctx(get),

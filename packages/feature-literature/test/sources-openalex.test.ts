@@ -13,13 +13,17 @@ const work = {
   ids: { pmid: 'https://pubmed.ncbi.nlm.nih.gov/123' },
 }
 
-function ctx(get = vi.fn(async () => ({ results: [work] }))): SourceContext {
+function ctx(
+  get: ReturnType<typeof vi.fn> = vi.fn(async (_source: string, _url: string) => ({
+    results: [work],
+  })),
+): SourceContext {
   return { http: { get } as never, secret: () => null, settings: {} }
 }
 
 describe('openalex client', () => {
   it('maps a work and applies the year filter', async () => {
-    const get = vi.fn(async () => ({ results: [work] }))
+    const get = vi.fn(async (_source: string, _url: string) => ({ results: [work] }))
     const papers = await openAlexClient.search(
       { text: 'graph learning', yearFrom: 2020, yearTo: 2024, limit: 10 },
       ctx(get),

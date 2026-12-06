@@ -33,7 +33,7 @@ const arxivXml = `<?xml version="1.0" encoding="UTF-8"?>
 
 describe('arxiv client', () => {
   it('parses entries, strips the version and applies the submitted date filter', async () => {
-    const get = vi.fn(async () => arxivXml)
+    const get = vi.fn(async (_source: string, _url: string) => arxivXml)
     const papers = await arxivClient.search(request, ctx(get))
     expect(papers).toEqual([
       expect.objectContaining({
@@ -68,7 +68,7 @@ const crossrefBody = {
 
 describe('crossref client', () => {
   it('maps metadata and a PDF link', async () => {
-    const get = vi.fn(async () => crossrefBody)
+    const get = vi.fn(async (_source: string, _url: string) => crossrefBody)
     const papers = await crossrefClient.search(request, ctx(get))
     expect(papers[0]).toMatchObject({
       doi: '10.1234/abc',
@@ -168,7 +168,7 @@ describe('core client', () => {
   })
 
   it('sends the key in the Authorization header', async () => {
-    const get = vi.fn(async () => ({
+    const get = vi.fn(async (_source: string, _url: string, _opts?: unknown) => ({
       results: [
         {
           id: 7,
@@ -209,7 +209,7 @@ describe('unpaywall', () => {
   })
 
   it('looks a DOI up and returns the best PDF', async () => {
-    const get = vi.fn(async () => ({
+    const get = vi.fn(async (_source: string, _url: string) => ({
       best_oa_location: { url_for_pdf: 'https://x/p.pdf', url: 'https://x/landing' },
     }))
     const result = await unpaywallLookup('10.1/abc', ctx(get, { unpaywallEmail: 'me@example.com' }))
