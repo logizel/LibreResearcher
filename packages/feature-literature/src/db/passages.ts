@@ -12,7 +12,7 @@ export interface PassageStoreContext {
 
 type PassageRow = typeof lit_Passages.$inferSelect
 
-function toPassage(row: PassageRow): Passage {
+export function passageFromRow(row: PassageRow): Passage {
   return {
     id: row.id,
     paperId: row.paperId,
@@ -33,14 +33,14 @@ export function listPassages(db: BetterSQLite3Database, paperId: PaperId): Passa
     .where(eq(lit_Passages.paperId, paperId))
     .orderBy(sql`rowid`)
     .all()
-    .map(toPassage)
+    .map(passageFromRow)
 }
 
 /** One passage, or null when it is hidden: hidden text never reaches an agent. */
 export function getPassage(db: BetterSQLite3Database, id: PassageId): Passage | null {
   const row = db.select().from(lit_Passages).where(eq(lit_Passages.id, id)).get()
   if (!row || row.hiddenTextFlag) return null
-  return toPassage(row)
+  return passageFromRow(row)
 }
 
 /**
