@@ -81,7 +81,7 @@ Every box of the requirements diagram is in exactly one person's file. These are
 | Component | Section | Status and what remains |
 |---|---|---|
 | Electron | 1 | Shell, worker and updater exist. Remaining: signing, a real update test (M1, M4) |
-| React + Vite | 1 | Shell, four core screens and the first-run screen exist. Remaining: live progress (M1) |
+| React + Vite | 1 | Shell, four core screens and the first-run screen exist. Live progress on Jobs |
 | Drizzle ORM | 1 | Core schema and migrations exist. Each package owns its own |
 | Zod | 1 | All schemas are in `packages/contracts` (shared) |
 | Vercel AI SDK | 1 | `ai` v7 is wired in the model registry. Providers: OpenAI, Anthropic, Google, OpenAI-compatible |
@@ -111,7 +111,7 @@ Every box of the requirements diagram is in exactly one person's file. These are
 - [x] **Scholarly-source settings.** The fields, the vault and `ctx.secret` are **already done**. Left: help texts that say where to get each key. *Done: `SECRET_HELP` and `APP_SETTING_HELP` in contracts, shown under each field. Their links open in the browser; main opens only those addresses.*
 - [x] **First-run onboarding.** Add a key, create a project (topic, venue, time window), and the planner starts: `invoke('jobs:enqueue', sharedJob('literature.plan', {...}))`. *Done: "Get started" (`/welcome`) opens at the start while the planner has no model with a stored key, or no project was ever opened. Step 1 saves one provider and model for every agent except the claim checker, stores the key and tests it. Step 2 creates a project (or opens one). Every new project, from here or from Projects, starts `literature.plan` (`createProject` in `renderer/setup.ts`). The navigation stays open, so every step can be skipped.*
 - [x] **Parallel jobs.** Research agents (one per sub-question) run in parallel, with a concurrency limit setting. *Done: the runner runs up to `concurrency()` jobs at once (oldest first; a job waiting for approval does not count). Settings has "Jobs at the same time" (`jobConcurrency`, 1 to 8, default 3). Still one thread: see [writing-jobs](../team/writing-jobs.md#jobs-run-at-the-same-time).*
-- [ ] **Live progress.** Show which source, which paper, which experiment, per job.
+- [x] **Live progress.** Show which source, which paper, which experiment, per job. *Done: Jobs shows the newest event of each running job with `ProgressSummary` (`@libre/ui`): message, source, paper, experiment and a "3 of 8" bar, read field by field from `ProgressData`. Areas fill it by passing `data` to `ctx.progress`; P2's jobs send messages only so far. Progress is not stored, so it starts empty after a restart.*
 - [ ] **Auto-update** from GitHub Releases. Tag `v0.1.0`. Test it on a real published release.
 
 ## M2: integration
