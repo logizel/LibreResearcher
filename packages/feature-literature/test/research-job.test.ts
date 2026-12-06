@@ -1,7 +1,7 @@
 import { PlannerOutputSchema } from '@libre/contracts'
 import { describe, expect, it } from 'vitest'
 import { savePlan } from '../src/db/plans'
-import type { SourceClient, SourcePaper } from '../src/sources/types'
+import type { SourcePaper } from '../src/sources/types'
 import { createLiteratureModule } from '../src/worker'
 import { setup } from './setup'
 

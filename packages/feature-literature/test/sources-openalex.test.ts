@@ -47,12 +47,14 @@ describe('openalex client', () => {
   })
 
   it('returns references and citing papers', async () => {
-    const get = vi.fn(async (source: string, url: string) => {
+    const get = vi.fn(async (_source: string, url: string) => {
       if (url.includes('filter=openalex_id:')) return { results: [work] }
       if (url.includes('cites:')) return { results: [work] }
       return { results: [{ ...work, referenced_works: ['https://openalex.org/W2'] }] }
     })
-    const result = await openAlexClient.citations!(
+    const citations = openAlexClient.citations
+    if (!citations) throw new Error('openalex client must support citations')
+    const result = await citations(
       {
         id: 'pap_1',
         doi: '10.1234/abc',

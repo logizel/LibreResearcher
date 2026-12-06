@@ -38,7 +38,7 @@ describe('chaseCitations', () => {
     const { project } = setup()
     const [seed] = savePapers({ db: project.db }, [base])
     const stored = getStoredPaper(project.db, seed.id)
-    expect(stored).not.toBeNull()
+    if (!stored) throw new Error('seeded paper is missing')
 
     const good = client('openalex', async () => ({ references: [reference], citing: [citing] }))
     const bad = client('semanticscholar', async () => {
@@ -46,7 +46,7 @@ describe('chaseCitations', () => {
     })
     const ctx = { db: project.db, secret: () => null, settings: {} }
 
-    const result = await chaseCitations(ctx, stored!, { clients: [good, bad] })
+    const result = await chaseCitations(ctx, stored, { clients: [good, bad] })
     expect(result.errors).toEqual([{ source: 'semanticscholar', message: 'service down' }])
 
     const refId = result.papers.find((p) => p.doi === '10.1/ref')?.id
@@ -59,7 +59,7 @@ describe('chaseCitations', () => {
     expect(rows).toContainEqual({ citing_paper_id: seed.id, cited_paper_id: refId })
     expect(rows).toContainEqual({ citing_paper_id: citingId, cited_paper_id: seed.id })
 
-    await chaseCitations(ctx, stored!, { clients: [good, bad] })
+    await chaseCitations(ctx, stored, { clients: [good, bad] })
     expect(project.sqlite.prepare('select count(*) c from lit_citations').get()).toEqual({ c: 2 })
   })
 })

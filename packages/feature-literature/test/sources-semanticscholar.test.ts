@@ -43,11 +43,13 @@ describe('semantic scholar client', () => {
   })
 
   it('returns references and citing papers by DOI', async () => {
-    const get = vi.fn(async (source: string, url: string) => {
+    const get = vi.fn(async (_source: string, url: string) => {
       if (url.includes('/references')) return { data: [{ citedPaper: paper }] }
       return { data: [{ citingPaper: paper }] }
     })
-    const result = await semanticScholarClient.citations!(
+    const citations = semanticScholarClient.citations
+    if (!citations) throw new Error('semantic scholar client must support citations')
+    const result = await citations(
       { id: 'pap_1', doi: '10.1/abc', title: 'A', year: 2022, authors: [], sources: [] } as never,
       ctx(get),
     )

@@ -86,7 +86,7 @@ describe('crossref client', () => {
 
 describe('pubmed client', () => {
   it('searches ids then summaries', async () => {
-    const get = vi.fn(async (source: string, url: string) => {
+    const get = vi.fn(async (_source: string, url: string) => {
       if (url.includes('esearch')) return { esearchresult: { idlist: ['123'] } }
       return {
         result: {
