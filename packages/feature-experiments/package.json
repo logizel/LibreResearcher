@@ -6,7 +6,8 @@
   "exports": {
     "./worker": "./src/worker.ts",
     "./renderer": "./src/renderer.tsx",
-    "./migrations": "./src/migrations.ts"
+    "./migrations": "./src/migrations.ts",
+    "./help": "./src/help.ts"
   },
   "scripts": {
     "typecheck": "tsc --noEmit -p .",

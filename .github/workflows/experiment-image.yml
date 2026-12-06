@@ -1,0 +1,114 @@
+name: Experiment image
+
+# Builds packages/feature-experiments/image/Dockerfile for amd64 and arm64 and publishes it as
+# ghcr.io/logizel/libreresearcher-experiment:<VERSION>, where VERSION is the file next to the
+# Dockerfile. The app pulls exactly that tag, and builds the same Dockerfile itself when it cannot.
+#
+# A published version is never replaced: if the tag already exists, the run fails and asks for a
+# new VERSION. So a researcher who pulled 1.0.0 and one who built it locally run the same file.
+#
+# Each architecture builds on a runner of its own kind (no emulation), pushes `<VERSION>-<arch>`,
+# and the last job joins the two into one multi-architecture tag `<VERSION>`.
+#
+# Only plain `docker` commands: no third-party actions get the token that can publish packages.
+on:
+  push:
+    branches: [main]
+    paths:
+      - packages/feature-experiments/image/**
+      - .github/workflows/experiment-image.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: experiment-image
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/logizel/libreresearcher-experiment
+
+jobs:
+  version:
+    name: check version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Read VERSION and refuse a version that is already published
+        id: read
+        run: |
+          version=$(tr -d '[:space:]' < packages/feature-experiments/image/VERSION)
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "VERSION must look like 1.2.3, not '$version'." >&2
+            exit 1
+          fi
+          if docker manifest inspect "$IMAGE:$version" > /dev/null 2>&1; then
+            echo "$IMAGE:$version is already published. Raise packages/feature-experiments/image/VERSION." >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: build ${{ matrix.arch }}
+    needs: version
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+
+      - name: Build and push
+        working-directory: packages/feature-experiments/image
+        run: |
+          docker build --platform "linux/$ARCH" --tag "$IMAGE:$VERSION-$ARCH" .
+          docker push "$IMAGE:$VERSION-$ARCH"
+
+  publish:
+    name: publish multi-arch tag
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Log in to ghcr.io
+        env:
+          TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+        run: printf '%s' "$TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+
+      - name: Join the two architectures under one tag
+        run: |
+          docker buildx imagetools create --tag "$IMAGE:$VERSION" \
+            "$IMAGE:$VERSION-amd64" "$IMAGE:$VERSION-arm64"
+          docker buildx imagetools inspect "$IMAGE:$VERSION"

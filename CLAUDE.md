@@ -57,5 +57,6 @@ Run `pnpm lint && pnpm typecheck && pnpm test` before every PR. `pnpm test featu
 ## Where to read more
 
 - `docs/architecture.md`: the requirements, as text, with notes on what is built.
+- `docs/experiments.md`: the experiment folder format, the sandbox and the image.
 - `docs/team/`: `setup.md`, `ownership.md`, `workflow.md`, `contracts.md`, `writing-jobs.md`, `queries-and-screens.md`.
 - `docs/plan/roadmap.md` and one plan file per person.

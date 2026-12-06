@@ -64,6 +64,8 @@ export {
   runPython,
   UV_VERSION,
 } from './python'
+export { type LockOptions, withLock } from './python/lock'
+export { baseEnv } from './python/process'
 export {
   createQueryRunner,
   type DataEvent,
