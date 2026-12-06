@@ -1,6 +1,7 @@
 import type { FeatureUI } from '@libre/contracts'
 import { Home } from './screens/Home'
 import { Papers } from './screens/Papers'
+import { Screening } from './screens/Screening'
 
 // Renderer entry: runs in the browser page. Never import Node modules, `@libre/core`,
 // `better-sqlite3` or drizzle from here or from anything it imports (test/renderer-safety.test.ts
@@ -11,5 +12,6 @@ export const literatureUI: FeatureUI = {
   routes: [
     { path: '/literature', Component: Home },
     { path: '/literature/papers', Component: Papers },
+    { path: '/literature/screening', Component: Screening },
   ],
 }
