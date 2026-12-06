@@ -171,6 +171,7 @@ From the next PR on, the `ownership` check works for real. None of this has been
 - **Auto-update on macOS needs a signed app.** It will not work until signing exists.
 - **Untested so far:** the GitHub workflows (CI, ownership, release) have never run on GitHub; Windows and macOS have not been tried; the Linux `.deb` installer has not been built or run; real keyrings (macOS Keychain, Windows, GNOME Keyring, KWallet) and real model providers have not been tried. Everything has been run on Linux with fakes.
 - **API keys are hidden only in errors.** The app removes keys from error messages. Source keys are also removed from what jobs and queries save or show through their context. It does not rewrite successful model answers, so a hostile server that echoes your key in a good answer would have it stored. Do not point the app at servers you do not trust.
+- **No image decoding with `sharp` on Linux.** It crashes the whole Electron process (electron#46323). Text embeddings are fine. Do not use image models from `@huggingface/transformers` (they decode with `sharp`); show images with PDF.js in the page instead.
 - **Queries and jobs share one thread.** Heavy computing in one of them holds up all the others.
 - **Jobs run at the same time** (3 by default, 1 to 8 in Settings), but in one thread. See [writing-jobs](writing-jobs.md#jobs-run-at-the-same-time).
 
