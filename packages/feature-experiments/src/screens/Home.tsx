@@ -1,4 +1,4 @@
-import { Alert, Badge, Button, invoke, useFeatureCall, useJobs } from '@libre/ui'
+import { Alert, Badge, Button, fieldClass, invoke, useFeatureCall, useJobs } from '@libre/ui'
 import { useState } from 'react'
 import {
   DOCKER_DESKTOP_URL,
@@ -75,6 +75,7 @@ function DockerCard({ status, reload }: { status: DockerStatus; reload: () => vo
           </p>
           <label className="flex items-start gap-2 text-sm">
             <input
+              className="mt-0.5 accent-primary"
               type="checkbox"
               checked={accepted}
               onChange={(e) => setAccepted(e.target.checked)}
@@ -185,11 +186,11 @@ function StartCard({ dockerReady }: { dockerReady: boolean }) {
 
   return (
     <section className="exp-start space-y-3" aria-label="New experiment">
-      <h2 className="text-lg font-semibold">New experiment</h2>
-      <label className="block text-sm">
+      <h2 className="text-base font-semibold">New experiment</h2>
+      <label className="flex flex-col gap-1.5 text-sm font-medium">
         Gap
         <select
-          className="exp-gap block w-full"
+          className={`exp-gap ${fieldClass} h-8 font-normal`}
           value={selected}
           onChange={(e) => setGapId(e.target.value)}
         >
@@ -390,7 +391,7 @@ export function Home() {
   return (
     <section className="exp-home space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-text">Experiments</h1>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">Experiments</h1>
         <p className="text-text-muted">
           The agent changes only the method. The data, eval.py and the metric are locked, and every
           run is logged.
@@ -414,7 +415,7 @@ export function Home() {
       )}
       <StartCard dockerReady={dockerReady} />
       <section className="space-y-3" aria-label="Experiment log">
-        <h2 className="text-lg font-semibold">Experiment log</h2>
+        <h2 className="text-base font-semibold">Experiment log</h2>
         {setups.error && <p role="alert">{setups.error}</p>}
         {setups.data?.length === 0 && (
           <p className="text-sm text-text-muted">No experiments yet.</p>

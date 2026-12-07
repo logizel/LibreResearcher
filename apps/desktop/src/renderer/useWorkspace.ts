@@ -1,11 +1,17 @@
 import type { Project } from '@libre/contracts'
 import { invoke } from '@libre/ui'
-import { useCallback, useEffect, useReducer } from 'react'
+import { useCallback, useEffect, useReducer, useState } from 'react'
 import { emptyWorkspace, reduceWorkspace, type Workspace } from './store'
 
 /** Loads the open project and keeps it up to date from main's events. */
-export function useWorkspace(): { workspace: Workspace; reload: () => Promise<void> } {
+export function useWorkspace(): {
+  workspace: Workspace
+  reload: () => Promise<void>
+  /** True once the open project was asked for the first time, even if that failed. */
+  loaded: boolean
+} {
   const [workspace, dispatch] = useReducer(reduceWorkspace, emptyWorkspace)
+  const [loaded, setLoaded] = useState(false)
 
   const show = useCallback(async (project: Project | null, reason?: string) => {
     dispatch({ type: 'opened', project, ...(reason === undefined ? {} : { reason }) })
@@ -18,7 +24,11 @@ export function useWorkspace(): { workspace: Workspace; reload: () => Promise<vo
   }, [])
 
   const reload = useCallback(async () => {
-    await show(await invoke('project:current'))
+    try {
+      await show(await invoke('project:current'))
+    } finally {
+      setLoaded(true)
+    }
   }, [show])
 
   useEffect(() => {
@@ -37,5 +47,5 @@ export function useWorkspace(): { workspace: Workspace; reload: () => Promise<vo
     }
   }, [reload, show])
 
-  return { workspace, reload }
+  return { workspace, reload, loaded }
 }

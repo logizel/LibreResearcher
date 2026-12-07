@@ -50,28 +50,37 @@ export function ProgressSummary({ latest }: ProgressSummaryProps) {
   ].filter((d): d is { label: string; value: string } => Boolean(d))
   const counted = data.done !== undefined && data.total !== undefined
 
+  const percent = counted ? Math.round(((data.done ?? 0) / Math.max(data.total ?? 0, 1)) * 100) : 0
+
   return (
     <div className="flex flex-col gap-1.5 text-sm" role="status" aria-label="Progress now">
-      <span className="text-text">{latest.message}</span>
+      <span className="text-foreground">{latest.message}</span>
       {details.length > 0 && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-xs">
           {details.map((d) => (
             <div key={d.label} className="contents">
-              <dt className="text-text-muted">{d.label}</dt>
-              <dd className="m-0 text-text">{d.value}</dd>
+              <dt className="text-muted-foreground">{d.label}</dt>
+              <dd className="m-0 min-w-0 truncate text-foreground">{d.value}</dd>
             </div>
           ))}
         </dl>
       )}
       {counted && (
         <div className="flex items-center gap-2">
-          <progress
-            className="h-2 flex-1"
-            max={Math.max(data.total ?? 0, 1)}
-            value={data.done}
+          <div
+            role="progressbar"
             aria-label={`${data.done} of ${data.total}`}
-          />
-          <span className="text-text-muted tabular-nums">
+            aria-valuemin={0}
+            aria-valuemax={data.total}
+            aria-valuenow={data.done}
+            className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted"
+          >
+            <div
+              className="h-full rounded-full bg-foreground/70 transition-[width] duration-300"
+              style={{ width: `${percent}%` }}
+            />
+          </div>
+          <span className="text-xs tabular-nums text-muted-foreground">
             {data.done} of {data.total}
           </span>
         </div>

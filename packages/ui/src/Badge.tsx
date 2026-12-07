@@ -1,24 +1,32 @@
 import type { ReactNode } from 'react'
+import { cn } from './cn'
 
 export interface BadgeProps {
   children: ReactNode
-  variant?: 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'muted'
+  variant?: 'default' | 'primary' | 'success' | 'warning' | 'danger' | 'muted' | 'outline'
   className?: string
 }
 
-/** A small status indicator. */
+const variants: Record<NonNullable<BadgeProps['variant']>, string> = {
+  default: 'border-border bg-secondary text-secondary-foreground',
+  primary: 'border-transparent bg-primary text-primary-foreground',
+  success: 'border-success/25 bg-success/10 text-success',
+  warning: 'border-warning/25 bg-warning/10 text-warning-text',
+  danger: 'border-destructive/25 bg-destructive/10 text-destructive',
+  muted: 'border-border text-muted-foreground',
+  outline: 'border-border text-foreground',
+}
+
+/** A small status label. Styled after Orca's badge (MIT, see THIRD_PARTY_NOTICES.md). */
 export function Badge({ children, variant = 'default', className }: BadgeProps) {
-  const variants: Record<string, string> = {
-    default: 'bg-surface border border-border text-text',
-    primary: 'bg-primary/10 border-primary/20 text-primary',
-    success: 'bg-green/10 border-green/20 text-green',
-    warning: 'bg-amber/10 border-amber/20 text-amber',
-    danger: 'bg-danger/10 border-danger/20 text-danger',
-    muted: 'bg-surface border border-border text-text-muted',
-  }
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border ${variants[variant]} ${className ?? ''}`}
+      data-variant={variant}
+      className={cn(
+        'inline-flex w-fit shrink-0 items-center justify-center gap-1 overflow-hidden whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-medium [&>svg]:size-3',
+        variants[variant],
+        className,
+      )}
     >
       {children}
     </span>

@@ -14,9 +14,12 @@
     "package": "electron-vite build && electron-builder --publish never"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "catalog:",
+    "@fontsource-variable/geist-mono": "catalog:",
     "@huggingface/transformers": "catalog:",
     "better-sqlite3": "catalog:",
     "electron-updater": "^6.8.11",
+    "lucide-react": "catalog:",
     "sqlite-vec": "catalog:"
   },
   "devDependencies": {

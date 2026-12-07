@@ -2,46 +2,159 @@
 @tailwind components;
 @tailwind utilities;
 
-/** Design tokens. Import once from the app entry. */
+/*
+ * Design tokens. Import once from the app entry.
+ *
+ * The palette, sizes and shadows follow Orca (github.com/stablyai/orca, MIT, see
+ * THIRD_PARTY_NOTICES.md): neutral greys, a near-black primary, a grey shell frame around a
+ * white content panel. Dark mode is the `.dark` class on <html>, set by `useTheme`.
+ *
+ * The `--lr-*` names are the old tokens. Some screens and CSS files still read them, so they
+ * stay, pointing at the new values.
+ */
 :root {
-  --lr-color-bg: #ffffff;
-  --lr-color-surface: #f6f7f9;
-  --lr-color-border: #e2e8f0;
-  --lr-color-text: #0f172a;
-  --lr-color-text-muted: #64748b;
-  --lr-color-primary: #2563eb;
-  --lr-color-primary-text: #ffffff;
-  --lr-color-danger: #dc2626;
+  --background: #ffffff;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0a;
+  --primary: #171717;
+  --primary-foreground: #fafafa;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #696969;
+  --accent: #f0f0f0;
+  --accent-foreground: #171717;
+  --destructive: #e40014;
+  --destructive-foreground: #ffffff;
+  --border: #e5e5e5;
+  --input: #e5e5e5;
+  --ring: #a1a1a1;
+  --success: #147638;
+  --warning: #ca8a04;
+  --warning-text: #8f6304;
+  --info: #2563eb;
+
+  /* The grey frame around the content panel, and the left sidebar on it. */
+  --shell: #f5f5f5;
+  --sidebar-foreground: #0a0a0a;
+  --sidebar-muted: #6b6b6b;
+  --sidebar-accent: #e8e8e8;
+  --sidebar-accent-foreground: #171717;
+  --sidebar-border: #e5e5e5;
+  --sidebar-ring: #a1a1a1;
+
+  --shadow-floating: 0 10px 24px rgb(0 0 0 / 0.12);
+  --radius: 0.625rem;
+  --font-sans: 'Geist Variable', 'Geist', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    sans-serif;
+  --font-mono: 'Geist Mono Variable', 'Geist Mono', ui-monospace, 'SFMono-Regular', Menlo,
+    Consolas, monospace;
+
+  --lr-color-bg: var(--background);
+  --lr-color-surface: var(--muted);
+  --lr-color-border: var(--border);
+  --lr-color-text: var(--foreground);
+  --lr-color-text-muted: var(--muted-foreground);
+  --lr-color-primary: var(--primary);
+  --lr-color-primary-text: var(--primary-foreground);
+  --lr-color-danger: var(--destructive);
   --lr-space-1: 0.25rem;
   --lr-space-2: 0.5rem;
   --lr-space-3: 1rem;
   --lr-space-4: 1.5rem;
-  --lr-radius: 8px;
-  --lr-font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  --lr-font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --lr-radius: 0.5rem;
+  --lr-font: var(--font-sans);
+  --lr-font-mono: var(--font-mono);
+
+  color-scheme: light;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --lr-color-bg: #0f172a;
-    --lr-color-surface: #1e293b;
-    --lr-color-border: #334155;
-    --lr-color-text: #f8fafc;
-    --lr-color-text-muted: #94a3b8;
-    --lr-color-primary: #3b82f6;
-    --lr-color-primary-text: #ffffff;
-    --lr-color-danger: #f87171;
+.dark {
+  --background: #0a0a0a;
+  --foreground: #f0f0f0;
+  --card: #171717;
+  --card-foreground: #f0f0f0;
+  --popover: #171717;
+  --popover-foreground: #f0f0f0;
+  --primary: #e5e5e5;
+  --primary-foreground: #171717;
+  --secondary: #262626;
+  --secondary-foreground: #f0f0f0;
+  --muted: #1c1c1c;
+  --muted-foreground: #acacac;
+  --accent: #2e2e2e;
+  --accent-foreground: #f0f0f0;
+  --destructive: #ff6568;
+  --destructive-foreground: #450a0a;
+  --border: rgb(255 255 255 / 0.08);
+  --input: rgb(255 255 255 / 0.15);
+  --ring: #737373;
+  --success: #86efac;
+  --warning: #eab308;
+  --warning-text: #eab308;
+  --info: #60a5fa;
+
+  --shell: #1f1f1f;
+  --sidebar-foreground: #f0f0f0;
+  --sidebar-muted: #a3a3a3;
+  --sidebar-accent: #2f2f2f;
+  --sidebar-accent-foreground: #f0f0f0;
+  --sidebar-border: rgb(255 255 255 / 0.07);
+  --sidebar-ring: #737373;
+
+  --shadow-floating: 0 10px 24px rgb(0 0 0 / 0.45);
+
+  color-scheme: dark;
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    border-color: var(--border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--shell);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--foreground) 18%, transparent);
+  }
+
+  /* Thin scrollbars that only show their thumb, as in Orca. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;
+  }
+
+  code,
+  kbd,
+  pre,
+  samp {
+    font-family: var(--font-mono);
   }
 }
 
-* {
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-  background: var(--lr-color-bg);
-  color: var(--lr-color-text);
-  font-family: var(--lr-font);
-  line-height: 1.5;
+@layer utilities {
+  .animate-lr-spin-slow {
+    animation: spin 1.6s linear infinite;
+  }
 }
