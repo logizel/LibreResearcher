@@ -1,6 +1,10 @@
 import type { Approval, ApprovalResponse } from '@libre/contracts'
+import { Check, Pencil, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from './Button'
+import { cn } from './cn'
+import { Textarea } from './Field'
+import { StatusDot } from './StatusDot'
 
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 
@@ -40,44 +44,72 @@ export function ApprovalCard({
     onRespond({ decision: 'edited', value })
   }
 
+  const pending = approval.status === 'pending'
   return (
-    <section className="lr-approval">
-      <header>
-        <span className="lr-approval__kind">{approval.kind}</span>
-        {approval.status !== 'pending' && (
-          <span className="lr-approval__status">{approval.status}</span>
+    <section
+      aria-label={approval.kind}
+      className={cn(
+        'flex flex-col gap-3 rounded-xl border bg-card p-3.5 text-card-foreground shadow-xs',
+        pending ? 'border-warning/40' : 'border-border',
+      )}
+    >
+      <header className="flex items-center gap-2">
+        <StatusDot status={pending ? 'attention' : 'done'} />
+        <span className="text-sm font-semibold">{approval.kind}</span>
+        {!pending && (
+          <span className="ml-auto text-xs capitalize text-muted-foreground">
+            {approval.status}
+          </span>
         )}
       </header>
       {editing ? (
         <>
-          <textarea
-            className="lr-approval__editor"
+          <Textarea
+            className="min-h-40 font-mono text-xs leading-relaxed"
             aria-label="Edit payload"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
           />
           {error && (
-            <p className="lr-approval__error" role="alert">
+            <p className="m-0 text-sm text-destructive" role="alert">
               {error}
             </p>
           )}
-          <div className="lr-approval__actions">
-            <Button variant="primary" onClick={sendEdit}>
+          <div className="flex gap-2">
+            <Button variant="primary" size="sm" onClick={sendEdit}>
               Send edit
             </Button>
-            <Button onClick={() => setEditing(false)}>Cancel</Button>
+            <Button size="sm" onClick={() => setEditing(false)}>
+              Cancel
+            </Button>
           </div>
         </>
       ) : (
         <>
-          <pre className="lr-approval__payload">{pretty(approval.payload)}</pre>
-          {approval.status === 'pending' && (
-            <div className="lr-approval__actions">
-              <Button variant="primary" onClick={() => onRespond({ decision: 'approved' })}>
+          <pre className="m-0 max-h-72 overflow-auto rounded-lg border border-border bg-muted px-3 py-2 font-mono text-xs leading-relaxed">
+            {pretty(approval.payload)}
+          </pre>
+          {pending && (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => onRespond({ decision: 'approved' })}
+              >
+                <Check aria-hidden />
                 Approve
               </Button>
-              <Button onClick={startEditing}>Edit</Button>
-              <Button variant="danger" onClick={() => onRespond({ decision: 'rejected' })}>
+              <Button size="sm" onClick={startEditing}>
+                <Pencil aria-hidden />
+                Edit
+              </Button>
+              <Button
+                variant="ghost-muted"
+                size="sm"
+                className="hover:text-destructive"
+                onClick={() => onRespond({ decision: 'rejected' })}
+              >
+                <X aria-hidden />
                 Reject
               </Button>
             </div>

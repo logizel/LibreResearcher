@@ -1,5 +1,6 @@
 import type { Project, ProjectCreateRequest, RecentProject } from '@libre/contracts'
 import { Button } from '@libre/ui'
+import { FolderOpen } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { createProject, planNotStarted } from '../setup'
@@ -58,23 +59,30 @@ export function Projects({
   return (
     <section className="app-screen">
       <h1>Projects</h1>
+      <p>{project ? `Open now: ${project.name}` : 'No project is open.'}</p>
       <ErrorNote message={error} />
       <ErrorNote message={closedReason} />
       <ErrorNote message={planError} />
-      <p>{project ? `Open now: ${project.name}` : 'No project is open.'}</p>
 
       <h2>Open a project</h2>
       <Button onClick={pickAndOpen} disabled={busy}>
+        <FolderOpen aria-hidden />
         Choose folder…
       </Button>
       {recent.length > 0 && (
         <ul className="app-list">
           {recent.map((r) => (
             <li key={r.dir}>
-              <Button onClick={() => open(r.dir)} disabled={busy}>
-                {r.name}
+              <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-semibold">
+                {(r.name.trim().charAt(0) || '?').toUpperCase()}
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col">
+                <span className="truncate text-sm font-medium">{r.name}</span>
+                <span className="truncate font-mono text-2xs text-muted-foreground">{r.dir}</span>
+              </span>
+              <Button size="sm" onClick={() => open(r.dir)} disabled={busy}>
+                {project?.name === r.name ? 'Reopen' : 'Open'}
               </Button>
-              <span className="app-muted">{r.dir}</span>
             </li>
           ))}
         </ul>

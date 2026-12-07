@@ -146,6 +146,28 @@ One stylesheet rule can break another area's screen. Start every class name with
 
 Never style plain elements (`table { ... }`). Write `.lit-papers table { ... }`.
 
+### The look
+
+The app looks like Orca: neutral greys, a near-black primary button, faint borders, 13–14px
+text, the Geist font, and a dark theme (the `.dark` class on `<html>`). To fit in, use what
+`@libre/ui` already has instead of your own colors:
+
+- **Components.** `Button` (`variant`: `default`, `primary`, `secondary`, `danger`, `ghost`,
+  `ghost-muted`, `link`; `size`: `xs`, `sm`, `md`, `lg`, `icon`, `icon-sm`, `icon-xs`),
+  `Badge`, `Card` (with `CardHeader`, `CardTitle`, `CardDescription`, `CardBody`,
+  `CardFooter`), `Alert`, `Tabs`, `Input`, `Textarea`, `Select`, `Label`, `Tooltip`,
+  `DropdownMenu…`, `Kbd`, `StatusDot`, `EmptyState`. For a field you build yourself,
+  `fieldClass` is the input style.
+- **Tailwind colors.** `background`, `foreground`, `card`, `muted`, `muted-foreground`,
+  `accent`, `border`, `input`, `ring`, `primary`, `primary-foreground`, `destructive`,
+  `success`, `warning`. Opacity works: `bg-primary/10`. The older names (`bg`, `surface`,
+  `text`, `text-muted`, `danger`) still work.
+- **In CSS.** `var(--foreground)`, `var(--muted)`, `var(--border)` and the rest. The older
+  `var(--lr-color-…)` names point at the same colors.
+- **Icons.** `lucide-react`, as Orca uses. Add it to your package if you need it.
+
+Every area's Tailwind classes are built, so you can use any of them in your screens.
+
 ## Screens
 
 - Add a screen in `src/renderer.tsx`: an entry in `routes`, and one in `nav` if it belongs in the menu. Start its path with your area, such as `/literature/papers`.

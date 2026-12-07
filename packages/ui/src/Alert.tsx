@@ -1,4 +1,6 @@
+import { CircleAlert, CircleCheck, Info, TriangleAlert } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { cn } from './cn'
 
 export interface AlertProps {
   children: ReactNode
@@ -6,19 +8,27 @@ export interface AlertProps {
   className?: string
 }
 
-/** A callout message for errors, warnings, info and success. */
+const variants = {
+  error: { tone: 'border-destructive/30 bg-destructive/5 text-destructive', Icon: CircleAlert },
+  warning: { tone: 'border-warning/30 bg-warning/10 text-warning-text', Icon: TriangleAlert },
+  info: { tone: 'border-border bg-muted text-foreground', Icon: Info },
+  success: { tone: 'border-success/30 bg-success/10 text-success', Icon: CircleCheck },
+}
+
+/** A callout for errors, warnings, info and success. */
 export function Alert({ children, variant = 'info', className }: AlertProps) {
-  const variants: Record<string, string> = {
-    error: 'bg-danger/5 border border-danger/50 text-danger rounded-lg p-3 flex items-start gap-3',
-    warning: 'bg-amber/5 border border-amber/50 text-amber rounded-lg p-3 flex items-start gap-3',
-    info: 'bg-primary/5 border border-primary/50 text-primary rounded-lg p-3 flex items-start gap-3',
-    success: 'bg-green/5 border border-green/50 text-green rounded-lg p-3 flex items-start gap-3',
-  }
+  const { tone, Icon } = variants[variant]
   return (
     <div
-      className={`flex items-start gap-3 rounded-lg border p-3 ${variants[variant]} ${className ?? ''}`}
+      data-variant={variant}
+      className={cn(
+        'flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm',
+        tone,
+        className,
+      )}
     >
-      {children}
+      <Icon className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <div className="min-w-0 flex-1">{children}</div>
     </div>
   )
 }
