@@ -106,7 +106,7 @@ This is the only thing the researcher installs and the only part they interact w
 - The window gets its page from `app://libre/`, so it cannot read files of the computer. A screen gets project files only as bytes, through a query.
 - Zod and every shared type live in `packages/contracts`. See [team/contracts.md](team/contracts.md).
 - Vercel AI SDK: `ai` is version 7. Use `generateText` with `Output.object` for structured output, because `generateObject` is deprecated in this version.
-- Key vault: keys are stored in the app's own data folder through Electron `safeStorage`. On Linux without a keyring, safeStorage falls back to storing keys without real encryption (`basic_text`). The app then warns and asks before storing a key. API keys are hidden only in error messages. Source keys (CORE, Semantic Scholar, Zotero) are in the same vault, and are also removed from what jobs and queries save or show through their context. A server that echoes a key inside a successful answer would not be caught.
+- Key vault: keys are stored in the app's own data folder through Electron `safeStorage`. On Linux without a keyring, safeStorage falls back to storing keys without real encryption (`basic_text`). Electron finds the keyring only on desktops it knows (GNOME, KDE…); on others, such as Hyprland or Sway, the app asks for the Secret Service itself (`src/main/keyring.ts`), so gnome-keyring or KWallet is used when running. The app then warns and asks before storing a key. API keys are hidden only in error messages. Source keys (CORE, Semantic Scholar, Zotero) are in the same vault, and are also removed from what jobs and queries save or show through their context. A server that echoes a key inside a successful answer would not be caught.
 
 ## 2. Export
 

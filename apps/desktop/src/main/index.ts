@@ -19,6 +19,7 @@ import type { WorkerInit } from '../shared/protocol'
 import { APP_PAGE, APP_SCHEME, createAppHandler } from './appProtocol'
 import { readFlags } from './flags'
 import { createIpcRouter, registerIpc } from './ipc'
+import { linuxPasswordStore } from './keyring'
 import { appName } from './profile'
 import { createSettingsStore } from './settings'
 import { startUpdates } from './updater'
@@ -32,6 +33,14 @@ app.setName(appName(app.isPackaged))
 if (!app.commandLine.hasSwitch('user-data-dir')) {
   app.setPath('userData', path.join(app.getPath('appData'), app.getName()))
 }
+
+// Must be set before the app is ready, when safeStorage picks its key store. See keyring.ts.
+const passwordStore = linuxPasswordStore({
+  platform: process.platform,
+  env: process.env,
+  hasSwitch: app.commandLine.hasSwitch('password-store'),
+})
+if (passwordStore) app.commandLine.appendSwitch('password-store', passwordStore)
 
 const outDir = path.join(import.meta.dirname, '..')
 const flags = readFlags(process.env, app.isPackaged)
