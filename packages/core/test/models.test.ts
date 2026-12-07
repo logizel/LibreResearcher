@@ -3,13 +3,16 @@ import { generateText, Output, streamText } from 'ai'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import {
+  cleanModelText,
   createFakeModel,
   createModelRegistry,
+  listProviderModels,
   MissingKeyError,
   type ModelSettings,
   testProviderKey,
   UnassignedAgentError,
 } from '../src/index'
+import { jsonHint } from '../src/models/registry'
 
 const providers: ProviderConfig[] = [
   { id: 'oa', kind: 'openai', family: 'gpt' },
@@ -427,5 +430,146 @@ describe('testProviderKey', () => {
       })
       for (const u of urls) expect(u.startsWith('https://proxy.example/v1/')).toBe(true)
     })
+  })
+})
+
+describe('listProviderModels', () => {
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+
+  it('lists chat models of an OpenAI-style server, sorted, without embeddings or audio', async () => {
+    const seen: { url: string; auth: string | null }[] = []
+    const result = await listProviderModels(
+      {
+        id: 'groq',
+        kind: 'openai-compatible',
+        baseURL: 'https://api.groq.com/openai/v1/',
+        family: 'llama',
+      },
+      ' gsk-1 ',
+      {
+        fetch: async (input, init) => {
+          seen.push({ url: String(input), auth: new Headers(init?.headers).get('authorization') })
+          return json({
+            data: [
+              { id: 'llama-3.3-70b' },
+              { id: 'whisper-large-v3' },
+              { id: 'gemma2-9b' },
+              { id: 'gemma2-9b' },
+            ],
+          })
+        },
+      },
+    )
+    expect(result).toEqual({ ok: true, models: ['gemma2-9b', 'llama-3.3-70b'] })
+    expect(seen).toEqual([{ url: 'https://api.groq.com/openai/v1/models', auth: 'Bearer gsk-1' }])
+  })
+
+  it('sends no Authorization header to a local server without a key', async () => {
+    let auth: string | null = 'unset'
+    await listProviderModels(providers[3] as ProviderConfig, '', {
+      fetch: async (_input, init) => {
+        auth = new Headers(init?.headers).get('authorization')
+        return json({ data: [] })
+      },
+    })
+    expect(auth).toBeNull()
+  })
+
+  it('uses the Anthropic and Google headers and keeps only Gemini models that generate text', async () => {
+    const an = await listProviderModels(providers[1] as ProviderConfig, 'sk-ant', {
+      fetch: async (input, init) => {
+        const h = new Headers(init?.headers)
+        expect(String(input)).toContain('/models?limit=1000')
+        expect(h.get('x-api-key')).toBe('sk-ant')
+        expect(h.get('anthropic-version')).toBe('2023-06-01')
+        return json({ data: [{ id: 'claude-sonnet-5-5' }] })
+      },
+    })
+    expect(an).toEqual({ ok: true, models: ['claude-sonnet-5-5'] })
+    const ge = await listProviderModels(providers[2] as ProviderConfig, 'g-key', {
+      fetch: async (_input, init) => {
+        expect(new Headers(init?.headers).get('x-goog-api-key')).toBe('g-key')
+        return json({
+          models: [
+            { name: 'models/gemini-3-pro', supportedGenerationMethods: ['generateContent'] },
+            { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+          ],
+        })
+      },
+    })
+    expect(ge).toEqual({ ok: true, models: ['gemini-3-pro'] })
+  })
+
+  it('reports an error status without the key', async () => {
+    const key = 'sk-secret-999'
+    const result = await listProviderModels(providers[0] as ProviderConfig, key, {
+      fetch: async () => json({ error: { message: `bad key ${key}` } }, 401),
+    })
+    expect(result.ok).toBe(false)
+    expect(JSON.stringify(result)).toContain('401')
+    expect(JSON.stringify(result)).not.toContain(key)
+  })
+})
+
+describe('cleanModelText', () => {
+  it('takes the JSON out of thinking, fences and a line of prose', () => {
+    expect(cleanModelText('<think>hmm {not json}</think>\n{"a":1}')).toBe('{"a":1}')
+    expect(cleanModelText('Here you go:\n```json\n{"a":[1]}\n```\nDone.')).toBe('{"a":[1]}')
+    expect(cleanModelText('Sure! The answer is: {"a": 2}')).toBe('{"a": 2}')
+    expect(cleanModelText('```\n[1, 2]\n```')).toBe('[1, 2]')
+  })
+
+  it('leaves prose and plain JSON alone', () => {
+    expect(cleanModelText('{"a":1}')).toBe('{"a":1}')
+    expect(cleanModelText('A sentence with {braces} in it.')).toBe(
+      'A sentence with {braces} in it.',
+    )
+    expect(cleanModelText('Code: ```ts\nconst x = 1\n```')).toBe('Code: ```ts\nconst x = 1\n```')
+    expect(cleanModelText('Ends with a brace {but is not json}')).toBe(
+      'Ends with a brace {but is not json}',
+    )
+  })
+
+  it('makes structured output work for a model that fences its JSON', async () => {
+    const { wrapLanguageModel, extractJsonMiddleware } = await import('ai')
+    const model = wrapLanguageModel({
+      model: createFakeModel(['Here it is:\n```json\n{"n": 3}\n```']) as Exclude<
+        Parameters<typeof wrapLanguageModel>[0]['model'],
+        string
+      >,
+      middleware: extractJsonMiddleware({ transform: cleanModelText }),
+    })
+    const { output } = await generateText({
+      model,
+      prompt: 'p',
+      output: Output.object({ schema: z.object({ n: z.number() }) }),
+    })
+    expect(output).toEqual({ n: 3 })
+  })
+})
+
+describe('jsonHint', () => {
+  const transform = jsonHint.transformParams as NonNullable<typeof jsonHint.transformParams>
+  const user = (text: string) => ({
+    role: 'user' as const,
+    content: [{ type: 'text' as const, text }],
+  })
+  const run = (params: object) =>
+    transform({ params, type: 'generate', model: {} } as unknown as Parameters<typeof transform>[0])
+
+  it('says "JSON" when structured output is asked for and the prompt does not', async () => {
+    const out = await run({
+      prompt: [user('Does the passage support it?')],
+      responseFormat: { type: 'json' },
+    })
+    expect(out.prompt[0]).toEqual({ role: 'system', content: 'Answer with one JSON object only.' })
+  })
+
+  it('leaves a prompt alone that mentions JSON, or asks for plain text', async () => {
+    const json = { prompt: [user('Answer with JSON.')], responseFormat: { type: 'json' } }
+    expect(await run(json)).toBe(json)
+    const text = { prompt: [user('Hello')] }
+    expect(await run(text)).toBe(text)
   })
 })

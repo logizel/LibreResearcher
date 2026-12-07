@@ -26,15 +26,27 @@ export function getSetup(db: Db, id: string): SetupRow | null {
 }
 
 /** The newest setup of a gap that is locked and set up. */
+/**
+ * The gap's newest setup that another area's job may reuse: ready, and either not run yet or with
+ * at least one run that scored. A setup whose every run failed (most often its baseline) would
+ * fail again the same way, so a new one is drafted instead.
+ */
 export function latestReadySetup(db: Db, gapId: string): SetupRow | null {
-  return (
-    db
-      .select()
-      .from(exp_Setups)
-      .where(and(eq(exp_Setups.gapId, gapId), eq(exp_Setups.status, 'ready')))
-      .orderBy(desc(exp_Setups.createdAt))
-      .get() ?? null
-  )
+  const ready = db
+    .select()
+    .from(exp_Setups)
+    .where(and(eq(exp_Setups.gapId, gapId), eq(exp_Setups.status, 'ready')))
+    .orderBy(desc(exp_Setups.createdAt))
+    .all()
+  for (const setup of ready) {
+    const runs = db
+      .select({ score: exp_Runs.score })
+      .from(exp_Runs)
+      .where(eq(exp_Runs.setupId, setup.id))
+      .all()
+    if (runs.length === 0 || runs.some((r) => r.score !== null)) return setup
+  }
+  return null
 }
 
 export function insertDraft(

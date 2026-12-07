@@ -23,6 +23,7 @@ import { writeAudit } from '../audit'
 import type { ProjectHandle } from '../db/open'
 import { coreApprovals, coreJobs } from '../db/schema'
 import { type AppHost, createBaseContext } from '../host'
+import { describeModelError } from '../models/errors'
 import type { DataEvent } from '../queries'
 import { MAX_TIMER_MS } from '../timers'
 import {
@@ -136,7 +137,8 @@ const toJob = ({ parentKey: _key, ...row }: JobRow): Job => ({
   id: row.id as JobId,
   parentJobId: row.parentJobId as JobId | null,
 })
-const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))
+const messageOf = (e: unknown): string =>
+  describeModelError(e) ?? (e instanceof Error ? e.message : String(e))
 
 /**
  * Throws if a module handles a job of `sharedJobs` (in `@libre/contracts`) that is not its own, or

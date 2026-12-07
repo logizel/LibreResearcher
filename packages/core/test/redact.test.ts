@@ -34,6 +34,16 @@ function apiError() {
 }
 
 describe('key redactor', () => {
+  it('removes a key the provider masked itself, even one it does not know', () => {
+    const r = redactor()
+    expect(
+      r.redact('Incorrect API key provided: gsk_AbCd********************WxYz. You can find'),
+    ).toBe('Incorrect API key provided: [redacted]. You can find')
+    expect(r.redact('see sk-proj-12••••••••ab and 2 * 3')).toBe('see [redacted] and 2 * 3')
+    // Markdown bold or a few stars are not a key.
+    expect(r.redact('**bold** and a*b')).toBe('**bold** and a*b')
+  })
+
   it('removes every known key in raw, URL and JSON form, longest key first', () => {
     const r = redactor('abcdefgh', 'abcdefghij', KEY)
     expect(r.redact(`abcdefghij abcdefgh ${FORMS.join(' ')}`)).toBe(

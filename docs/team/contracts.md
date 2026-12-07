@@ -123,7 +123,7 @@ Requests (`IpcInvoke`):
 | Approvals | `approvals:list`, `approvals:respond` |
 | Audit | `audit:list` |
 | A module's queries | `feature:call { module, name, input }` |
-| Keys | `keys:set`, `keys:test`, `keys:status` |
+| Keys | `keys:set`, `keys:test`, `keys:models`, `keys:status` |
 | Source keys | `secrets:set`, `secrets:delete`, `secrets:status` |
 | Settings | `settings:get`, `settings:set` |
 

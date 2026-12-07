@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { coreProject, openProject } from '@libre/core'
 import { afterEach, describe, expect, it } from 'vitest'
-import { checkProjectFolder } from '../src/shared/projectFolder'
+import { checkProjectFolder, projectDirFor } from '../src/shared/projectFolder'
 
 const tmpDirs: string[] = []
 afterEach(() => {
@@ -56,5 +56,23 @@ describe('checkProjectFolder', () => {
   it('needs a full path', () => {
     expect(() => checkProjectFolder('project:create', 'relative')).toThrow(/full path/)
     expect(() => checkProjectFolder('project:open', 'relative')).toThrow(/full path/)
+  })
+})
+
+describe('projectDirFor', () => {
+  it('uses an empty folder or a project folder as it is', () => {
+    const empty = folder('nothing')
+    expect(projectDirFor(empty, 'RAG study')).toBe(empty)
+    const project = folder('project')
+    expect(projectDirFor(project, 'RAG study')).toBe(project)
+  })
+
+  it('makes a subfolder named after the project inside a busy folder', () => {
+    const busy = folder('nothing')
+    fs.writeFileSync(path.join(busy, 'holiday.jpg'), '')
+    expect(projectDirFor(busy, 'RAG: low/resource?')).toBe(path.join(busy, 'RAG low resource'))
+    fs.mkdirSync(path.join(busy, 'RAG low resource'))
+    fs.writeFileSync(path.join(busy, 'RAG low resource', 'notes.txt'), '')
+    expect(projectDirFor(busy, 'RAG: low/resource?')).toBe(path.join(busy, 'RAG low resource 2'))
   })
 })

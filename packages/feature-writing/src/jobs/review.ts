@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { type JobHandler, sharedJob } from '@libre/contracts'
+import { retryOnBadShape } from '@libre/core'
 import { generateText, Output } from 'ai'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
@@ -10,17 +11,40 @@ export const ReviewInputSchema = z.object({})
 export type ReviewInput = z.infer<typeof ReviewInputSchema>
 
 const PointSchema = z.object({
-  text: z.string().min(1),
-  sendTo: z.enum(['research', 'experiment', 'drafting']),
+  text: z.string(),
+  /** research, experiment or drafting. Loose, as small models write "Research" or "draft". */
+  sendTo: z.string(),
   /** For research points: a search query that would find what is missing. */
-  query: z.string().optional(),
+  query: z.string().nullable().optional(),
 })
 
-/** What one reviewer, or the area chair, writes. */
+/** What one reviewer, or the area chair, writes. The job keeps 10 points. */
 export const ReviewOutputSchema = z.object({
   summary: z.string(),
-  points: z.array(PointSchema).max(10),
+  points: z.array(PointSchema),
 })
+
+const MAX_POINTS = 10
+
+/** Where a point goes, from what the model wrote. Anything unclear goes back to drafting. */
+function routeOf(sendTo: string): ReviewPoint['sendTo'] {
+  const word = sendTo.trim().toLowerCase()
+  if (word.startsWith('research') || word.startsWith('lit')) return 'research'
+  if (word.startsWith('experiment')) return 'experiment'
+  return 'drafting'
+}
+
+function tidy(out: z.infer<typeof ReviewOutputSchema>) {
+  const points = out.points
+    .filter((p) => p.text.trim() !== '')
+    .slice(0, MAX_POINTS)
+    .map((p) => ({
+      text: p.text.trim(),
+      sendTo: routeOf(p.sendTo),
+      query: p.query?.trim() || undefined,
+    }))
+  return { summary: out.summary.trim(), points }
+}
 
 /** What the researcher answers: which points to act on. Approving as it is acts on the chair's. */
 export const ActOnSchema = z.object({ pointIds: z.array(z.string()) })
@@ -109,7 +133,7 @@ export const reviewJob: JobHandler<ReviewInput> = {
       n: number,
       reviewer: string,
       isAreaChair: boolean,
-      out: z.infer<typeof ReviewOutputSchema>,
+      out: ReturnType<typeof tidy>,
     ) => {
       const points: ReviewPoint[] = out.points.map((p, i) => ({
         id: `${ctx.jobId}:${n}:${i}`,
@@ -154,12 +178,20 @@ export const reviewJob: JobHandler<ReviewInput> = {
       ctx.signal.throwIfAborted()
       ctx.progress(`${name} is reviewing the draft`, { done: n, total: count + 1 })
       const prompt = reviewerPrompt(persona, profile.reviewCriteria, draft)
-      const { output } = await generateText({
-        model: m.model,
-        prompt,
-        output: Output.object({ schema: ReviewOutputSchema }),
-        abortSignal: ctx.signal,
-      })
+      const output = tidy(
+        (
+          await retryOnBadShape(
+            () =>
+              generateText({
+                model: m.model,
+                prompt,
+                output: Output.object({ schema: ReviewOutputSchema }),
+                abortSignal: ctx.signal,
+              }),
+            { signal: ctx.signal },
+          )
+        ).output,
+      )
       ctx.step()
       save(n, name, false, output)
       written.push(
@@ -182,12 +214,20 @@ export const reviewJob: JobHandler<ReviewInput> = {
       if (!chair) throw new Error('No mock reviewer model is assigned')
       ctx.progress('The area chair is writing the meta-review', { done: count, total: count + 1 })
       const prompt = areaChairPrompt(profile.reviewCriteria, draft, written.join('\n\n'))
-      const { output } = await generateText({
-        model: chair.model,
-        prompt,
-        output: Output.object({ schema: ReviewOutputSchema }),
-        abortSignal: ctx.signal,
-      })
+      const output = tidy(
+        (
+          await retryOnBadShape(
+            () =>
+              generateText({
+                model: chair.model,
+                prompt,
+                output: Output.object({ schema: ReviewOutputSchema }),
+                abortSignal: ctx.signal,
+              }),
+            { signal: ctx.signal },
+          )
+        ).output,
+      )
       ctx.step()
       save(count, 'Area chair', true, output)
       ctx.audit({

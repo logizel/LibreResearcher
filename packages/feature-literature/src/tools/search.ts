@@ -89,6 +89,16 @@ export function relevanceScore(paper: Pick<Paper, 'title' | 'abstract'>, query: 
   return score / (3 * terms.length)
 }
 
+/**
+ * Inside the review's years. Some sources ignore the range, or know no year (0): with a range set,
+ * those papers are left out. Exported for the citation tool.
+ */
+export function inYears(paper: { year: number }, range: { yearFrom?: number; yearTo?: number }) {
+  if (range.yearFrom !== undefined && paper.year < range.yearFrom) return false
+  if (range.yearTo !== undefined && (paper.year <= 0 || paper.year > range.yearTo)) return false
+  return true
+}
+
 function logId(jobId: string | undefined, entry: SearchLogEntry): string {
   const hash = createHash('sha1')
     .update(`${jobId ?? ''}|${entry.source}|${entry.query}|${entry.subQuestionId ?? ''}`)
@@ -145,7 +155,7 @@ export async function searchSources(
   settled.forEach((result, index) => {
     const client = clients[index]
     if (result.status === 'fulfilled') {
-      found.push(...result.value)
+      found.push(...result.value.filter((paper) => inYears(paper, req)))
       searchLog.push({
         source: client.id,
         query: req.text,
@@ -155,10 +165,10 @@ export async function searchSources(
       })
     } else {
       const reason = result.reason
-      errors.push({
-        source: client.id,
-        message: reason instanceof Error ? reason.message : String(reason),
-      })
+      const message = reason instanceof Error ? reason.message : String(reason)
+      errors.push({ source: client.id, message })
+      // Said where the researcher follows the job, so a failing source never looks like "0 found".
+      ctx.progress?.(`${client.id} failed: ${message}`, { source: client.id })
       searchLog.push({
         source: client.id,
         query: req.text,

@@ -22,6 +22,12 @@ export interface KeyRedactor {
   redactValue(value: unknown): unknown
 }
 
+/**
+ * A key a provider masked itself, such as OpenAI's "sk-ab*****************wxyz" in "Incorrect API
+ * key provided". Its visible ends still identify the key, so it goes too, known key or not.
+ */
+const MASKED_KEY = /[\p{L}\p{N}_-]{0,12}[*•]{6,}[\p{L}\p{N}_-]{0,12}/gu
+
 const escapeForRegExp = (text: string) => text.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')
 
 /** Not next to a letter, digit, `_` or `-`, and not one side of a dotted name like `a.test`. */
@@ -41,7 +47,8 @@ export function createKeyRedactor(): KeyRedactor {
   /** The same, for long keys only. */
   let searchLong: RegExp | null = null
 
-  const redact = (text: string) => (search ? text.replace(search, REDACTED) : text)
+  const redact = (text: string) =>
+    (search ? text.replace(search, REDACTED) : text).replace(MASKED_KEY, REDACTED)
   const redactLong = (text: string) => (searchLong ? text.replace(searchLong, REDACTED) : text)
   /** The text of a property, if it is one in which only long keys are removed. */
   const limitedText = (name: PropertyKey, value: unknown) =>

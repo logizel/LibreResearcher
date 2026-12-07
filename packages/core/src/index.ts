@@ -31,6 +31,7 @@ export {
   VaultCorruptError,
   VaultUnavailableError,
 } from './keys/vault'
+export { describeModelError, retryOnBadShape, waitOnRateLimit } from './models/errors'
 export { createFakeModel } from './models/fake'
 export {
   createLocalModelThread,
@@ -41,7 +42,9 @@ export {
 } from './models/localThread'
 export { redactModel } from './models/redact'
 export {
+  cleanModelText,
   createModelRegistry,
+  listProviderModels,
   MissingKeyError,
   type ModelRegistryOptions,
   type ModelSettings,

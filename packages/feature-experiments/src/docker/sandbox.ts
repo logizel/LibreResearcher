@@ -176,3 +176,16 @@ export function exitReason(result: ExecResult, memoryGb: number, minutes: number
     return `It was stopped, most likely at the memory limit of ${memoryGb} GB.`
   return `It exited with code ${result.code}.`
 }
+
+/**
+ * The last line a failed script wrote to stderr, such as `HTTPError: HTTP Error 404: Not Found`,
+ * with a space in front, or nothing. For Python it is the exception, which says most of why.
+ */
+export function lastErrorLine(result: ExecResult): string {
+  const line = result.stderr
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .at(-1)
+  return line ? ` Last error: ${line.slice(0, 200)}` : ''
+}

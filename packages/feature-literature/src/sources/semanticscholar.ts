@@ -101,15 +101,22 @@ export const semanticScholarClient: SourceClient = {
     if (!id) return { references: [], citing: [] }
 
     const base = `https://api.semanticscholar.org/graph/v1/paper/${id}`
+    // A paper Semantic Scholar does not know answers 404: it simply has no citations there.
+    const unknown = <T>(e: unknown): T => {
+      if (e instanceof Error && /HTTP 404\b/.test(e.message)) return {} as T
+      throw e
+    }
     const [refs, cites] = await Promise.all([
-      ctx.http.get<S2References>(
-        'semanticscholar',
-        `${base}/references?fields=${FIELDS}&limit=100`,
-        { headers: headers(ctx) },
-      ),
-      ctx.http.get<S2Citations>('semanticscholar', `${base}/citations?fields=${FIELDS}&limit=100`, {
-        headers: headers(ctx),
-      }),
+      ctx.http
+        .get<S2References>('semanticscholar', `${base}/references?fields=${FIELDS}&limit=100`, {
+          headers: headers(ctx),
+        })
+        .catch(unknown<S2References>),
+      ctx.http
+        .get<S2Citations>('semanticscholar', `${base}/citations?fields=${FIELDS}&limit=100`, {
+          headers: headers(ctx),
+        })
+        .catch(unknown<S2Citations>),
     ])
     return {
       references: toPapers((refs.data ?? []).map((r) => r.citedPaper)),

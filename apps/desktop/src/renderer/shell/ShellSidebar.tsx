@@ -77,7 +77,7 @@ export function ShellSidebar({
       <SidebarBody>
         <div className="flex flex-col gap-px">
           <ProjectSwitcher project={project} onOpened={onProjectOpened} openScreen={open} />
-          {needsSetup && own('/welcome')}
+          {own('/assistant', needsSetup ? <StatusDot status="attention" className="mr-1" /> : null)}
           {own('/projects')}
           {own(
             '/approvals',

@@ -30,8 +30,8 @@ const noId: SourcePaper = {
 
 const reference: SourcePaper = {
   doi: '10.1/ref',
-  title: 'Referenced',
-  year: 2018,
+  title: 'Graph methods referenced',
+  year: 2021,
   authors: ['Alan Turing'],
   sources: ['openalex'],
 }
@@ -55,7 +55,11 @@ describe('literature.research', () => {
             {
               id: 'openalex',
               search: async () => [],
-              citations: async () => ({ references: [reference], citing: [] }),
+              citations: async () => ({
+                // Only the in-range paper on the topic is kept.
+                references: [reference, { ...reference, doi: '10.1/old', year: 2010 }],
+                citing: [{ ...reference, doi: '10.1/off', title: 'Bird songs' }],
+              }),
             },
           ],
         },

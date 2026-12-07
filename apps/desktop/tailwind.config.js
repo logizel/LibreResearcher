@@ -84,10 +84,18 @@ const config = {
           from: { opacity: '0', transform: 'scale(0.96)' },
           to: { opacity: '1', transform: 'scale(1)' },
         },
+        // From Beautiful UI (MIT, see packages/ui/THIRD_PARTY_NOTICES.md).
+        'lr-fade-up': {
+          from: { opacity: '0', transform: 'translateY(8px)' },
+          to: { opacity: '1', transform: 'translateY(0)' },
+        },
+        'lr-shimmer': { from: { backgroundPosition: '150%' }, to: { backgroundPosition: '-50%' } },
       },
       animation: {
         'lr-fade-in': 'lr-fade-in 120ms ease-out',
         'lr-pop-in': 'lr-pop-in 120ms ease-out',
+        'lr-fade-up': 'lr-fade-up 400ms cubic-bezier(0.23, 1, 0.32, 1) both',
+        'lr-shimmer': 'lr-shimmer 1.4s linear infinite',
       },
     },
   },

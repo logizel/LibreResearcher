@@ -7,7 +7,13 @@ import {
   sharedJob,
 } from '@libre/contracts'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createProject, setupDone, setupStatus, withFirstModel } from '../src/renderer/setup'
+import {
+  createProject,
+  setupDone,
+  setupStatus,
+  withFirstModel,
+  withProvider,
+} from '../src/renderer/setup'
 
 const keys = (...stored: string[]): KeysStatus => ({
   keys: stored.map((providerId) => ({ providerId, stored: true })),
@@ -224,5 +230,30 @@ describe('createProject', () => {
     invoke.mockRejectedValue(new Error('There is already a project in /projects/sparse.'))
     await expect(createProject(req)).rejects.toThrow('already a project')
     expect(invoke).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('withProvider', () => {
+  const groq = {
+    id: 'groq',
+    kind: 'openai-compatible' as const,
+    baseURL: 'https://api.groq.com/openai/v1',
+    family: 'llama',
+  }
+  it('adds a provider under its preset name, and reuses one with the same address', () => {
+    const first = withProvider({ providers: [], assignments: [] }, groq)
+    expect(first.providerId).toBe('groq')
+    expect(first.settings.providers).toEqual([groq])
+    const again = withProvider(first.settings, { ...groq, id: 'other' })
+    expect(again.providerId).toBe('groq')
+    expect(again.settings).toBe(first.settings)
+  })
+
+  it('numbers a taken name, and needs an address for a server', () => {
+    const taken = { providers: [{ ...groq, baseURL: 'http://elsewhere/v1' }], assignments: [] }
+    expect(withProvider(taken, groq).providerId).toBe('groq-2')
+    expect(() =>
+      withProvider({ providers: [], assignments: [] }, { ...groq, baseURL: ' ' }),
+    ).toThrow(/server address/)
   })
 })

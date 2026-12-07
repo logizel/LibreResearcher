@@ -193,4 +193,52 @@ describe('literature.screen', () => {
       project.sqlite.prepare('select count(*) c from lit_evidence where confirmed = 1').get(),
     ).toEqual({ c: 0 })
   })
+
+  it('accepts a loose answer, splits a batch the model cannot answer, and skips a hopeless paper', async () => {
+    const script: string[] = []
+    const { project, runner } = setup({ module: literature(), fakeScript: script })
+    const [a, b, c] = savePapers({ db: project.db }, [
+      source('10.1/a', 'Graph methods'),
+      source('10.1/b', 'Protein methods'),
+      source('10.1/c', 'Bird songs'),
+    ])
+    script.push(
+      'Sorry, I cannot do that.', // all three at once: fails, so the batch splits into a+b and c
+      JSON.stringify({
+        decisions: [
+          { paperId: a.id, decision: 'Include', reason: 'Graphs' },
+          { paperId: b.id, decision: 'excluded' },
+        ],
+      }),
+      'still not JSON', // c alone fails and stays undecided
+    )
+
+    runner.enqueue('literature', 'literature.screen', {})
+    await runner.tick()
+
+    const pending = runner.listApprovals('pending')
+    expect(pending).toHaveLength(1)
+    const payload = pending[0].payload as { decisions: { paperId: string; decision: string }[] }
+    expect(payload.decisions).toEqual([
+      expect.objectContaining({ paperId: a.id, decision: 'include', by: 'agent' }),
+      expect.objectContaining({ paperId: b.id, decision: 'exclude', by: 'agent' }),
+    ])
+    expect(payload.decisions.some((d) => d.paperId === c.id)).toBe(false)
+    expect(count(project, 'lit_screening')).toBe(2)
+  })
+
+  it('gives up when the model fails batch after batch', async () => {
+    const script = Array.from({ length: 10 }, () => 'not JSON')
+    const { project, runner } = setup({ module: literature(), fakeScript: script })
+    savePapers(
+      { db: project.db },
+      ['a', 'b', 'c', 'd', 'e'].map((x) => source(`10.1/${x}`, `Paper ${x}`)),
+    )
+
+    runner.enqueue('literature', 'literature.screen', {})
+    await runner.tick()
+
+    expect(runner.list().find((j) => j.type === 'literature.screen')?.status).toBe('failed')
+    expect(runner.listApprovals('pending')).toHaveLength(0)
+  })
 })

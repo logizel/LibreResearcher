@@ -9,13 +9,11 @@ import {
   type JobHandler,
   type Passage,
   type PassageId,
-  PassageIdSchema,
   type Run,
   type RunId,
-  RunIdSchema,
   SectionIdSchema,
 } from '@libre/contracts'
-import { assembleContext } from '@libre/core'
+import { assembleContext, retryOnBadShape } from '@libre/core'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { checkNumbersMatch } from '../checks/numbersMatch'
@@ -27,20 +25,19 @@ import { GENERATED_SECTIONS } from '../venues'
 
 /** What the drafting model writes for one section. */
 export const DraftSectionSchema = z.object({
-  blocks: z
-    .array(
-      z.discriminatedUnion('kind', [
-        z.object({ kind: z.literal('text'), text: z.string() }),
-        z.object({
-          kind: z.literal('claim'),
-          text: z.string().min(1),
-          passageIds: z.array(PassageIdSchema),
-          runIds: z.array(RunIdSchema),
-        }),
-      ]),
-    )
-    .max(40),
+  // One loose block shape rather than a union: small models write "Claim", leave out an empty
+  // runIds, or cite an id slightly wrong. The job keeps 40 blocks and only ids it showed.
+  blocks: z.array(
+    z.object({
+      kind: z.string(),
+      text: z.string(),
+      passageIds: z.array(z.string()).optional(),
+      runIds: z.array(z.string()).optional(),
+    }),
+  ),
 })
+
+const MAX_BLOCKS = 40
 
 interface Checkpoint {
   done: string[]
@@ -182,24 +179,33 @@ export const draftJob: JobHandler<DraftJobInput> = {
         previous: input.request ? (current?.text ?? '') : '',
         request: input.request,
       })
-      const { output } = await generateText({
-        model: drafter.model,
-        prompt,
-        output: Output.object({ schema: DraftSectionSchema }),
-        abortSignal: ctx.signal,
-      })
+      const { output } = await retryOnBadShape(
+        () =>
+          generateText({
+            model: drafter.model,
+            prompt,
+            output: Output.object({ schema: DraftSectionSchema }),
+            abortSignal: ctx.signal,
+          }),
+        { signal: ctx.signal },
+      )
       ctx.step()
 
       const runById = new Map(runs.map((r) => [r.id, r]))
       const passageById = new Map(passages.map((p) => [p.id, p]))
       const claims: { id: ClaimId; text: string; passageIds: PassageId[]; runIds: RunId[] }[] = []
-      const blocks: DraftBlock[] = output.blocks.map((b, i) => {
-        if (b.kind === 'text') {
+      const written = output.blocks.filter((b) => b.text.trim() !== '').slice(0, MAX_BLOCKS)
+      const blocks: DraftBlock[] = written.map((b, i) => {
+        if (b.kind.trim().toLowerCase() !== 'claim') {
           // Connecting text may not carry numbers: any number in it traces to nothing.
           return { kind: 'text', text: checkNumbersMatch(asClaim(b.text), [], []).sanitizedText }
         }
-        const passageIds = b.passageIds.filter((id) => shown.has(id))
-        const cited = b.runIds.filter((id) => runIds.has(id))
+        const passageIds = (b.passageIds ?? [])
+          .map((id) => id.trim())
+          .filter((id): id is PassageId => shown.has(id as PassageId))
+        const cited = (b.runIds ?? [])
+          .map((id) => id.trim())
+          .filter((id): id is RunId => runIds.has(id as RunId))
         const id = stableClaimId(`${ctx.jobId}:${title}:${i}`)
         const text = checkNumbersMatch(
           asClaim(b.text),
