@@ -1,6 +1,9 @@
 import type { BaseContext, Ports } from '@libre/contracts'
+import { asc } from 'drizzle-orm'
 import { listStoredPapers, getPaper as readPaper } from './db/papers'
-import { getPassage } from './db/passages'
+import { getPassage, listVisiblePassages } from './db/passages'
+import { latestApprovedBrief } from './db/plans'
+import { lit_SearchLog } from './db/schema'
 import { listEvidence } from './db/screening'
 import { createTransformersEmbedder, type Embedder } from './processing/embed'
 import { createTransformersReranker, type Reranker } from './processing/rerank'
@@ -31,6 +34,23 @@ export function createPorts(base: BaseContext, deps: PortDeps = {}): Partial<Por
       async listPapers(filter) {
         return listStoredPapers(base.db, filter)
       },
+      async getBrief() {
+        return latestApprovedBrief(base.db)
+      },
+      async listSearchLog() {
+        return base.db
+          .select()
+          .from(lit_SearchLog)
+          .orderBy(asc(lit_SearchLog.ts))
+          .all()
+          .map((row) => ({
+            source: row.source,
+            query: row.query,
+            subQuestionId: row.subQuestionId ?? undefined,
+            resultCount: row.resultCount,
+            ts: row.ts,
+          }))
+      },
     },
     search: {
       async searchPapers(q) {
@@ -51,6 +71,9 @@ export function createPorts(base: BaseContext, deps: PortDeps = {}): Partial<Por
           { text: q.text, limit: q.limit, paperIds: q.paperIds },
           { embedder: getEmbedder(), reranker: getReranker() },
         )
+      },
+      async listPassages(q) {
+        return listVisiblePassages(base.db, q)
       },
     },
     embed: {

@@ -154,6 +154,26 @@ esac
     })
   })
 
+  it('installs from another https index when asked, and refuses other addresses', async () => {
+    const { config, downloads } = await release()
+    const setup = createPythonSetup(config)
+    const dataDir = tmp()
+    await setup.installPythonPackages(['torch==2.5.1'], {
+      dataDir,
+      indexUrl: 'https://download.pytorch.org/whl/cpu',
+    })
+    const python = path.join(dataDir, 'python', 'env', 'bin', 'python')
+    expect(calls(dataDir).filter((c) => c.startsWith('pip'))).toEqual([
+      `pip install --python ${python} --index-url https://download.pytorch.org/whl/cpu torch==2.5.1`,
+    ])
+    for (const indexUrl of ['http://example.org/simple', 'https://u:p@example.org/', 'nope']) {
+      await expect(
+        setup.installPythonPackages(['six==1.17.0'], { dataDir, indexUrl }),
+      ).rejects.toThrow(/package index address/)
+    }
+    expect(downloads()).toBe(1)
+  })
+
   it('refuses a package that is not pinned, before anything is set up', async () => {
     const { config, downloads } = await release()
     const dataDir = tmp()

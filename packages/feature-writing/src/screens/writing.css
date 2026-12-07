@@ -390,3 +390,50 @@
 .wr-verdict-row {
   background: var(--lr-color-surface);
 }
+.wr-claim-inserter {
+  display: flex;
+  flex-direction: column;
+  gap: var(--lr-space-2, 8px);
+  width: 100%;
+  padding: var(--lr-space-2, 8px);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.wr-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 240px;
+  overflow: auto;
+  font-size: 12px;
+}
+
+.wr-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+
+.wr-tabs a {
+  padding: 6px 10px;
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+
+.wr-tabs a[aria-current='page'] {
+  color: var(--foreground);
+  border-bottom: 2px solid var(--foreground);
+}
+
+.wr-check-row {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 13px;
+}
+
+.wr-check-row--fail {
+  color: var(--destructive);
+}

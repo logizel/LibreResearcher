@@ -3,6 +3,7 @@ import type {
   Paper,
   PaperId,
   Passage,
+  PassageId,
   ScreeningDecision,
   SearchLogEntry,
 } from '@libre/contracts'
@@ -13,6 +14,8 @@ export interface PaperListRow {
   paper: Paper
   included: boolean | null
   pdfStatus: 'pending' | 'ok' | 'failed' | null
+  /** Why processing failed, when it did. */
+  pdfError?: string | null
   agent?: ScreeningDecision
   researcher?: ScreeningDecision
 }
@@ -35,4 +38,16 @@ export interface EvidenceTable {
 export interface PdfAnswer {
   data: Uint8Array
   passage?: Passage
+}
+
+export interface ChatAnswer {
+  messages: {
+    id: string
+    role: 'researcher' | 'assistant'
+    text: string
+    passageIds: PassageId[]
+    createdAt: number
+  }[]
+  /** The cited passages, by id, with their paper. */
+  sources: Record<string, { paperId: PaperId; title: string; page: number; text: string }>
 }

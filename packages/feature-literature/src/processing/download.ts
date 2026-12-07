@@ -123,6 +123,15 @@ async function fetchPdf(ctx: DownloadContext, url: string): Promise<Uint8Array> 
 }
 
 /**
+ * A failure reason that is safe to store and show: no address (it may hold a key in its query) and
+ * at most 300 characters.
+ */
+export function safeReason(message: string): string {
+  const clean = message.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '<address>').trim()
+  return clean.length > 300 ? `${clean.slice(0, 297)}...` : clean
+}
+
+/**
  * Find one free, legal PDF for a paper and save it as `pdfs/<paperId>.pdf`. It tries arXiv, PubMed
  * Central, Unpaywall, the source's own open-access link, then CORE. A paper that is already saved is
  * kept. Every failure is recorded on the paper row as `failed`, with a short reason.
@@ -148,7 +157,7 @@ export async function downloadPdf(ctx: DownloadContext, paper: Paper): Promise<D
         .run()
       return { path: rel }
     } catch (error) {
-      reason = error instanceof Error ? error.message : 'The PDF download failed'
+      reason = safeReason(error instanceof Error ? error.message : 'The PDF download failed')
     }
   }
 

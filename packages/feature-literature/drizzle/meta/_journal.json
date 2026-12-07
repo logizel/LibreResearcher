@@ -29,6 +29,20 @@
       "when": 1796530480820,
       "tag": "0003_search_tables",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1796622381236,
+      "tag": "0004_nappy_paper_doll",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1796622607828,
+      "tag": "0005_youthful_pyro",
+      "breakpoints": true
     }
   ]
 }

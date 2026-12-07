@@ -24,6 +24,14 @@ export interface PythonSetupOptions {
 
 export interface RunPythonOptions extends PythonSetupOptions, Omit<RunOptions, 'signal'> {}
 
+export interface InstallPackagesOptions extends PythonSetupOptions {
+  /**
+   * Another package index, such as `https://download.pytorch.org/whl/cpu` for the torch without
+   * CUDA (a few hundred MB instead of several GB on Linux). Only `https:` addresses are taken.
+   */
+  indexUrl?: string
+}
+
 /** For tests: another uv to download and another Python to ask it for. */
 export interface PythonSetupConfig {
   uvVersion: string
@@ -43,6 +51,20 @@ interface Marker {
 /** `name==version`, optionally with extras: `docling==2.15.0` or `pkg[extra]==1.0`. */
 const SPEC =
   /^([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)(\[[A-Za-z0-9._-]+(?:,[A-Za-z0-9._-]+)*\])?==([A-Za-z0-9.+!_-]+)$/
+
+/** A package index address: `https:` only, with no user name or password in it. */
+function checkIndexUrl(raw: string): string {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error(`"${raw}" is not a package index address`)
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) {
+    throw new Error(`"${raw}" is not an https package index address without a password`)
+  }
+  return url.href
+}
 
 /** The name rules of Python packages: case and runs of `-`, `_` and `.` do not matter. */
 const normalizeName = (name: string) => name.toLowerCase().replace(/[-_.]+/g, '-')
@@ -272,9 +294,10 @@ export function createPythonSetup(config: Partial<PythonSetupConfig> = {}) {
    */
   async function installPythonPackages(
     specs: readonly string[],
-    opts: PythonSetupOptions,
+    opts: InstallPackagesOptions,
   ): Promise<void> {
     const wanted = parsePackageSpecs(specs)
+    const index = opts.indexUrl === undefined ? [] : ['--index-url', checkIndexUrl(opts.indexUrl)]
     const p = paths(opts.dataDir)
     await locked(p, opts, async () => {
       const marker = await setUp(p, opts)
@@ -284,7 +307,7 @@ export function createPythonSetup(config: Partial<PythonSetupConfig> = {}) {
         stage: 'install-packages',
         message: `Installing ${missing.join(', ')}`,
       })
-      await runUv(p, ['pip', 'install', '--python', p.python, ...missing], opts.signal)
+      await runUv(p, ['pip', 'install', '--python', p.python, ...index, ...missing], opts.signal)
       const replaced = new Set(missing.map(nameOf))
       const packages = [...marker.packages.filter((s) => !replaced.has(nameOf(s))), ...missing]
       await writeAtomic(p.marker, JSON.stringify({ ...marker, packages }, null, 2))

@@ -10,13 +10,7 @@ import type {
 } from '@libre/contracts'
 import { sql } from 'drizzle-orm'
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
-
-/** Placeholder table that proves the migration pipeline. Replace it with the real writing tables. */
-export const wr_DemoItems = sqliteTable('wr_demo_items', {
-  id: text('id').primaryKey(),
-  label: text('label').notNull(),
-  createdAt: integer('created_at').notNull(),
-})
+import type { VenueProfile } from '../venues'
 
 /**
  * Manuscript sections and their ordering. Mirrors `ManuscriptSection` in contracts, with optional
@@ -111,3 +105,63 @@ export const wr_CheckResults = sqliteTable(
     index('wr_check_results_checked_at_idx').on(t.checkedAt),
   ],
 )
+
+/** The venue's rules for this project (see `src/venues.ts`). One row: `current`. */
+export const wr_Venue = sqliteTable('wr_venue', {
+  id: text('id').$type<'current'>().primaryKey(),
+  profile: text('profile', { mode: 'json' }).$type<VenueProfile>().notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
+
+/** One point a reviewer raised, and what the researcher did with it. */
+export interface ReviewPoint {
+  id: string
+  text: string
+  sendTo: 'research' | 'experiment' | 'drafting'
+  /** For research points: what to search for. */
+  query?: string
+  status: 'open' | 'sent' | 'dismissed'
+}
+
+/** Mock reviews of the draft: several reviewers and an area chair per review job. */
+export const wr_Reviews = sqliteTable(
+  'wr_reviews',
+  {
+    id: text('id').primaryKey(),
+    jobId: text('job_id').notNull(),
+    reviewer: text('reviewer').notNull(),
+    isAreaChair: integer('is_area_chair', { mode: 'boolean' }).notNull(),
+    summary: text('summary').notNull(),
+    points: text('points', { mode: 'json' }).$type<ReviewPoint[]>().notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('wr_reviews_job_idx').on(t.jobId)],
+)
+
+/** One check of the final checks, with the places that failed. */
+export interface FinalCheck {
+  check: 'claim' | 'doi' | 'similarity' | 'venue'
+  ok: boolean
+  detail: string
+  items: string[]
+}
+
+/** Each run of the final checks before export. The newest one decides whether export may run. */
+export const wr_FinalChecks = sqliteTable('wr_final_checks', {
+  id: text('id').primaryKey(),
+  ok: integer('ok', { mode: 'boolean' }).notNull(),
+  results: text('results', { mode: 'json' }).$type<FinalCheck[]>().notNull(),
+  /** A fingerprint of the manuscript they checked. A later edit makes them stale. */
+  manuscriptHash: text('manuscript_hash').notNull(),
+  createdAt: integer('created_at').notNull(),
+})
+
+/** Files that the export wrote, inside the project's `exports/` folder. */
+export const wr_Exports = sqliteTable('wr_exports', {
+  id: text('id').primaryKey(),
+  format: text('format').$type<'docx' | 'latex' | 'pdf'>().notNull(),
+  /** Relative to the project folder, such as `exports/2026-12-07-docx`. */
+  folder: text('folder').notNull(),
+  files: text('files', { mode: 'json' }).$type<string[]>().notNull(),
+  createdAt: integer('created_at').notNull(),
+})

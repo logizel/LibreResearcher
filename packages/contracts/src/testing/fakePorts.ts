@@ -34,8 +34,10 @@ export function createFakePorts(overrides: Partial<Ports> = {}): Ports {
         const found = passages.find((p) => p.id === id)
         return found && !found.hiddenTextFlag ? found : null
       },
+      // Follows the real port's rules: blank text finds nothing, and `limit` is kept to 8 to 15.
       searchPassages: async ({ text, limit, paperIds }) => {
-        const needle = text.toLowerCase()
+        const needle = text.trim().toLowerCase()
+        if (!needle) return []
         const hits: PassageHit[] = passages
           .filter((p) => !p.hiddenTextFlag)
           .filter((p) => !paperIds || paperIds.includes(p.paperId))
@@ -45,8 +47,13 @@ export function createFakePorts(overrides: Partial<Ports> = {}): Ports {
           }))
           .filter((h) => h.score > 0)
           .sort((a, b) => b.score - a.score)
-        return hits.slice(0, limit ?? hits.length)
+        return hits.slice(0, Math.min(15, Math.max(8, limit ?? 12)))
       },
+      listPassages: async ({ paperIds, limit }) =>
+        passages
+          .filter((p) => !p.hiddenTextFlag)
+          .filter((p) => !paperIds || paperIds.includes(p.paperId))
+          .slice(0, limit ?? 500),
     },
     papers: {
       getPaper: async (id) => papers.find((p) => p.id === id) ?? null,
@@ -57,6 +64,8 @@ export function createFakePorts(overrides: Partial<Ports> = {}): Ports {
         )
         return papers.filter((p) => included.has(p.id) === f.included)
       },
+      getBrief: async () => fixtures.brief,
+      listSearchLog: async () => fixtures.searchLog,
     },
     evidence: {
       getConfirmedTable: async () => evidence.filter((c) => c.confirmed),

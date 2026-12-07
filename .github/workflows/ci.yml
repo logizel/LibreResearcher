@@ -60,6 +60,11 @@ jobs:
       - name: Test
         run: pnpm test
 
+      # Also part of the tests above. Run again by name so that a change letting a made-up quote,
+      # number, verdict or reference through shows up as its own failed step.
+      - name: Citation accuracy
+        run: pnpm test packages/feature-writing/test/citation-accuracy.test.ts
+
       - name: Build
         run: pnpm build
 

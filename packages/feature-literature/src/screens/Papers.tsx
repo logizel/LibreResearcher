@@ -298,6 +298,9 @@ function PaperRow({
                 <span>{row.paper.year}</span>
                 {row.paper.venue && <span>· {row.paper.venue}</span>}
               </div>
+              {row.pdfStatus === 'failed' && row.pdfError && (
+                <p className="text-xs text-danger">{row.pdfError}</p>
+              )}
               <div className="flex items-center gap-2 text-xs text-text-muted mt-1">
                 {row.paper.sources.map((s) => (
                   <Badge key={s} variant="muted">

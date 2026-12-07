@@ -92,48 +92,50 @@ Every box of the requirements diagram is in exactly one person's file. These are
 ## M1: editor and per-claim checks (against fake data)
 
 **Editor** (TipTap, in `feature-writing`)
-- [ ] **Claims are locked blocks tied to their passages.**
-- [ ] **AI text stays highlighted until accepted.**
-- [ ] **Each section keeps its version history** (`SectionVersion`).
+- [x] **Claims are locked blocks tied to their passages.**
+- [x] **AI text stays highlighted until accepted.**
+- [x] **Each section keeps its version history** (`SectionVersion`).
 
 **Checks run on every claim, and again after every edit.** Failures are highlighted in the editor for the researcher to fix or delete.
-- [ ] **Claim checker.**
+- [x] **Claim checker.**
   - Every cited id must exist.
   - Then two API models **from different families** each judge whether the passage supports the claim. `ctx.models.forAgent('claimChecker')` gives you both as `{ ref, model }` entries. Keep each `ref` in the verdict (`ClaimCheckerOutput`).
   - Both must agree; otherwise the claim is flagged **"unsure"**.
   - If the researcher has not set up two families yet, `forAgent` throws or settings are refused. Show every claim as "unsure" with a link to settings.
-- [ ] **Quote match.** Quoted text must match the source exactly, **character for character**.
-- [ ] **Numbers match.** Every number must trace to a logged run or to a passage containing it. Otherwise it becomes a placeholder like **`[VALUE: verify]`**.
-- [ ] **Verify tool.** Runs the claim checker on one claim. Agents check their own work with it, and the editor runs it when the researcher edits a claim. Return it from `FeatureModule.tools`.
+- [x] **Quote match.** Quoted text must match the source exactly, **character for character**.
+- [x] **Numbers match.** Every number must trace to a logged run or to a passage containing it. Otherwise it becomes a placeholder like **`[VALUE: verify]`**.
+- [x] **Verify tool.** Runs the claim checker on one claim. Agents check their own work with it, and the editor runs it when the researcher edits a claim. Return it from `FeatureModule.tools`.
 
 Use `generateText` with `Output.object` for model output. `generateObject` is deprecated. See [writing-jobs](../team/writing-jobs.md#calling-a-model).
 
 ## M2: real data
 
-- [ ] Switch from fakes to P2's real ports. No code change if you only used ports. Test with `pnpm dev` (without `dev:fake`).
-- [ ] **Clicking a claim jumps to the exact page** in P2's PDF viewer: `navigate(appRoutes.paper(paperId, passageId))`.
+- [x] Switch from fakes to P2's real ports. No code change if you only used ports. Test with `pnpm dev` (without `dev:fake`).
+- [x] **Clicking a claim jumps to the exact page** in P2's PDF viewer: `navigate(appRoutes.paper(paperId, passageId))`.
 
 ## M3: ideas (`feature-ideas`)
 
-- [ ] **Gap finder (agent 4).** Reads the confirmed evidence table (`EvidencePort`). Finds empty cells, contradicting results, and future work nobody did. **Several model families propose gaps, then review each other anonymously** (`forAgent('gapFinder')` returns several models). No approval step. Use `GapFinderInput` and `GapFinderOutput`.
-- [ ] **Idea debate (agent 5).** For the strongest gaps: an **advocate**, a **skeptic**, and a **novelty checker** that searches again for prior work through `SearchPort`. The output is shown **as an argument map rather than a score** (`ArgumentMap`). **The researcher picks the gap** (`approval kind: 'chosen_gap'`).
-- [ ] Screens: gap list and argument map.
-- [ ] **Real `IdeasPort`.** Replace the fake in `ideasModule.providePorts` with your `idea_` tables.
+- [x] **Gap finder (agent 4).** Reads the confirmed evidence table (`EvidencePort`). Finds empty cells, contradicting results, and future work nobody did. **Several model families propose gaps, then review each other anonymously** (`forAgent('gapFinder')` returns several models). No approval step. Use `GapFinderInput` and `GapFinderOutput`.
+- [x] **Idea debate (agent 5).** For the strongest gaps: an **advocate**, a **skeptic**, and a **novelty checker** that searches again for prior work through `SearchPort`. The output is shown **as an argument map rather than a score** (`ArgumentMap`). **The researcher picks the gap** (`approval kind: 'chosen_gap'`).
+- [x] Screens: gap list and argument map.
+- [x] **Real `IdeasPort`.** Replace the fake in `ideasModule.providePorts` with your `idea_` tables.
 
 ## M4: draft, review, final checks, export
 
-- [ ] **Drafting agent (agent 7).** Reads the gap, evidence table, runs and venue structure. Writes section by section, **every claim carrying a passage id and every number a run id**. The researcher approves through the editor.
-- [ ] **Mock reviewers (agent 8).** Several reviewer agents plus an **area chair** critique the draft against the venue's review criteria. The researcher picks which points to act on. Weak points are sent back to research agents, the experiment agent or drafting (`ctx.enqueue`).
-- [ ] **Before-export checks:**
+- [x] **Drafting agent (agent 7).** Reads the gap, evidence table, runs and venue structure. Writes section by section, **every claim carrying a passage id and every number a run id**. The researcher approves through the editor.
+- [x] **Mock reviewers (agent 8).** Several reviewer agents plus an **area chair** critique the draft against the venue's review criteria. The researcher picks which points to act on. Weak points are sent back to research agents, the experiment agent or drafting (`ctx.enqueue`).
+- [x] **Before-export checks:**
   - **DOI check.** Look up every reference on Crossref to confirm it exists and its details match. Every reference must also be cited in the text.
   - **Similarity.** Compare the draft with every collected paper: exact word overlap catches copied phrasing, and embeddings (`EmbedPort`) catch close paraphrase. **Say plainly that it covers the project's papers, not the whole web the way iThenticate does.**
   - **Venue rules.** Template, page and word limits, required sections, citation style, double-blind anonymization, AI-use statement.
   - **AI-use statement, methods section and search methodology** are generated from the core audit log (`listAudit` from `@libre/core`).
-- [ ] **Export.**
+- [x] **Export.**
   - Runs only after the checks pass and the researcher signs off (`approval kind: 'submission'`).
   - **Pandoc** produces Word, LaTeX or PDF using the venue's template, with citations through citeproc (IEEE, APA).
   - **BibTeX and CSL**: the reference list is written from stored paper records, **never from model text**.
-- [ ] **Zotero API.** Sync the project's references into the researcher's Zotero library (key: `ctx.secret('zotero')`), and import papers they already have there.
+- [x] **Zotero API.** Sync the project's references into the researcher's Zotero library (key: `ctx.secret('zotero')`), and import papers they already have there.
+
+*Done on branch `finish-pdf` (2026-12-07): agents 4, 5, 7 and 8, the real `IdeasPort`, the final checks, export through Pandoc and Typst, Zotero push and pull, and the Reviews and Submission screens. See the "As built" notes in [architecture.md](../architecture.md), sections 2, 6 and 7. Not tried yet: real Pandoc output, and real models for the new agents.*
 
 ## Decisions left to you
 

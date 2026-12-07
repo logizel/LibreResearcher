@@ -1,5 +1,7 @@
 import path from 'node:path'
 import type { PassageId } from '@libre/contracts'
+import { localModelThread } from '@libre/core'
+import { transformersUrl } from './embed'
 
 export interface RerankCandidate {
   id: PassageId
@@ -32,37 +34,15 @@ const DEFAULT_MODEL = 'Xenova/ms-marco-MiniLM-L-6-v2'
 export const RERANK_BATCH = 8
 const cache = new Map<string, Promise<RerankPipeline>>()
 
-type TokenizerLike = (
-  text: string[],
-  opts: { text_pair: string[]; padding: boolean; truncation: boolean },
-) => Promise<unknown>
-
-type ScorerLike = (inputs: unknown) => Promise<{ logits: { tolist(): number[][] } }>
-
-interface TransformersModule {
-  env: { cacheDir: string; allowLocalModels: boolean }
-  AutoTokenizer: { from_pretrained(model: string): Promise<TokenizerLike> }
-  AutoModelForSequenceClassification: { from_pretrained(model: string): Promise<ScorerLike> }
-}
-
+/** Runs in the local model thread, like the embedder (M2 finding 5). */
 async function defaultLoad(dataDir: string, model: string): Promise<RerankPipeline> {
-  const transformers = (await import('@huggingface/transformers')) as unknown as TransformersModule
-  transformers.env.cacheDir = path.join(dataDir, 'models')
-  transformers.env.allowLocalModels = false
-  const tokenizer = await transformers.AutoTokenizer.from_pretrained(model)
-  const scorer = await transformers.AutoModelForSequenceClassification.from_pretrained(model)
-
+  const thread = localModelThread({
+    transformersUrl: transformersUrl(),
+    cacheDir: path.join(dataDir, 'models'),
+  })
   return async (query, texts) => {
-    const inputs = await tokenizer(
-      texts.map(() => query),
-      {
-        text_pair: texts,
-        padding: true,
-        truncation: true,
-      },
-    )
-    const { logits } = await scorer(inputs)
-    return logits.tolist().map((row) => (row.length === 1 ? row[0] : row[1]))
+    const rows = await thread.scorePairs(model, query, texts)
+    return rows.map((row) => (row.length === 1 ? (row[0] ?? 0) : (row[1] ?? 0)))
   }
 }
 

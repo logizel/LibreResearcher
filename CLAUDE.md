@@ -46,7 +46,7 @@ Run `pnpm lint && pnpm typecheck && pnpm test` before every PR. `pnpm test featu
 ## Conventions
 
 - Strict TypeScript, Biome formatting (single quotes, no semicolons, 100 columns), run by a pre-commit hook. Do not hand-format.
-- Feature package layout: `src/worker.ts`, `src/renderer.tsx`, `src/jobs/`, `src/screens/`, `src/db/schema.ts`, `src/migrations.ts`, `drizzle/`. Copy the demo job in `src/jobs/demo.ts`. Nothing outside the package depends on it, so delete it when real jobs exist.
+- Feature package layout: `src/worker.ts`, `src/renderer.tsx`, `src/jobs/`, `src/screens/`, `src/db/schema.ts`, `src/migrations.ts`, `drizzle/`. The demo jobs are deleted; copy a small real job instead (see `docs/team/writing-jobs.md`).
 - Screens read data with `useFeatureCall` from `@libre/ui`, which calls a query in the module's `queries`. Read `docs/team/queries-and-screens.md` first. Files reach a screen only through `ctx.readFile` in a query.
 - CSS class names start with the area's prefix: `lit-`, `idea-`, `wr-`, `exp-`, `app-` (desktop), `lr-` (`@libre/ui`).
 - `src/renderer.tsx` and everything it imports must never touch Node, `@libre/core`, `better-sqlite3` or drizzle. Each package's `test/renderer-safety.test.ts` checks it.

@@ -204,16 +204,18 @@ function SectionDetailPane({
     setSaveNotice(null)
     try {
       const claims = extractClaimsFromDoc(draftDoc)
-      const saved = await featureCall<{ sectionId: SectionId; version: number }>(
-        'writing',
-        'sections.save',
-        {
-          sectionId,
-          title: trimmedTitle,
-          doc: draftDoc,
-          claims,
-        },
-      )
+      const saved = await featureCall<{
+        sectionId: SectionId
+        version: number
+        changedClaimIds?: string[]
+      }>('writing', 'sections.save', {
+        sectionId,
+        title: trimmedTitle,
+        doc: draftDoc,
+        claims,
+      })
+      // The checks run again on every claim the researcher added or edited.
+      for (const claimId of saved.changedClaimIds ?? []) void handleVerifyClaim(claimId)
       setIsDirty(false)
       setViewingVersionNumber(null)
       setDocKey(`${sectionId}:v${saved.version}`)

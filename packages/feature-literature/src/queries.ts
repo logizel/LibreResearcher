@@ -13,9 +13,17 @@ import { asc, desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { paperFromRow, setPaperIncluded } from './db/papers'
 import { passageFromRow } from './db/passages'
-import { lit_Evidence, lit_Papers, lit_Passages, lit_Screening, lit_SearchLog } from './db/schema'
+import {
+  lit_ChatMessages,
+  lit_Evidence,
+  lit_Papers,
+  lit_Passages,
+  lit_Screening,
+  lit_SearchLog,
+} from './db/schema'
 import { saveScreeningDecisions } from './db/screening'
-import type { EvidenceTable, PaperListAnswer, PdfAnswer } from './types'
+import { listChat } from './jobs/chat'
+import type { ChatAnswer, EvidenceTable, PaperListAnswer, PdfAnswer } from './types'
 
 // Queries the literature screens call. They read only `lit_` tables and return plain data.
 
@@ -65,6 +73,7 @@ const papersList: QueryHandler<Record<string, never>> = {
         paper: paperFromRow(row),
         included: row.included,
         pdfStatus: row.pdfStatus ?? null,
+        pdfError: row.pdfError ?? null,
         ...decisions.get(row.id),
       })),
       searchLog,
@@ -149,9 +158,49 @@ const pdfGet: QueryHandler<{ paperId: PaperId; passageId?: PassageId }> = {
   },
 }
 
+const chatList: QueryHandler<undefined> = {
+  input: z.undefined(),
+  run(ctx): ChatAnswer {
+    const messages = listChat(ctx.db)
+    const ids = [...new Set(messages.flatMap((m) => m.passageIds))]
+    const sources: ChatAnswer['sources'] = {}
+    for (const id of ids) {
+      const row = ctx.db.select().from(lit_Passages).where(eq(lit_Passages.id, id)).get()
+      if (!row || row.hiddenTextFlag) continue
+      const paper = ctx.db.select().from(lit_Papers).where(eq(lit_Papers.id, row.paperId)).get()
+      sources[id] = {
+        paperId: row.paperId,
+        title: paper?.title ?? 'Unknown paper',
+        page: row.page,
+        text: row.text.length > 400 ? `${row.text.slice(0, 397)}...` : row.text,
+      }
+    }
+    return {
+      messages: messages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        text: m.text,
+        passageIds: m.passageIds,
+        createdAt: m.createdAt,
+      })),
+      sources,
+    }
+  },
+}
+
+const chatClear: QueryHandler<undefined> = {
+  input: z.undefined(),
+  run(ctx) {
+    ctx.db.delete(lit_ChatMessages).run()
+    ctx.dataChanged('chat')
+  },
+}
+
 export const literatureQueries = {
   'papers.list': papersList,
   'papers.decide': papersDecide,
   'evidence.list': evidenceList,
   'pdf.get': pdfGet,
+  'chat.list': chatList,
+  'chat.clear': chatClear,
 }

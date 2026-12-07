@@ -1,6 +1,11 @@
 import type { FeatureModule } from '@libre/contracts'
-import { writingDemoJob } from './jobs/demo'
+import { draftJob } from './jobs/draft'
+import { exportJob } from './jobs/export'
+import { finalChecksJob } from './jobs/finalChecks'
+import { reviewJob } from './jobs/review'
 import { verifyClaimJob } from './jobs/verifyClaim'
+import { zoteroJob } from './jobs/zotero'
+import { submissionQueries } from './queries/submission'
 import { writingQueries } from './queries/writing'
 import { createWritingTools } from './tools/verify'
 
@@ -8,7 +13,7 @@ import { createWritingTools } from './tools/verify'
 export const writingModule: FeatureModule = {
   id: 'writing',
   tablePrefix: 'wr_',
-  jobs: [writingDemoJob, verifyClaimJob],
-  queries: writingQueries,
+  jobs: [draftJob, verifyClaimJob, reviewJob, finalChecksJob, exportJob, zoteroJob],
+  queries: { ...writingQueries, ...submissionQueries },
   tools: createWritingTools,
 }

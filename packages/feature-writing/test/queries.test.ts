@@ -123,6 +123,7 @@ describe('writing queries', () => {
       sectionId: v1.sectionId,
       version: 2,
       claimIds: [keepId, editId],
+      changedClaimIds: [editId],
     })
 
     const versions = project.db
@@ -149,18 +150,38 @@ describe('writing queries', () => {
     ).toEqual([])
   })
 
-  it('lists available papers, visible passages, and runs via claims.evidence', async () => {
+  it('loads the passages that claims cite by id, and searches passages for the picker', async () => {
     const { queries } = setup()
+    const hidden = fixtures.passages.find((p) => p.hiddenTextFlag)
+    const visible = fixtures.passages.find((p) => !p.hiddenTextFlag)
+    await queries.call('writing', 'sections.save', {
+      title: 'Results',
+      doc: { type: 'doc', content: [] },
+      claims: [
+        {
+          text: 'Cites two passages.',
+          passageIds: [visible?.id, hidden?.id],
+          runIds: [],
+        },
+      ],
+    })
 
     const evidence = (await queries.call('writing', 'claims.evidence', undefined)) as {
       papers: unknown[]
-      passages: { hiddenTextFlag: boolean }[]
+      passages: { id: string }[]
       runs: unknown[]
     }
-
     expect(evidence.papers).toHaveLength(fixtures.papers.length)
     expect(evidence.runs).toHaveLength(fixtures.runs.length)
-    expect(evidence.passages.length).toBe(fixtures.passages.filter((p) => !p.hiddenTextFlag).length)
-    expect(evidence.passages.every((p) => !p.hiddenTextFlag)).toBe(true)
+    // The hidden passage never comes back, even when a claim cites it.
+    expect(evidence.passages.map((p) => p.id)).toEqual([visible?.id])
+
+    const found = (await queries.call('writing', 'passages.search', { text: 'transformer' })) as {
+      passage: { hiddenTextFlag: boolean }
+      title: string
+    }[]
+    expect(found.length).toBeGreaterThan(0)
+    expect(found.every((f) => !f.passage.hiddenTextFlag && f.title.length > 0)).toBe(true)
+    expect(await queries.call('writing', 'passages.search', { text: '   ' })).toEqual([])
   })
 })

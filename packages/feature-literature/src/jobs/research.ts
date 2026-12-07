@@ -2,6 +2,7 @@ import {
   type Citation,
   type JobHandler,
   type Paper,
+  type ProgressData,
   type ResearchInput,
   ResearchInputSchema,
   type SearchLogEntry,
@@ -40,16 +41,19 @@ export function createResearchJob(deps: ResearchDeps = {}): JobHandler<ResearchI
       const searchLog: SearchLogEntry[] = []
       const citations: Citation[] = []
 
-      for (const query of input.queries) {
+      for (const [index, query] of input.queries.entries()) {
         if (done.has(query.text)) continue
-        ctx.progress(`Researching "${input.subQuestion.text}": ${query.text}`)
+        ctx.progress(`Researching "${input.subQuestion.text}": ${query.text}`, {
+          done: index,
+          total: input.queries.length,
+        } satisfies ProgressData)
         const result = await searchSources(
           {
             db: ctx.db,
             secret: ctx.secret,
             settings: ctx.settings,
             signal: ctx.signal,
-            progress: (message) => ctx.progress(message),
+            progress: (message, data) => ctx.progress(message, data),
             step: () => ctx.step(),
             jobId: ctx.jobId,
           },
@@ -74,6 +78,9 @@ export function createResearchJob(deps: ResearchDeps = {}): JobHandler<ResearchI
       for (const paper of targets) {
         const stored = getStoredPaper(ctx.db, paper.id)
         if (!stored) continue
+        ctx.progress(`Following the citations of ${stored.title}`, {
+          paper: { id: stored.id, title: stored.title },
+        } satisfies ProgressData)
         const chased = await chaseCitations(ctx, stored, { clients: deps.citationClients })
         papers.push(...chased.papers)
         citations.push(...chased.citations)

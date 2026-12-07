@@ -66,13 +66,13 @@ Known gaps from the setup. Check each against the code before you start, in case
 - [x] **M1: jobs that start jobs.** Nothing limits a job that keeps starting new ones. Add a cap per parent job. Also add tests for enqueue after a cancel, and that failing one job leaves waiting and cleanly stopped jobs alone. *Done: 1000 jobs per job, 10 levels deep (`DEFAULT_CHILD_LIMITS`).*
 - [x] **M1: shared job schemas.** Nothing checks that an owner's handler uses the schema from `sharedJobs` in contracts. A mismatch shows only when the app runs. *Done: `checkSharedJobs` in core, run by the job runner and by a desktop test.*
 - [x] **M1: two sentences in the docs.** `docs/team/workflow.md` says "rule 6 above", but there are five rules. `README.md` says keys are hidden only in errors; source keys are also removed from what goes through `ctx` and from query answers.
-- [ ] **M1: macOS.** The build is for the runner's chip only (no Intel build), and the first dmg must be tested on a real Mac.
+- [ ] **M1: macOS.** The release builds a dmg for each chip (`macos-latest` and `macos-15-intel`). The first dmgs must be tested on a real Mac.
 - [ ] **M1: embeddings on Windows and macOS.** The library loads and runs in the packaged Linux app. Check the same in a packaged Windows and macOS app: start a project and import `@huggingface/transformers` in the worker. `electron-builder.yml` leaves out the ONNX Runtime programs of other systems.
 - [x] **M1: `sharp` on Linux.** It prints a warning that it may not fit Electron's own libraries. Importing it works. Processing an image was not tried. Text embeddings do not need it. *Checked: encoding works, but **decoding any image (PNG, JPEG, WebP) crashes Electron on Linux** with SIGSEGV, in every Electron process (the worker too). Electron leaks the system glib into the process (sharp's docs, "Electron and Linux"; electron#46323, not fixed). Plain Node is fine. Nothing in the app decodes images; P2's embeddings are text only. `test/sharp.test.ts` checks encoding everywhere and decoding on Windows and macOS. Image models must not run in the app on Linux until Electron fixes it.*
 - [ ] **M1: PDF.js with JBIG2 images** (scanned papers) was not tried under our page rules. Text and JPEG 2000 work. Ask P2 for a scanned PDF.
 - [x] **M1: heavy work in the worker.** Queries and jobs share one thread, so a long calculation (embeddings of a whole library) holds up every screen. Measure it, and move such work to its own thread or process if needed. *Measured in Electron with the real model: 512 passages took 6.4 s and blocked the thread 92% of the time, in stalls of about 190 ms per batch of 16. `localModelThread` (`@libre/core`) runs transformers.js in its own thread: same total time, 2% of the blocking, longest stall 1 ms. Checked with the packaged Linux app (transformers loads from `app.asar` in the thread). Left for P2: switch `createTransformersEmbedder` and `createTransformersReranker` to it (one `load` option each, see writing-jobs).*
 - [ ] **M1: an e2e test that failed once.** "the page is locked down" failed 1 time in 34 runs on the second drill's merged code, and 0 times in 33 runs before the merge. Playwright's message ("Execution context was destroyed") also stands for any error it does not know, so the cause is not known. If it happens again in CI, find out what `app.evaluate` really got. *Done what can be done without a failure: 40 more runs passed. The test now records every navigation of the page and returns main's own error and stack, so the next failure names its cause. An error from `executeJavaScript` while the blocked navigation starts is recorded as a test annotation, not a failure. Close this when CI has run it for a while.*
-- [ ] **M4: more Electron switches.** The packaged app still allows `RunAsNode`, `NODE_OPTIONS` and the inspector. Check what the updater needs, then switch off the rest in `electronFuses`.
+- [x] **M4: more Electron switches.** *Done: `RunAsNode`, `NODE_OPTIONS` and the inspector are off, and the app loads only from a checked `app.asar`. The updater runs in the main process and the worker is a `utilityProcess`, so neither needs them. Checked on a packaged Linux build with `@electron/fuses read`, and the app starts.*
 
 ## PDF components covered here
 
@@ -131,8 +131,8 @@ Every box of the requirements diagram is in exactly one person's file. These are
 
 ## M4: final release
 
-- [ ] Signing: SignPath Foundation (free Windows signing for qualifying open-source projects). macOS needs a paid Apple account, and auto-update on macOS needs signing. Unsigned installers work but warn.
-- [ ] An Intel macOS build, if wanted.
+- [ ] Signing: SignPath Foundation (free Windows signing for qualifying open-source projects). macOS needs a paid Apple account, and auto-update on macOS needs signing. Unsigned installers work but warn. *The release steps are built and run only when the secrets exist ([team/releases.md](../team/releases.md)). Left: apply to SignPath, get the Apple account, add the secrets.*
+- [x] An Intel macOS build. *Done: `macos-15-intel` in `release.yml`. Its dmg is uploaded by itself; `latest-mac.yml` comes from the arm64 build.*
 - [ ] Final integration checkpoint and release.
 
 ## Decisions left to you

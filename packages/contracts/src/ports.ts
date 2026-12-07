@@ -1,21 +1,41 @@
 import type { Run } from './experiments'
 import type { Gap } from './ideas'
 import type { PaperId, PassageId, RunId } from './ids'
-import type { EvidenceCell, Paper, Passage, PassageHit } from './literature'
+import type { EvidenceCell, Paper, Passage, PassageHit, SearchLogEntry } from './literature'
+import type { ResearchBrief } from './project'
 
 /**
- * Provided by literature. Passages flagged `hiddenTextFlag` are hidden from agents: neither method
- * ever returns them (`getPassage` gives `null`).
+ * Provided by literature. Passages flagged `hiddenTextFlag` are hidden from agents: no method ever
+ * returns them (`getPassage` gives `null`).
  */
 export interface PassagesPort {
   getPassage(id: PassageId): Promise<Passage | null>
+  /**
+   * The passages that best answer `text`, best first: keyword and meaning search, then a reranker.
+   *
+   * - Blank `text` returns `[]`. To read passages without a question, use `listPassages`.
+   * - `limit` is kept between 8 and 15. Without it, 12 come back (or fewer, if fewer match).
+   * - `paperIds` keeps only passages of those papers.
+   */
   searchPassages(q: { text: string; limit?: number; paperIds?: PaperId[] }): Promise<PassageHit[]>
+  /**
+   * Visible passages in reading order, without a question: of the given papers, or of every paper.
+   * At most `limit` (default 500). Added later, so it is optional: check that it is there.
+   */
+  listPassages?(q: { paperIds?: PaperId[]; limit?: number }): Promise<Passage[]>
 }
 
 /** Provided by literature. */
 export interface PapersPort {
   getPaper(id: PaperId): Promise<Paper | null>
   listPapers(f?: { included?: boolean }): Promise<Paper[]>
+  /** The research brief of the newest approved plan, or null before one is approved. Optional. */
+  getBrief?(): Promise<ResearchBrief | null>
+  /**
+   * Every query sent to a source, oldest first: for the search methodology and the AI-use
+   * statement. Optional.
+   */
+  listSearchLog?(): Promise<SearchLogEntry[]>
 }
 
 /** Provided by literature. */

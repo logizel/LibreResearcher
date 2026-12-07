@@ -6,9 +6,11 @@ import {
   PaperIdSchema,
   type Passage,
   PassageIdSchema,
+  type ResearchBrief,
   type Run,
   RunIdSchema,
   type ScreeningDecision,
+  type SearchLogEntry,
 } from '../index'
 
 // Fixed UUID literals keep every fixture deterministic. Ids are validated by their schemas.
@@ -229,4 +231,25 @@ const gaps: Gap[] = [
   },
 ]
 
-export const fixtures = { papers, passages, runs, evidence, decisions, gaps }
+const brief: ResearchBrief = {
+  summary: 'How attention mechanisms improve neural machine translation.',
+  inclusionCriteria: ['Peer-reviewed or arXiv papers on machine translation'],
+  exclusionCriteria: ['Papers without an evaluation'],
+}
+
+const searchLog: SearchLogEntry[] = [
+  {
+    source: 'arxiv',
+    query: 'attention machine translation',
+    resultCount: 12,
+    ts: 1_700_000_000_000,
+  },
+  {
+    source: 'openalex',
+    query: 'attention machine translation',
+    resultCount: 30,
+    ts: 1_700_000_000_500,
+  },
+]
+
+export const fixtures = { papers, passages, runs, evidence, decisions, gaps, brief, searchLog }

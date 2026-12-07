@@ -99,9 +99,9 @@ This is the only thing the researcher installs and the only part they interact w
 
 **As built.**
 
-- Electron: the shell, window, hidden worker and typed IPC exist. Auto-update (`electron-updater`) is wired and runs only in a packaged app. It has never been tried against a real release. Installers are unsigned.
-- React + Vite: the shell has Projects, Jobs, Approvals and Settings screens, plus the nav entries of the four feature packages. The experiment log is built (Experiments screen). Chat, paper list and evidence table are not built here.
-- TipTap and PDF.js are installed in `feature-writing` and `feature-literature`. Neither is used yet.
+- Electron: the shell, window, hidden worker and typed IPC exist. Auto-update (`electron-updater`) is wired and runs only in a packaged app. It has never been tried against a real release. Installers are unsigned unless the release has signing secrets (see [team/releases.md](team/releases.md)). The packaged app switches off `RunAsNode`, `NODE_OPTIONS` and the inspector, and loads only from a checked `app.asar` (`electronFuses`).
+- React + Vite: the shell has Projects, Jobs, Approvals and Settings screens, plus the nav entries of the four feature packages. The paper list, screening, evidence table and the library chat ("Ask the library") are in `feature-literature`; gaps and argument maps in `feature-ideas`; the editor, reviews and submission screens in `feature-writing`; the experiment log in `feature-experiments`.
+- TipTap is the editor in `feature-writing`; PDF.js shows papers in `feature-literature`, opened at the cited passage.
 - Drizzle: each package has its own schema, config and migrations. See [team/workflow.md](team/workflow.md).
 - The window gets its page from `app://libre/`, so it cannot read files of the computer. A screen gets project files only as bytes, through a query.
 - Zod and every shared type live in `packages/contracts`. See [team/contracts.md](team/contracts.md).
@@ -120,7 +120,14 @@ Export turns the finished, checked manuscript into the files a venue accepts. It
 | BibTeX / CSL | Standard reference file formats | The reference list is written from stored paper records, never from model text |
 | Zotero API | Zotero's free web API | Syncs the project's references into the researcher's Zotero library, and imports papers they already have there |
 
-**As built.** Nothing yet. The `submission` approval kind exists in contracts.
+**As built.** `writing.export` in `feature-writing`.
+
+- It runs only when the newest final checks passed and still match the manuscript (any saved edit makes them stale), and then only after the `submission` approval, where the researcher confirms they read the manuscript and take responsibility for it.
+- Pandoc 3.14 and, for PDF, Typst 0.15.1 are downloaded on the first export into the app's data folder, pinned by version, size and SHA-256 (`src/export/tools.ts`). PDF goes through Typst, so no LaTeX install is needed. Word uses citeproc with the venue's CSL style (six styles, pinned to one commit of the CSL repository). LaTeX uses the venue's document class with natbib and a `.bib` file.
+- References are made only from paper records (`src/export/bibtex.ts`), for the papers that the claims' passages belong to. A double-blind paper gets "Anonymous authors".
+- Files go to `exports/<date>-<format>/` in the project folder, with the Markdown source, `.bib`, CSL JSON and the style next to the output. The Submission screen saves them where the researcher wants.
+- Zotero (`writing.zotero`): push adds the cited (or all included) papers to the researcher's library, skipping those already there by DOI or title, in batches of 50 with a write token so a restart never adds twice; pull imports the library's items through `literature.importPapers`, which processes their PDFs. The key goes only into the `Zotero-API-Key` header.
+- Not tried with real Pandoc output yet: the tests use a stand-in for Pandoc.
 
 ## 3. Model providers (your API keys)
 
@@ -203,7 +210,15 @@ The agents do the work that needs judgment. Each one is a prompt plus a Zod outp
 | 7 | Drafting | Gap, evidence table, runs, venue structure | Sections where every claim carries a passage ID and every number a run ID | Through the editor |
 | 8 | Mock reviewers | Draft, venue review criteria | Reviews from several reviewer agents plus an area chair; weak points sent back to agents 2, 6 or 7 | Yes, which to act on |
 
-**As built.** The experiment agent (6) is built in `feature-experiments` (see section 5). Of the others, see each owner's package. Contracts has an input and output schema for each one (`agents.ts`), and an agent id for each. There is a ninth id, `claimChecker`, because the claim checker needs its own model assignment. The approval kinds are `plan`, `screened_papers`, `chosen_gap`, `experiment_setup`, `submission` and `generic`.
+**As built.** All eight are built: 1–3 in `feature-literature` (`literature.plan`, `literature.research`, `literature.screen`), 4 and 5 in `feature-ideas` (`ideas.findGaps`, `ideas.debate`), 6 in `feature-experiments` (see section 5), 7 and 8 in `feature-writing` (`writing.draft`, `writing.review`).
+
+- Gap finder: every model assigned to `gapFinder` proposes gaps from the confirmed evidence table, citing passage ids; ids the model was not shown are dropped, and a gap with no evidence left is dropped. Then each model scores the gaps under shuffled labels (G1, G2…), so no model knows which gaps are its own. The top three go to the debate.
+- Idea debate: an advocate, a skeptic (who attacks the advocate's points) and a novelty checker, who searches the sources again for prior work. The result is an argument map per gap; the researcher picks a gap through the `chosen_gap` approval or later on the Ideas screen.
+- Drafting writes the venue's sections as blocks: a "claim" must cite passage or run ids, connecting "text" may not contain numbers. Unshown ids are dropped, untraced numbers become `[VALUE: verify]`, the text stays highlighted as AI text until accepted, and every claim is checked.
+- Mock reviewers: at least three reviewers (by persona, or by model when more are assigned) and an area chair. The researcher picks points through a `generic` approval; each goes to `literature.research`, `experiments.experiment` or `writing.draft`.
+- In fake mode the models answer plain text, so these agents fail with a clear error; their tests use scripted fakes.
+
+Contracts has an input and output schema for each one (`agents.ts`), and an agent id for each. Contracts has an input and output schema for each one (`agents.ts`), and an agent id for each. There is a ninth id, `claimChecker`, because the claim checker needs its own model assignment. The approval kinds are `plan`, `screened_papers`, `chosen_gap`, `experiment_setup`, `submission` and `generic`.
 
 ## 7. Checks
 
@@ -223,7 +238,13 @@ Run before export:
 - **Similarity.** Compares the draft with every collected paper, using exact word overlap to catch copied phrasing and embeddings to catch close paraphrase. It covers the project's papers, not the whole web the way iThenticate does, and the app says so.
 - **Venue rules.** Checks the template, page and word limits, required sections, citation style, double-blind anonymization, and the AI-use statement.
 
-**As built.** No check is built. `CheckResult` in contracts names the six checks. The claim checker needs two models of different families. Settings that give the claim checker two models of the same family are refused (`ModelAssignmentsSchema`). `feature-writing` has a helper, `loadClaimPassages`, that reads passages through the passages port.
+**As built.** All six are built in `feature-writing`.
+
+- Claim, quote and numbers checks run as `writing.verifyClaim` after every save and every draft. The claim checker needs two models of different families (`ModelAssignmentsSchema` refuses one family); with one model, a fake, or a disagreement, the claim is "unsure".
+- `writing.finalChecks` runs the claim check over the whole manuscript (every claim must be supported), the DOI check (Crossref `/works/<doi>`, title and year must match, year off by one allowed; a DOI unknown to Crossref is checked at doi.org; a paper without a DOI is searched by title, and an arXiv or PubMed paper without one passes with a note), similarity (shared 8-word runs outside quotation marks, and embeddings with cosine at least 0.9 plus half the words shared) and the venue rules (required sections, word limit, estimated pages, double-blind wording, the AI-use statement, leftover `[VALUE: verify]`).
+- References come only from cited passages, so every reference is cited by construction.
+- The citation style is applied by the export, not checked. The page count is estimated from words per page of the template; the screen says to check the exported PDF.
+- `test/citation-accuracy.test.ts` is a fixed set of cases the checks must answer correctly. CI runs it as its own step.
 
 ## 8. Built-in tools (plain functions)
 
@@ -236,7 +257,7 @@ These are the agents' only way to reach data. They're ordinary TypeScript functi
 - **Library search.** Searches stored passages using keyword search (SQLite FTS5) plus meaning search (sqlite-vec), then reranks. Each result carries its passage ID, so agents can only cite what they were shown.
 - **Verify.** Runs the claim checker on one claim. Agents check their own work with it, and the editor runs it when the researcher edits a claim.
 
-**As built.** A feature package returns its tools from `FeatureModule.tools`. No tool is built yet.
+**As built.** Paper search and citation chase are in `feature-literature/src/tools/`; library search is the passages port (`searchPassages`: FTS5 plus sqlite-vec, then the reranker); verify is `feature-writing/src/tools/verify.ts`. A feature package returns its tools from `FeatureModule.tools`.
 
 ## 9. Scholarly sources
 
@@ -263,7 +284,7 @@ How fetching works, in five stages:
 4. Get the full text legally, trying arXiv, PubMed Central, Unpaywall, Semantic Scholar and OpenAlex links, then CORE.
 5. Process the PDF on the laptop and store its passages.
 
-**As built.** The source names are `SourceId` in contracts, and `paperDedupKey()` implements the merge rule of stage 2. No source client exists yet.
+**As built.** All eight clients are in `feature-literature/src/sources/`, with rate limits, a ten-minute cache and one retry (`http.ts`). `paperDedupKey()` implements the merge rule of stage 2. Papers the researcher already has (such as their Zotero library) come in through `literature.importPapers`.
 
 ## 10. On-device processing
 
@@ -280,7 +301,12 @@ This turns downloaded papers into citable passages on the laptop. No paper text 
 | Reranker | A small model run with transformers.js re-orders search results so agents see the best 8–15 passages |
 | Screening ranker | A simple TypeScript model that learns from include/exclude decisions and moves likely-relevant papers to the top |
 
-**As built.** Nothing yet. `Passage` has `page`, `bbox` and `hiddenTextFlag`, and the passages port never returns a flagged passage. `@huggingface/transformers` loads in development and in the packaged Linux app. The blocked install scripts of `onnxruntime-node` and `protobufjs` are not needed for that. PDF.js draws pages under the window's security rules.
+**As built.** `literature.process` in `feature-literature`.
+
+- Docling 2.15 installs once per data folder before the first paper (on Linux with the CPU-only torch, so no CUDA libraries), outside each paper's time limit. Each paper gets 5 minutes in Docling and then falls back to PDF.js. The job may run 2 hours. Why a paper failed is kept on the paper (`pdf_error`), without URLs.
+- The hidden-text check reads each glyph's drawing state from PDF.js: invisible render modes, white or near-background colour, tiny size, and text off the page. A passage is hidden when its box overlaps hidden text, or when it repeats four hidden words in a row. An image page whose text is all invisible is treated as an OCR text layer, not planted text. The passages port never returns a flagged passage.
+- The embedder and reranker run through transformers.js in their own worker thread (`localModelThread`), so screens stay responsive. The reranker scores 8 pairs per call.
+- Not re-measured on a real library since the hidden-text fixes (see [plan/m2-checkpoint.md](plan/m2-checkpoint.md), finding 8).
 
 ## 11. Local storage (the shared memory)
 
@@ -316,9 +342,10 @@ Unsigned installers work but show a warning. SignPath Foundation offers free Win
 
 **As built.**
 
-- `ci.yml` runs install, lint, typecheck, test and build on Ubuntu, Windows and macOS, and the end-to-end test on Ubuntu. No citation-accuracy tests exist yet.
-- `release.yml` runs on a tag such as `v0.1.0`. It checks the tag matches the app version, runs the same checks, then builds installers on all three systems into one **draft** release. A person publishes the draft by hand.
-- Installers: NSIS (Windows), dmg (macOS, built for the runner's chip only), AppImage and deb (Linux).
+- `ci.yml` runs install, lint, typecheck, test, the citation-accuracy tests (as their own step) and build on Ubuntu, Windows and macOS, and the end-to-end test on Ubuntu.
+- `release.yml` runs on a tag such as `v0.1.0`. It checks the tag matches the app version, runs the same checks, then builds installers into one **draft** release. A person publishes the draft by hand.
+- Installers: NSIS (Windows), two dmgs (macOS: Apple silicon and Intel, each on its own runner), AppImage and deb (Linux).
+- Signing runs only when its secrets exist: Developer ID signing and notarization on macOS, SignPath on Windows (then `scripts/update-latest-yml.mjs` fixes the updater's hash). See [team/releases.md](team/releases.md).
 - None of the GitHub workflows has run on GitHub yet. See [team/workflow.md](team/workflow.md) for the limits.
 - `experiment-image.yml` publishes the experiment image to the container registry (amd64 and arm64). It has not run on GitHub yet. The package must be made public once after the first publish.
 
@@ -340,4 +367,4 @@ Unsigned installers work but show a warning. SignPath Foundation offers free Win
 12. **Final checks.** Similarity, DOI and venue rules run, and the AI-use statement is generated.
 13. **Export.** Pandoc produces the final file, and references sync to Zotero.
 
-**As built.** Steps 1 and 2 partly work: keys can be stored and a project can be created. The planner and every later step are still to be built. Where each step is built, and when, is in [plan/roadmap.md](plan/roadmap.md).
+**As built.** Every step has code and tests with fake models and fake ports, and the e2e tests run the areas together on real ports. Still to do before calling it finished: a full run with real keys (the last real-key run stopped at step 5 before finding 9 was fixed), trying the installers, Docker and keyrings on real Macs and Windows computers, a real export through Pandoc, and signing (which needs the certificates). See [plan/m2-checkpoint.md](plan/m2-checkpoint.md).

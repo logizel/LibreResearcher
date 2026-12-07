@@ -1,5 +1,5 @@
 import { newId, type PaperId, type Passage, type PassageId } from '@libre/contracts'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { Embedder } from '../processing/embed'
 import type { ExtractedText } from '../processing/types'
@@ -32,6 +32,29 @@ export function listPassages(db: BetterSQLite3Database, paperId: PaperId): Passa
     .from(lit_Passages)
     .where(eq(lit_Passages.paperId, paperId))
     .orderBy(sql`rowid`)
+    .all()
+    .map(passageFromRow)
+}
+
+/**
+ * Visible passages in reading order, of the given papers or of every paper, for the passages port.
+ * Hidden text is left out.
+ */
+export function listVisiblePassages(
+  db: BetterSQLite3Database,
+  q: { paperIds?: PaperId[]; limit?: number },
+): Passage[] {
+  const limit = Math.max(1, Math.min(q.limit ?? 500, 5000))
+  const visible = eq(lit_Passages.hiddenTextFlag, false)
+  const where =
+    q.paperIds === undefined ? visible : and(visible, inArray(lit_Passages.paperId, q.paperIds))
+  if (q.paperIds !== undefined && q.paperIds.length === 0) return []
+  return db
+    .select()
+    .from(lit_Passages)
+    .where(where)
+    .orderBy(lit_Passages.paperId, sql`rowid`)
+    .limit(limit)
     .all()
     .map(passageFromRow)
 }

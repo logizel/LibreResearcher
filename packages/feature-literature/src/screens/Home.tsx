@@ -29,6 +29,12 @@ export function Home() {
           description="Method, dataset, metric, result — each linked to its passage."
           icon="📊"
         />
+        <ScreenCard
+          to="/literature/chat"
+          label="Ask the library"
+          description="Questions answered only from your papers, with sources."
+          icon="💬"
+        />
       </div>
     </section>
   )

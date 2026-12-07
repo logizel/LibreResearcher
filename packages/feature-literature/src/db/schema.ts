@@ -46,6 +46,8 @@ export const lit_Papers = sqliteTable(
     /** Path inside the project folder, such as `pdfs/pap_....pdf`. */
     pdfPath: text('pdf_path'),
     pdfStatus: text('pdf_status').$type<'pending' | 'ok' | 'failed'>(),
+    /** Why the PDF could not be found or read: a short message, never a URL or a key. */
+    pdfError: text('pdf_error'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
@@ -138,4 +140,21 @@ export const lit_Evidence = sqliteTable(
     confirmed: integer('confirmed', { mode: 'boolean' }).notNull().default(false),
   },
   (t) => [primaryKey({ columns: [t.paperId, t.column] })],
+)
+
+/**
+ * "Ask the library": the researcher's questions and the answers, each answer with the passages it
+ * cites. An answer cites only passages it was shown.
+ */
+export const lit_ChatMessages = sqliteTable(
+  'lit_chat_messages',
+  {
+    id: text('id').primaryKey(),
+    role: text('role').$type<'researcher' | 'assistant'>().notNull(),
+    text: text('text').notNull(),
+    passageIds: text('passage_ids', { mode: 'json' }).$type<PassageId[]>().notNull(),
+    jobId: text('job_id'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('lit_chat_messages_created_idx').on(t.createdAt)],
 )

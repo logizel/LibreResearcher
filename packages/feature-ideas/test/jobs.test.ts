@@ -1,0 +1,124 @@
+import type { AgentId, ModelRegistry } from '@libre/contracts'
+import { fixtures } from '@libre/contracts/testing'
+import { createFakeModel } from '@libre/core'
+import { describe, expect, it } from 'vitest'
+import { createPorts } from '../src/ports'
+import { setup } from './setup'
+
+/** Each agent gets its own models, each answering its own script in order. */
+function registry(scripts: Partial<Record<AgentId, string[][]>>): ModelRegistry {
+  const built = new Map<AgentId, ReturnType<ModelRegistry['forAgent']>>()
+  return {
+    forAgent(agentId) {
+      let models = built.get(agentId)
+      if (!models) {
+        models = (scripts[agentId] ?? [[]]).map((script, i) => ({
+          ref: { providerId: `p${i}`, modelId: `${agentId}-${i}` },
+          model: createFakeModel(script),
+        }))
+        built.set(agentId, models)
+      }
+      return models
+    },
+  }
+}
+
+const cited = fixtures.evidence.find((c) => c.confirmed)?.passageId
+const madeUp = 'pas_00000000-0000-4000-8000-000000000999'
+
+describe('ideas jobs', () => {
+  it('proposes gaps with several models, reviews them anonymously, debates, and records the pick', async () => {
+    expect(cited).toBeDefined()
+    const proposal = (description: string) =>
+      JSON.stringify({
+        gaps: [
+          { kind: 'empty_cell', description, evidence: [cited, madeUp] },
+          { kind: 'contradiction', description: 'No evidence at all', evidence: [madeUp] },
+        ],
+      })
+    const review = JSON.stringify({
+      reviews: [
+        { label: 'G1', score: 5, reason: 'clear' },
+        { label: 'G2', score: 2, reason: 'weak' },
+      ],
+    })
+    const args = (claim: string, attacks?: number) =>
+      JSON.stringify({ arguments: [{ claim, supports: [cited, madeUp], attacks }] })
+    const models = registry({
+      gapFinder: [
+        [proposal('Gap from model one'), review],
+        [proposal('Gap from model two'), review],
+      ],
+      ideaDebate: [
+        [
+          args('It matters'),
+          args('Too small', 1),
+          args('Nobody did it'),
+          args('It matters too'),
+          args('Still small', 1),
+          args('New'),
+        ],
+      ],
+    })
+    const { runner, project, context } = setup({ models })
+
+    runner.enqueue('ideas', 'ideas.findGaps', {})
+    await runner.tick()
+
+    const find = runner.list().find((j) => j.type === 'ideas.findGaps')
+    expect(find?.status).toBe('succeeded')
+    // The gap with no passage the model was shown is dropped; the made-up id is removed.
+    const rows = project.sqlite
+      .prepare('select description, evidence, score from idea_gaps order by description')
+      .all() as { description: string; evidence: string; score: number }[]
+    expect(rows.map((r) => r.description)).toEqual(['Gap from model one', 'Gap from model two'])
+    expect(rows.every((r) => JSON.parse(r.evidence).join() === cited)).toBe(true)
+
+    const debate = runner.list().find((j) => j.type === 'ideas.debate')
+    expect(debate?.status).toBe('waiting_approval')
+    const [approval] = runner.listApprovals('pending')
+    expect(approval?.kind).toBe('chosen_gap')
+    const maps = project.sqlite.prepare('select map from idea_debates').all() as { map: string }[]
+    expect(maps).toHaveLength(2)
+    const first = JSON.parse(maps[0]?.map ?? '{}')
+    expect(first.arguments.map((a: { role: string }) => a.role)).toEqual([
+      'advocate',
+      'skeptic',
+      'novelty',
+    ])
+    expect(first.arguments[1].attacks).toBe(0)
+    expect(first.arguments[0].supports).toEqual([cited])
+
+    const pick = (approval?.payload as { gaps?: { id: string }[] } | undefined)?.gaps?.[1]?.id
+    runner.respond(approval?.id as never, { decision: 'approved', value: { gapId: pick } })
+    await runner.tick()
+    expect(runner.list().find((j) => j.type === 'ideas.debate')?.status).toBe('succeeded')
+
+    const port = createPorts(context).ideas
+    expect((await port?.getChosenGap())?.id).toBe(pick)
+    expect(await port?.listGaps()).toHaveLength(2)
+  })
+
+  it('fails with a clear message before the evidence table is confirmed', async () => {
+    const { runner } = setup({ models: registry({}) })
+    // The fake evidence port always has cells, so empty it for this test through the module.
+    const { ideasModule } = await import('../src/worker')
+    const job = ideasModule.jobs.find((j) => j.type === 'ideas.findGaps')
+    await expect(
+      job?.run(
+        {
+          ports: {
+            evidence: { getConfirmedTable: async () => [] },
+            papers: { getPaper: async () => null },
+          },
+          models: registry({}),
+          signal: new AbortController().signal,
+          getCheckpoint: () => null,
+          progress: () => {},
+        } as never,
+        {},
+      ),
+    ).rejects.toThrow(/Confirm it on the Evidence screen/)
+    expect(runner.list()).toEqual([])
+  })
+})

@@ -2,7 +2,7 @@
 
 A **job** is one long piece of work, such as "search all sources for this sub-question". You write a `JobHandler` (see [contracts.md](contracts.md#module-job-and-query-types)). The runner in `@libre/core` runs it in the background worker.
 
-Read `src/jobs/demo.ts` in any feature package first. It is a small, correct example. Delete it when you have real jobs: `src/jobs/demo.ts`, `test/demo.test.ts`, its entry in `src/worker.ts`, and the `demo` line in `src/renderer.tsx`. Nothing outside your package depends on it.
+The demo jobs are gone. For a small, correct example, read `packages/feature-literature/src/jobs/importPapers.ts` (saves rows, starts another job, audits), and `packages/feature-writing/src/jobs/review.ts` for one that checkpoints, asks for an approval and re-runs after it.
 
 For quick reads and small changes from a screen, write a query instead: [queries-and-screens.md](queries-and-screens.md).
 

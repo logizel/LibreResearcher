@@ -1,4 +1,6 @@
 import type { FeatureModule } from '@libre/contracts'
+import { chatJob } from './jobs/chat'
+import { importPapersJob } from './jobs/importPapers'
 import { planJob } from './jobs/plan'
 import { createProcessJob, type ProcessDeps } from './jobs/process'
 import { createResearchJob, type ResearchDeps } from './jobs/research'
@@ -26,6 +28,8 @@ export function createLiteratureModule(deps: LiteratureModuleDeps = {}): Feature
       createResearchJob(deps.research),
       createProcessJob(deps.process),
       createScreenJob(deps.screening),
+      importPapersJob,
+      chatJob,
     ],
     queries: literatureQueries,
     providePorts: (ctx) => createPorts(ctx),

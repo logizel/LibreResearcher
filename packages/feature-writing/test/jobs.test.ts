@@ -1,0 +1,373 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import type { AgentId, ModelRegistry, PassageId } from '@libre/contracts'
+import { fixtures } from '@libre/contracts/testing'
+import { createFakeModel, listAudit } from '@libre/core'
+import { describe, expect, it } from 'vitest'
+import { loadManuscript, saveVenue } from '../src/db/manuscript'
+import { wr_Claims, wr_Exports, wr_FinalChecks, wr_Reviews } from '../src/db/schema'
+import { writeSection } from '../src/db/sections'
+import { docFromBlocks } from '../src/doc'
+import { createExportJob } from '../src/jobs/export'
+import { createFinalChecksJob } from '../src/jobs/finalChecks'
+import { createZoteroJob } from '../src/jobs/zotero'
+import { VENUE_PRESETS, type VenueProfile } from '../src/venues'
+import { setup } from './setup'
+
+/** Each agent gets its own models, each answering its own script in order. */
+function registry(scripts: Partial<Record<AgentId, string[][]>>): ModelRegistry {
+  const built = new Map<AgentId, ReturnType<ModelRegistry['forAgent']>>()
+  return {
+    forAgent(agentId) {
+      let models = built.get(agentId)
+      if (!models) {
+        models = (scripts[agentId] ?? []).map((script, i) => ({
+          ref: { providerId: `p${i}`, modelId: `${agentId}-${i}` },
+          model: createFakeModel(script),
+        }))
+        built.set(agentId, models)
+      }
+      return models
+    },
+  }
+}
+
+const [p1, p2] = fixtures.passages
+const madeUp = 'pas_00000000-0000-4000-8000-000000000999' as PassageId
+const gap = fixtures.gaps[0]
+
+function json(res: unknown, init: { status?: number; headers?: Record<string, string> } = {}) {
+  return new Response(JSON.stringify(res), {
+    status: init.status ?? 200,
+    headers: { 'Content-Type': 'application/json', ...init.headers },
+  })
+}
+
+describe('writing.draft', () => {
+  it('drafts the venue sections, drops made-up ids, masks untraced numbers, and checks each claim', async () => {
+    const section = JSON.stringify({
+      blocks: [
+        { kind: 'text', text: 'This section has 3 parts.' },
+        {
+          kind: 'claim',
+          text: 'The big model reaches 28.4 BLEU and 99.9 accuracy.',
+          passageIds: [p2?.id, madeUp],
+          runIds: [],
+        },
+      ],
+    })
+    const models = registry({ drafting: [[section, section]] })
+    const { runner, project } = setup({ models })
+    saveVenue(project.db, {
+      ...(VENUE_PRESETS.generic as VenueProfile),
+      requiredSections: ['Abstract', 'Introduction', 'Search methodology'],
+    })
+
+    runner.enqueue('writing', 'writing.draft', { gapId: gap.id })
+    await runner.tick()
+    const job = runner.list().find((j) => j.type === 'writing.draft')
+    expect(job?.error ?? null).toBeNull()
+    expect(job?.status).toBe('succeeded')
+
+    const manuscript = loadManuscript(project.db)
+    // The generated section is not drafted.
+    expect(manuscript.map((s) => s.title)).toEqual(['Abstract', 'Introduction'])
+    const claims = manuscript.flatMap((s) => s.claims)
+    expect(claims).toHaveLength(2)
+    for (const c of claims) {
+      expect(c.passageIds).toEqual([p2?.id])
+      expect(c.text).toContain('28.4 BLEU')
+      expect(c.text).not.toContain('99.9')
+      expect(c.text).toContain('[VALUE: verify]')
+    }
+    // Connecting text may not carry a number.
+    expect(manuscript[0]?.text).not.toMatch(/\b3 parts/)
+    expect(runner.list().filter((j) => j.type === 'writing.verifyClaim')).toHaveLength(2)
+    expect(listAudit(project.db).filter((e) => e.action === 'draft.section')).toHaveLength(2)
+  })
+})
+
+describe('writing.review', () => {
+  it('runs three reviewers and an area chair, then sends the chosen points on', async () => {
+    const review = (text: string) =>
+      JSON.stringify({ summary: `Summary ${text}`, points: [{ text, sendTo: 'drafting' }] })
+    const models = registry({
+      mockReviewer: [
+        [review('one'), review('two'), review('three'), review('Clarify the Introduction')],
+      ],
+    })
+    const { runner, project } = setup({ models })
+    writeSection(project.db, {
+      title: 'Introduction',
+      order: 1,
+      doc: docFromBlocks([{ kind: 'text', text: 'A draft.' }]),
+      claims: [],
+    })
+
+    runner.enqueue('writing', 'writing.review', {})
+    await runner.tick()
+    const [approval] = runner.listApprovals('pending')
+    expect(approval?.key).toBe('act')
+    const rows = project.db.select().from(wr_Reviews).all()
+    expect(rows).toHaveLength(4)
+    expect(rows.filter((r) => r.isAreaChair)).toHaveLength(1)
+    const payload = approval?.payload as { pointIds: string[]; points: { id: string }[] }
+    expect(payload.points).toHaveLength(4)
+    expect(payload.pointIds).toHaveLength(1)
+
+    runner.respond(approval?.id as never, { decision: 'approved' })
+    await runner.tick()
+    expect(runner.list().find((j) => j.type === 'writing.review')?.status).toBe('succeeded')
+    const redraft = runner.list().find((j) => j.type === 'writing.draft')
+    expect(redraft?.input).toEqual({ gapId: gap.id, request: 'Clarify the Introduction' })
+    const statuses = project.db
+      .select()
+      .from(wr_Reviews)
+      .all()
+      .flatMap((r) => r.points.map((p) => p.status))
+    expect(statuses.sort()).toEqual(['dismissed', 'dismissed', 'dismissed', 'sent'])
+  })
+})
+
+/** A small manuscript whose every claim is supported, for a venue with light rules. */
+function seedFinishedPaper(db: Parameters<typeof writeSection>[0]) {
+  saveVenue(db, {
+    ...(VENUE_PRESETS.generic as VenueProfile),
+    name: 'Test venue',
+    requiredSections: ['Introduction'],
+    doubleBlind: false,
+  })
+  const saved = writeSection(db, {
+    title: 'Introduction',
+    order: 1,
+    doc: docFromBlocks([
+      { kind: 'text', text: 'We study how attention models are built and compared today.' },
+      {
+        kind: 'claim',
+        claimId: 'clm_00000000-0000-4000-8000-000000000001' as never,
+        text: 'Prior work relies on self-attention.',
+        passageIds: [p1?.id as PassageId],
+        runIds: [],
+      },
+    ]),
+    claims: [
+      {
+        id: 'clm_00000000-0000-4000-8000-000000000001' as never,
+        text: 'Prior work relies on self-attention.',
+        passageIds: [p1?.id as PassageId],
+        runIds: [],
+      },
+    ],
+  })
+  return saved
+}
+
+const crossrefOk = (async (url: string) => {
+  if (url.includes('/works/')) {
+    return json({
+      message: { title: ['Attention Is All You Need'], issued: { 'date-parts': [[2017]] } },
+    })
+  }
+  return json({ message: { items: [] } })
+}) as unknown as typeof fetch
+
+describe('final checks and export', () => {
+  it('fails while a claim is unchecked, passes once supported, and goes stale after an edit', async () => {
+    const finalChecks = createFinalChecksJob({ doi: { fetch: crossrefOk, gapMs: 0 } })
+    const { runner, project } = setup({ jobs: [finalChecks] })
+    seedFinishedPaper(project.db)
+
+    runner.enqueue('writing', 'writing.finalChecks', {})
+    await runner.tick()
+    let row = project.db.select().from(wr_FinalChecks).all()[0]
+    expect(row?.ok).toBe(false)
+    expect(row?.results.find((r) => r.check === 'claim')?.ok).toBe(false)
+    expect(row?.results.find((r) => r.check === 'doi')?.ok).toBe(true)
+    expect(row?.results.find((r) => r.check === 'similarity')?.ok).toBe(true)
+    expect(row?.results.find((r) => r.check === 'venue')?.ok).toBe(true)
+    // The statements are written from the records.
+    const titles = loadManuscript(project.db).map((s) => s.title)
+    expect(titles).toEqual(expect.arrayContaining(['Search methodology', 'AI-use statement']))
+
+    project.db.update(wr_Claims).set({ status: 'supported' }).run()
+    runner.enqueue('writing', 'writing.finalChecks', {})
+    await runner.tick()
+    const latest = project.db
+      .select()
+      .from(wr_FinalChecks)
+      .all()
+      .sort((a, b) => b.createdAt - a.createdAt)[0]
+    expect(latest?.ok).toBe(true)
+    row = latest
+    expect(row?.results.every((r) => r.ok)).toBe(true)
+  })
+
+  it('refuses to export before the checks pass, then exports after the sign-off', async () => {
+    const calls: { file: string; args: readonly string[]; cwd?: string }[] = []
+    const exportJob = createExportJob({
+      ensurePandoc: async () => '/tools/pandoc',
+      ensureTypst: async () => '/tools/typst',
+      ensureCsl: async (_style, opts) => {
+        const file = path.join(opts.dataDir, 'style.csl')
+        fs.mkdirSync(opts.dataDir, { recursive: true })
+        fs.writeFileSync(file, '<style/>')
+        return file
+      },
+      run: async (file, args, opts) => {
+        calls.push({ file, args, cwd: opts?.cwd })
+        const out = args[args.indexOf('-o') + 1] as string
+        fs.writeFileSync(path.join(opts?.cwd ?? '.', out), 'output')
+        return { code: 0, stdout: '', stderr: '' }
+      },
+      now: () => new Date('2026-12-07T10:00:00Z'),
+    })
+    const finalChecks = createFinalChecksJob({ doi: { fetch: crossrefOk, gapMs: 0 } })
+    const { runner, project, dir } = setup({ jobs: [exportJob, finalChecks] })
+    seedFinishedPaper(project.db)
+
+    runner.enqueue('writing', 'writing.export', { formats: ['docx', 'latex', 'pdf'] })
+    await runner.tick()
+    expect(runner.list().find((j) => j.type === 'writing.export')?.error).toMatch(/final checks/)
+
+    project.db.update(wr_Claims).set({ status: 'supported' }).run()
+    runner.enqueue('writing', 'writing.finalChecks', {})
+    await runner.tick()
+    runner.enqueue('writing', 'writing.export', { formats: ['docx', 'latex', 'pdf'] })
+    await runner.tick()
+    const [approval] = runner.listApprovals('pending')
+    expect(approval?.kind).toBe('submission')
+    runner.respond(approval?.id as never, { decision: 'approved' })
+    await runner.tick()
+
+    const exports = project.db.select().from(wr_Exports).all()
+    expect(exports.map((e) => e.format).sort()).toEqual(['docx', 'latex', 'pdf'])
+    const docxDir = path.join(dir, 'exports', '2026-12-07-10-00-00-docx')
+    expect(fs.existsSync(path.join(docxDir, 'paper.docx'))).toBe(true)
+    const md = fs.readFileSync(path.join(docxDir, 'manuscript.md'), 'utf8')
+    expect(md).toContain('# Introduction')
+    expect(md).toContain('[@vaswani2017attention]')
+    expect(md).toContain('::: {#refs}')
+    const bib = fs.readFileSync(path.join(docxDir, 'references.bib'), 'utf8')
+    expect(bib).toContain('@inproceedings{vaswani2017attention,')
+    expect(bib).toContain('doi = {10.1000/attention.2017}')
+
+    const latex = calls.find((c) => c.args.includes('--natbib'))
+    expect(latex?.args).toContain('documentclass=article')
+    const pdf = calls.find((c) => c.args.some((a) => a.startsWith('--pdf-engine=')))
+    expect(pdf?.args).toContain('--pdf-engine=/tools/typst')
+    expect(calls.every((c) => c.file === '/tools/pandoc')).toBe(true)
+  })
+})
+
+describe('writing.zotero', () => {
+  const key = 'zotero-secret-key'
+  const library = [
+    {
+      data: {
+        key: 'A',
+        itemType: 'journalArticle',
+        title: 'Attention Is All You Need',
+        creators: [{ creatorType: 'author', firstName: 'Ashish', lastName: 'Vaswani' }],
+        date: '2017-06-12',
+        DOI: '10.1000/attention.2017',
+        publicationTitle: 'NeurIPS',
+      },
+    },
+    { data: { key: 'B', itemType: 'note', title: '' } },
+    {
+      data: {
+        key: 'C',
+        itemType: 'preprint',
+        title: 'A New Preprint',
+        creators: [{ name: 'Some Lab' }],
+        date: '2025',
+        archiveID: 'arXiv:2501.00001',
+      },
+    },
+  ]
+
+  function fakeZotero() {
+    const posts: { body: unknown[]; token: string | null }[] = []
+    const seenKeys: (string | null)[] = []
+    const fetch = (async (url: string, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      seenKeys.push(headers.get('Zotero-API-Key'))
+      expect(url).not.toContain(key)
+      if (url.endsWith('/keys/current')) return json({ userID: 42 })
+      if (url.includes('/items/top')) {
+        return json(library, { headers: { 'Total-Results': String(library.length) } })
+      }
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as unknown[]
+        posts.push({ body, token: headers.get('Zotero-Write-Token') })
+        return json({ successful: Object.fromEntries(body.map((_, i) => [i, {}])), failed: {} })
+      }
+      return json({}, { status: 404 })
+    }) as unknown as typeof globalThis.fetch
+    return { fetch, posts, seenKeys }
+  }
+
+  it('pushes only the cited papers the library does not have yet', async () => {
+    const z = fakeZotero()
+    const { runner, project } = setup({
+      jobs: [createZoteroJob({ fetch: z.fetch })],
+      host: { secret: (id) => (id === 'zotero' ? key : null) },
+    })
+    // Cites papers 1 (already in Zotero) and 2 (missing).
+    writeSection(project.db, {
+      title: 'Introduction',
+      order: 1,
+      doc: docFromBlocks([]),
+      claims: [
+        {
+          id: 'clm_00000000-0000-4000-8000-000000000002' as never,
+          text: 'Two papers.',
+          passageIds: [p1?.id as PassageId, fixtures.passages[4]?.id as PassageId],
+          runIds: [],
+        },
+      ],
+    })
+    runner.enqueue('writing', 'writing.zotero', { direction: 'push' })
+    await runner.tick()
+    const job = runner.list().find((j) => j.type === 'writing.zotero')
+    expect(job?.error ?? null).toBeNull()
+    expect(z.posts).toHaveLength(1)
+    expect(z.posts[0]?.body).toHaveLength(1)
+    expect((z.posts[0]?.body[0] as { title?: string } | undefined)?.title).toMatch(/BERT/)
+    expect(z.posts[0]?.token).toMatch(/^[0-9a-f]{32}$/)
+    expect(z.seenKeys.every((k) => k === key)).toBe(true)
+    // The key is never stored.
+    expect(JSON.stringify(listAudit(project.db))).not.toContain(key)
+    expect(JSON.stringify(runner.list())).not.toContain(key)
+  })
+
+  it('imports the library through the literature job, without notes', async () => {
+    const z = fakeZotero()
+    const { runner } = setup({
+      jobs: [createZoteroJob({ fetch: z.fetch })],
+      host: { secret: (id) => (id === 'zotero' ? key : null) },
+    })
+    runner.enqueue('writing', 'writing.zotero', { direction: 'pull' })
+    await runner.tick()
+    expect(runner.list().find((j) => j.type === 'writing.zotero')?.status).toBe('succeeded')
+    // Literature is not part of this test, so its job is only queued.
+    const imported = runner.list().find((j) => j.type === 'literature.importPapers')
+    const input = imported?.input as {
+      papers: { title: string; arxivId?: string }[]
+      origin: string
+    }
+    expect(input.origin).toBe('Zotero')
+    expect(input.papers.map((p) => p.title)).toEqual([
+      'Attention Is All You Need',
+      'A New Preprint',
+    ])
+    expect(input.papers[1]?.arxivId).toBe('2501.00001')
+  })
+
+  it('asks for the key when none is stored', async () => {
+    const { runner } = setup({ jobs: [createZoteroJob({ fetch: fakeZotero().fetch })] })
+    runner.enqueue('writing', 'writing.zotero', { direction: 'pull' })
+    await runner.tick()
+    expect(runner.list()[0]?.error).toMatch(/Zotero API key/)
+  })
+})
