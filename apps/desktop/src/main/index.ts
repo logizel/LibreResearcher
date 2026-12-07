@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { APP_SETTING_HELP, SECRET_HELP } from '@libre/contracts'
-import { createFakeModel, testProviderKey } from '@libre/core'
+import { createFakeModel, listProviderModels, testProviderKey } from '@libre/core'
 import { DOCKER_HELP_URLS } from '@libre/feature-experiments/help'
 import {
   app,
@@ -14,8 +14,9 @@ import {
   session,
   shell,
 } from 'electron'
-import { checkProjectFolder } from '../shared/projectFolder'
+import { checkProjectFolder, projectDirFor } from '../shared/projectFolder'
 import type { WorkerInit } from '../shared/protocol'
+import { PROVIDER_KEY_PAGES } from '../shared/providerPresets'
 import { APP_PAGE, APP_SCHEME, createAppHandler } from './appProtocol'
 import { readFlags } from './flags'
 import { createIpcRouter, registerIpc } from './ipc'
@@ -93,6 +94,7 @@ const helpPages = new Set([
     h.url ? [h.url] : [],
   ),
   ...DOCKER_HELP_URLS,
+  ...PROVIDER_KEY_PAGES,
 ])
 
 function lockDownPages(): void {
@@ -164,6 +166,7 @@ async function main(): Promise<void> {
     vault,
     settings,
     worker,
+    projectDir: projectDirFor,
     async pickDir() {
       const options = { properties: ['openDirectory' as const, 'createDirectory' as const] }
       const result = await (window
@@ -178,6 +181,10 @@ async function main(): Promise<void> {
         modelId,
         flags.fakeModels ? { model: createFakeModel() } : undefined,
       ),
+    listModels: (provider, key) =>
+      flags.fakeModels
+        ? Promise.resolve({ ok: true as const, models: ['fake-small', 'fake-large'] })
+        : listProviderModels(provider, key),
   })
   registerIpc(ipcMain, router, isTrustedSender)
 

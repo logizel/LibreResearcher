@@ -4,10 +4,20 @@ import { createSourceHttp } from '../sources/http'
 import { openAlexClient } from '../sources/openalex'
 import { semanticScholarClient } from '../sources/semanticscholar'
 import type { SourceClient, SourceContext, SourcePaper } from '../sources/types'
-import type { SearchToolContext } from './search'
+import { inYears, relevanceScore, type SearchToolContext } from './search'
 
 export interface CitationDeps {
   clients?: SourceClient[]
+}
+
+/** Which linked papers are worth keeping. Without it, every reference and citing paper is kept. */
+export interface CitationFilter {
+  yearFrom?: number
+  yearTo?: number
+  /** Words of the review question: a linked paper must share some of them. */
+  topic?: string
+  /** At most this many per direction, best matches first. */
+  max?: number
 }
 
 export interface CitationChaseResult {
@@ -27,6 +37,7 @@ export async function chaseCitations(
   ctx: SearchToolContext,
   paper: StoredPaper,
   deps: CitationDeps = {},
+  filter: CitationFilter = {},
 ): Promise<CitationChaseResult> {
   const clients = (deps.clients ?? defaultCitationClients).filter(
     (client): client is SourceClient & Required<Pick<SourceClient, 'citations'>> =>
@@ -69,7 +80,22 @@ export async function chaseCitations(
     }
   })
 
-  const saved = savePapers({ db: ctx.db, signal: ctx.signal }, [...references, ...citing])
+  // A well-known paper has thousands of links: keep the few that fit the review, scored like
+  // search results, so they rank and screen like the rest.
+  const score = (p: SourcePaper) => (filter.topic ? relevanceScore(p, filter.topic) : 0)
+  const keep = (list: SourcePaper[]) => {
+    const fitting = list.filter(
+      (p) => inYears(p, filter) && (filter.topic === undefined || score(p) > 0),
+    )
+    fitting.sort((a, b) => score(b) - score(a))
+    return filter.max === undefined ? fitting : fitting.slice(0, filter.max)
+  }
+  const kept = [...keep(references), ...keep(citing)]
+  const saved = savePapers(
+    { db: ctx.db, signal: ctx.signal },
+    kept,
+    filter.topic ? { relevance: score } : undefined,
+  )
   const byKey = new Map(saved.map((savedPaper) => [paperDedupKey(savedPaper), savedPaper]))
   const citations: Citation[] = []
   const seen = new Set<string>()

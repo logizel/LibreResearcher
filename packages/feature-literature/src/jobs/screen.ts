@@ -5,6 +5,7 @@ import {
   type Paper,
   PaperIdSchema,
   type Passage,
+  PassageIdSchema,
   type ScreeningOutput,
   ScreeningOutputSchema,
 } from '@libre/contracts'
@@ -39,6 +40,77 @@ interface ScreenCheckpoint {
   /** Batches answered so far, while the draft is not finished. */
   partial?: ScreeningOutput & { done: string[] }
 }
+
+/** The most relevant papers screened per run; the rest wait for the next run. */
+export const SCREEN_PER_RUN = 100
+
+/** Batches that may fail in a row before the job gives up, as the model is likely down. */
+const MAX_FAILURES_IN_ROW = 4
+
+/**
+ * What the model may answer. Looser than `ScreeningOutputSchema`: small models leave out `by` and
+ * `confirmed`, or write "Include". `toScreeningOutput` turns it into the strict shape.
+ */
+export const ScreeningAnswerSchema = z.object({
+  decisions: z.array(
+    z.object({
+      paperId: z.string(),
+      decision: z.string(),
+      reason: z.string().optional(),
+    }),
+  ),
+  evidence: z
+    .array(
+      z.object({
+        paperId: z.string(),
+        column: z.string(),
+        value: z.union([z.string(), z.number()]),
+        passageId: z.string(),
+      }),
+    )
+    .optional(),
+})
+export type ScreeningAnswer = z.infer<typeof ScreeningAnswerSchema>
+
+const COLUMNS = new Set(['method', 'dataset', 'metric', 'result'])
+
+/** The strict shape, keeping only entries that make sense. Unknown ids are dropped by `clean`. */
+export function toScreeningOutput(answer: ScreeningAnswer): ScreeningOutput {
+  const decisions = answer.decisions.flatMap((d): ScreeningOutput['decisions'] => {
+    const word = d.decision.trim().toLowerCase()
+    const decision = word.startsWith('incl')
+      ? 'include'
+      : word.startsWith('excl')
+        ? 'exclude'
+        : null
+    if (!decision) return []
+    const paperId = PaperIdSchema.safeParse(d.paperId.trim())
+    if (!paperId.success) return []
+    return [
+      { paperId: paperId.data, decision, reason: d.reason?.trim() || '', by: 'agent' as const },
+    ]
+  })
+  const evidence = (answer.evidence ?? []).flatMap((cell) => {
+    const column = cell.column.trim().toLowerCase()
+    const paperId = PaperIdSchema.safeParse(cell.paperId.trim())
+    const passageId = PassageIdSchema.safeParse(cell.passageId.trim())
+    const value = String(cell.value).trim()
+    if (!COLUMNS.has(column) || !paperId.success || !passageId.success || !value) return []
+    return [
+      {
+        paperId: paperId.data,
+        column: column as EvidenceCell['column'],
+        value,
+        passageId: passageId.data,
+        confirmed: false,
+      },
+    ]
+  })
+  return { decisions, evidence }
+}
+
+const isCancel = (e: unknown, signal: AbortSignal) =>
+  signal.aborted || (e instanceof Error && e.name === 'AbortError')
 
 function sha256(text: string): string {
   return createHash('sha256').update(text).digest('hex')
@@ -119,32 +191,76 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
           ]),
         )
         // One call per batch, so no prompt grows past a model's context. Each answered batch goes
-        // into the checkpoint, so a retry goes on with the next one.
+        // into the checkpoint, so a retry goes on with the next one. A batch the model cannot
+        // answer is split in two; a single paper it still cannot answer stays undecided.
         const partial = checkpoint?.partial ?? { done: [], decisions: [], evidence: [] }
         const done = new Set(partial.done)
         const prompts: string[] = []
-        const todo = ranked.filter((paper) => !done.has(paper.id))
-        for (const batch of screeningBatches(todo, passages)) {
+        const round = ranked.slice(0, SCREEN_PER_RUN)
+        const todo = round.filter((paper) => !done.has(paper.id))
+        const queue = screeningBatches(todo, passages)
+        const skipped: string[] = []
+        let failuresInRow = 0
+        while (queue.length > 0) {
+          const batch = queue.shift() as Paper[]
           const prompt = screeningPrompt(batch, passages)
-          ctx.progress(`Screening ${ranked.length} papers`, {
+          ctx.progress(`Screening the ${round.length} most relevant papers`, {
             done: done.size,
-            total: ranked.length,
+            total: round.length,
           })
-          const result = await generateText({
-            model: screening.model,
-            prompt,
-            output: Output.object({ schema: ScreeningOutputSchema }),
-            abortSignal: ctx.signal,
-          })
-          if (!result.output) throw new Error('The screening model returned no answer')
+          let answer: ScreeningAnswer | undefined
+          try {
+            const result = await generateText({
+              model: screening.model,
+              prompt,
+              output: Output.object({ schema: ScreeningAnswerSchema }),
+              abortSignal: ctx.signal,
+            })
+            answer = result.output ?? undefined
+            if (!answer) throw new Error('The screening model returned no answer')
+          } catch (e) {
+            if (isCancel(e, ctx.signal)) throw e
+            failuresInRow++
+            if (failuresInRow >= MAX_FAILURES_IN_ROW) throw e
+            const message = e instanceof Error ? e.message : String(e)
+            if (batch.length > 1) {
+              const half = Math.ceil(batch.length / 2)
+              queue.unshift(batch.slice(0, half), batch.slice(half))
+              ctx.progress(
+                `The model could not answer ${batch.length} papers at once (${message}); trying smaller groups`,
+              )
+            } else {
+              skipped.push((batch[0] as Paper).id)
+              for (const paper of batch) done.add(paper.id)
+              ctx.progress(`Left undecided: ${(batch[0] as Paper).title} (${message})`)
+            }
+            ctx.step()
+            continue
+          }
+          failuresInRow = 0
           ctx.step()
-          const cleaned = clean(ctx.db, batch, result.output)
+          const cleaned = clean(ctx.db, batch, toScreeningOutput(answer))
           partial.decisions.push(...cleaned.decisions)
           partial.evidence.push(...cleaned.evidence)
           for (const paper of batch) done.add(paper.id)
           partial.done = [...done]
           prompts.push(prompt)
           ctx.checkpoint({ partial })
+        }
+        const remaining = ranked.length - round.length
+        if (remaining > 0 || skipped.length > 0) {
+          ctx.progress(
+            [
+              remaining > 0
+                ? `${remaining} less relevant papers wait for the next screening run.`
+                : '',
+              skipped.length > 0
+                ? `${skipped.length} papers stay undecided; screen them by hand.`
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' '),
+          )
         }
         const prompt = prompts.join('\n')
         draft = { decisions: partial.decisions, evidence: partial.evidence }
@@ -159,7 +275,11 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
           action: 'screening.generated',
           model: screening.ref,
           promptHash: sha256(prompt),
-          detail: { papers: ranked.length, ...counts(draft) },
+          detail: {
+            papers: Math.min(ranked.length, SCREEN_PER_RUN),
+            waiting: Math.max(0, ranked.length - SCREEN_PER_RUN),
+            ...counts(draft),
+          },
         })
         ctx.checkpoint({ draft })
       }

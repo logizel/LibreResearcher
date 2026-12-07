@@ -9,7 +9,13 @@ import type {
   ModelRegistry,
   ProviderConfig,
 } from '@libre/contracts'
-import { generateText, type LanguageModel } from 'ai'
+import {
+  extractJsonMiddleware,
+  generateText,
+  type LanguageModel,
+  type LanguageModelMiddleware,
+  wrapLanguageModel,
+} from 'ai'
 import { createKeyRedactor } from '../keys/redact'
 import { createFakeModel } from './fake'
 
@@ -47,7 +53,59 @@ const DEFAULT_URLS = {
   google: 'https://generativelanguage.googleapis.com/v1beta',
 }
 
+/**
+ * What a model wrote, made readable as JSON when it wrapped JSON in something else. Free and open
+ * models often think aloud in <think> tags, or put the object in a ```json fence or after a line of
+ * prose; the structured output would then fail to parse. Prose without JSON stays as it is.
+ */
+export function cleanModelText(text: string): string {
+  const unthought = text.replace(/<think>[\s\S]*?<\/think>/gi, '').trim()
+  const fence = unthought.match(/```(?:json)?[ \t]*\n?([\s\S]*?)```/i)
+  const fenced = fence?.[1]?.trim()
+  if (fenced && /^[[{]/.test(fenced)) return fenced
+  if (!/^[[{]/.test(unthought) && /[}\]]$/.test(unthought)) {
+    const start = unthought.search(/[[{]/)
+    const candidate = start >= 0 ? unthought.slice(start) : ''
+    try {
+      JSON.parse(candidate)
+      return candidate
+    } catch {
+      // Not one JSON value after all: leave the text alone.
+    }
+  }
+  return unthought === text.trim() ? text : unthought
+}
+
+const jsonCleanup = extractJsonMiddleware({ transform: cleanModelText })
+
+/**
+ * Some servers, such as Groq, refuse JSON mode unless the prompt says "json" somewhere. A job
+ * asking for structured output gets a short system line saying so when its prompt does not.
+ */
+export const jsonHint: LanguageModelMiddleware = {
+  transformParams: async ({ params }) => {
+    if (params.responseFormat?.type !== 'json') return params
+    if (JSON.stringify(params.prompt).toLowerCase().includes('json')) return params
+    return {
+      ...params,
+      prompt: [{ role: 'system', content: 'Answer with one JSON object only.' }, ...params.prompt],
+    }
+  },
+}
+
 function buildModel(
+  cfg: ProviderConfig,
+  key: string,
+  modelId: string,
+  fetch?: typeof globalThis.fetch,
+): LanguageModel {
+  const model = buildProviderModel(cfg, key, modelId, fetch)
+  return typeof model === 'string'
+    ? model
+    : wrapLanguageModel({ model, middleware: [jsonHint, jsonCleanup] })
+}
+
+function buildProviderModel(
   cfg: ProviderConfig,
   key: string,
   modelId: string,
@@ -155,5 +213,66 @@ export async function testProviderKey(
     if (message) return { ok: false, error: message }
     const status = (e as { statusCode?: unknown } | null)?.statusCode
     return { ok: false, error: typeof status === 'number' ? `HTTP ${status}` : 'Key test failed' }
+  }
+}
+
+/**
+ * The model ids a provider offers, from its own list endpoint, so the researcher picks a model
+ * instead of typing its name. The key goes only into a header, and errors never contain it.
+ * Chat models come first; ids that are clearly not for text (embeddings, speech, images) are left
+ * out.
+ */
+export async function listProviderModels(
+  cfg: ProviderConfig,
+  rawKey: string,
+  opts: { fetch?: typeof globalThis.fetch; signal?: AbortSignal } = {},
+): Promise<{ ok: true; models: string[] } | { ok: false; error: string }> {
+  const key = rawKey.trim()
+  const doFetch = opts.fetch ?? globalThis.fetch
+  const signal = opts.signal ?? AbortSignal.timeout(20_000)
+  const redactor = createKeyRedactor()
+  redactor.add(key)
+  try {
+    let url: string
+    const headers: Record<string, string> = {}
+    if (cfg.kind === 'anthropic') {
+      url = `${cfg.baseURL ?? DEFAULT_URLS.anthropic}/models?limit=1000`
+      headers['x-api-key'] = key
+      headers['anthropic-version'] = '2023-06-01'
+    } else if (cfg.kind === 'google') {
+      url = `${cfg.baseURL ?? DEFAULT_URLS.google}/models?pageSize=1000`
+      headers['x-goog-api-key'] = key
+    } else {
+      const base = cfg.kind === 'openai' ? (cfg.baseURL ?? DEFAULT_URLS.openai) : cfg.baseURL
+      if (!base) return { ok: false, error: 'This provider needs a server address.' }
+      url = `${base.replace(/\/+$/, '')}/models`
+      if (key) headers.Authorization = `Bearer ${key}`
+    }
+    const res = await doFetch(url, { headers, signal })
+    if (!res.ok) {
+      const body = redactor.redact((await res.text().catch(() => '')).slice(0, 300)).trim()
+      return { ok: false, error: `The provider answered ${res.status}${body ? `: ${body}` : ''}` }
+    }
+    const json = (await res.json()) as {
+      data?: { id?: unknown }[]
+      models?: { name?: unknown; supportedGenerationMethods?: unknown }[]
+    }
+    const ids =
+      cfg.kind === 'google'
+        ? (json.models ?? [])
+            .filter(
+              (m) =>
+                !Array.isArray(m.supportedGenerationMethods) ||
+                m.supportedGenerationMethods.includes('generateContent'),
+            )
+            .map((m) => String(m.name ?? '').replace(/^models\//, ''))
+        : (json.data ?? []).map((m) => String(m.id ?? ''))
+    const NOT_CHAT =
+      /embed|whisper|tts|speech|transcri|dall-e|image|moderation|audio|guard|rerank|orpheus|playai/i
+    const models = [...new Set(ids.filter((id) => id && !NOT_CHAT.test(id)))].sort()
+    return { ok: true, models }
+  } catch (e) {
+    const message = redactor.redact(e instanceof Error ? e.message : String(e)).trim()
+    return { ok: false, error: message || 'Could not list the models' }
   }
 }

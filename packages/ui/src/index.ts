@@ -13,6 +13,18 @@ export {
   type CardProps,
   CardTitle,
 } from './Card'
+export {
+  AgentTask,
+  AssistantMessage,
+  ChatNote,
+  ChatThread,
+  type MessageSource,
+  SendButton,
+  Shimmer,
+  SuggestionCard,
+  type TaskState,
+  UserMessage,
+} from './Chat'
 export { cn } from './cn'
 export {
   DropdownMenu,
@@ -31,6 +43,7 @@ export { Kbd } from './Kbd'
 export type { ProgressEvent } from './ProgressLog'
 export { ProgressLog, type ProgressLogProps } from './ProgressLog'
 export { ProgressSummary, type ProgressSummaryProps, readProgressData } from './ProgressSummary'
+export { PromptBar, type PromptCommand, type PromptMention, tokenAt } from './PromptBar'
 export {
   SidebarBody,
   SidebarButton,

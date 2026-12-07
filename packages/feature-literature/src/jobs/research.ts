@@ -27,6 +27,9 @@ interface ResearchCheckpoint {
  * citation graph of up to five papers that have an id. Finished queries go into the checkpoint, so a
  * re-run does not search again.
  */
+/** Linked papers kept per direction (references, citing) for each followed paper. */
+const CITATIONS_PER_PAPER = 15
+
 export function createResearchJob(deps: ResearchDeps = {}): JobHandler<ResearchInput> {
   return {
     type: 'literature.research',
@@ -40,6 +43,8 @@ export function createResearchJob(deps: ResearchDeps = {}): JobHandler<ResearchI
       const papers: Paper[] = []
       const searchLog: SearchLogEntry[] = []
       const citations: Citation[] = []
+      const errors: { source: string; message: string }[] = []
+      const topic = [input.subQuestion.text, ...input.queries.map((q) => q.text)].join(' ')
 
       for (const [index, query] of input.queries.entries()) {
         if (done.has(query.text)) continue
@@ -69,6 +74,7 @@ export function createResearchJob(deps: ResearchDeps = {}): JobHandler<ResearchI
         )
         papers.push(...result.papers)
         searchLog.push(...result.searchLog)
+        errors.push(...result.errors)
         done.add(query.text)
         ctx.checkpoint({ done: [...done] })
       }
@@ -81,9 +87,15 @@ export function createResearchJob(deps: ResearchDeps = {}): JobHandler<ResearchI
         ctx.progress(`Following the citations of ${stored.title}`, {
           paper: { id: stored.id, title: stored.title },
         } satisfies ProgressData)
-        const chased = await chaseCitations(ctx, stored, { clients: deps.citationClients })
+        const chased = await chaseCitations(
+          ctx,
+          stored,
+          { clients: deps.citationClients },
+          { yearFrom: years?.yearFrom, yearTo: years?.yearTo, topic, max: CITATIONS_PER_PAPER },
+        )
         papers.push(...chased.papers)
         citations.push(...chased.citations)
+        errors.push(...chased.errors)
         ctx.step()
       }
 
@@ -98,6 +110,8 @@ export function createResearchJob(deps: ResearchDeps = {}): JobHandler<ResearchI
           queries: input.queries.length,
           papers: papers.length,
           citations: citations.length,
+          // Which sources failed, and why, once each.
+          errors: [...new Map(errors.map((e) => [`${e.source}|${e.message}`, e])).values()],
         },
       })
       return { papers, citations, searchLog }

@@ -1,19 +1,12 @@
-import type { ProjectCreateRequest, ProviderConfig } from '@libre/contracts'
+import type { ProjectCreateRequest } from '@libre/contracts'
 import { Button } from '@libre/ui'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { ErrorNote } from '../ErrorNote'
-import { PROVIDER_KINDS } from '../providers'
-import {
-  createProject,
-  type PlanStart,
-  planNotStarted,
-  type SetupStatus,
-  withFirstModel,
-} from '../setup'
+import { createProject, type PlanStart, planNotStarted, type SetupStatus } from '../setup'
 import { useAction } from '../useAction'
+import { ConnectModelForm } from './ConnectModel'
 import { ProjectForm } from './ProjectForm'
-import { WeakStorageQuestion } from './WeakStorageQuestion'
 
 /** How the project step ended in this visit. */
 type ProjectOutcome = { kind: 'created'; name: string; plan: PlanStart } | { kind: 'opened' }
@@ -57,7 +50,7 @@ export function Welcome({
         <li className="app-card" aria-current={step === 'model' ? 'step' : undefined}>
           <h2>1. Choose a model</h2>
           {step === 'model' ? (
-            <ModelStep onDone={onChanged} />
+            <ConnectModelForm onDone={onChanged} />
           ) : (
             <p className="app-muted">
               Done. A model with a stored key is set up. You can change models per agent in{' '}
@@ -83,155 +76,6 @@ export function Welcome({
         </li>
       </ol>
     </section>
-  )
-}
-
-function ModelStep({ onDone }: { onDone: () => Promise<void> }) {
-  const { error, run } = useAction()
-  const [kind, setKind] = useState<ProviderConfig['kind']>('openai')
-  const [baseURL, setBaseURL] = useState('')
-  const [modelId, setModelId] = useState('')
-  const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [confirming, setConfirming] = useState(false)
-  /** The provider the key was stored for, after a failed test, so it can be tested again. */
-  const [failed, setFailed] = useState<{ providerId: string; error: string } | null>(null)
-  /** Providers saved earlier in this visit, so a new choice replaces them for every agent. */
-  const [tried, setTried] = useState<string[]>([])
-
-  const working = (action: () => Promise<void>) =>
-    run(async () => {
-      setBusy(true)
-      try {
-        await action()
-      } finally {
-        setBusy(false)
-      }
-    })
-
-  /** One tiny call with the stored key. The step is done only when it works, or when skipped. */
-  const test = async (providerId: string) => {
-    setFailed(null)
-    const result = await window.libre.invoke('keys:test', { providerId, modelId: modelId.trim() })
-    if (result.ok) await onDone()
-    else setFailed({ providerId, error: result.error ?? 'unknown reason' })
-  }
-
-  const save = (allowWeak: boolean) =>
-    working(async () => {
-      setConfirming(false)
-      setFailed(null)
-      if (key.trim() === '') throw new Error('Enter the API key.')
-      const [settings, keys] = await Promise.all([
-        window.libre.invoke('settings:get'),
-        window.libre.invoke('keys:status'),
-      ])
-      const chosen = withFirstModel(settings, keys, { kind, baseURL, modelId }, tried)
-      // The provider must be in settings before its key can be stored.
-      await window.libre.invoke('settings:set', chosen.settings)
-      setTried((list) => (list.includes(chosen.providerId) ? list : [...list, chosen.providerId]))
-      const result = await window.libre.invoke('keys:set', {
-        providerId: chosen.providerId,
-        key: key.trim(),
-        ...(allowWeak ? { allowWeak } : {}),
-      })
-      if (!result.stored) {
-        // Nothing was saved: the computer has no secure key storage, so ask first.
-        if (result.warning === 'weak_backend') setConfirming(true)
-        else throw new Error('The key was not stored.')
-        return
-      }
-      setKey('')
-      await test(chosen.providerId)
-    })
-
-  return (
-    <div className="app-form">
-      <p className="app-note">
-        Prompts, including unpublished ideas, go to the provider you choose.
-      </p>
-      <ErrorNote message={error} />
-      <label>
-        Provider
-        <select
-          value={kind}
-          onChange={(e) => setKind(e.target.value as ProviderConfig['kind'])}
-          disabled={busy}
-        >
-          {PROVIDER_KINDS.map((k) => (
-            <option key={k.id} value={k.id}>
-              {k.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {kind === 'openai-compatible' && (
-        <label>
-          Server address
-          <input
-            value={baseURL}
-            placeholder="Such as http://localhost:11434/v1"
-            onChange={(e) => setBaseURL(e.target.value)}
-            disabled={busy}
-          />
-        </label>
-      )}
-      <label>
-        Model name
-        <input
-          value={modelId}
-          placeholder="As your provider writes it"
-          onChange={(e) => setModelId(e.target.value)}
-          disabled={busy}
-        />
-      </label>
-      <label>
-        API key
-        <input
-          type="password"
-          autoComplete="off"
-          value={key}
-          onChange={(e) => {
-            setKey(e.target.value)
-            setConfirming(false)
-          }}
-          disabled={busy}
-        />
-      </label>
-      <p className="app-muted">
-        Every agent uses this model for now, except the claim checker: it needs two models of
-        different families, which you can choose later in Settings. The key is tested with one small
-        call.
-      </p>
-      <div className="app-row">
-        <Button
-          variant="primary"
-          onClick={() => save(false)}
-          disabled={busy || key.trim() === '' || modelId.trim() === ''}
-        >
-          Save and test
-        </Button>
-        {busy && <span role="status">Working…</span>}
-      </div>
-      {confirming && (
-        <WeakStorageQuestion onStore={() => save(true)} onCancel={() => setConfirming(false)} />
-      )}
-      {failed && (
-        <div className="app-form">
-          <ErrorNote
-            message={`The key is saved, but the test call failed (${failed.error}). Check the key and the model name. To use another key, enter it and press Save and test again.`}
-          />
-          <div className="app-row">
-            <Button onClick={() => working(() => test(failed.providerId))} disabled={busy}>
-              Test again
-            </Button>
-            <Button onClick={() => working(onDone)} disabled={busy}>
-              Continue anyway
-            </Button>
-          </div>
-        </div>
-      )}
-    </div>
   )
 }
 

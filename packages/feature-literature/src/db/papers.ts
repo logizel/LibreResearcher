@@ -6,7 +6,7 @@ import {
   paperDedupKey,
   type SourceId,
 } from '@libre/contracts'
-import { asc, desc, eq, isNotNull, isNull, ne, or } from 'drizzle-orm'
+import { asc, desc, eq, isNotNull, isNull, or } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { SourcePaper } from '../sources/types'
 import { lit_Citations, lit_Papers } from './schema'
@@ -186,14 +186,18 @@ function pdfOf(row: PaperRow): Pick<StoredPaper, 'pdfPath' | 'pdfStatus'> {
 
 /** Papers whose PDF has not been processed yet, most relevant first. */
 export function listPapersToProcess(db: BetterSQLite3Database, limit: number): StoredPaper[] {
-  return db
-    .select()
-    .from(lit_Papers)
-    .where(or(isNull(lit_Papers.pdfStatus), ne(lit_Papers.pdfStatus, 'ok')))
-    .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
-    .limit(limit)
-    .all()
-    .map((row) => ({ ...paperFromRow(row), sourceIds: row.sourceIds, ...pdfOf(row) }))
+  return (
+    db
+      .select()
+      .from(lit_Papers)
+      // A paper with no free PDF stays failed, so the next run moves on to new papers instead of
+      // trying the same ones again. Adding its PDF by hand processes it by id.
+      .where(or(isNull(lit_Papers.pdfStatus), eq(lit_Papers.pdfStatus, 'pending')))
+      .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
+      .limit(limit)
+      .all()
+      .map((row) => ({ ...paperFromRow(row), sourceIds: row.sourceIds, ...pdfOf(row) }))
+  )
 }
 
 /** A paper without the per-source ids, for other areas. */

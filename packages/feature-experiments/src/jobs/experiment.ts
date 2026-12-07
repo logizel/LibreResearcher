@@ -35,7 +35,7 @@ import {
 } from '../db/store'
 import { unifiedDiff } from '../diff'
 import { envVolume } from '../docker/env'
-import { dockerFailed, exitReason } from '../docker/sandbox'
+import { dockerFailed, exitReason, lastErrorLine } from '../docker/sandbox'
 import {
   copyTree,
   listTree,
@@ -301,7 +301,9 @@ async function prepareSetup(ctx: JobContext, sandbox: Sandbox, setup: SetupRow):
     if (failed || result.code !== 0 || result.timedOut) {
       const why =
         failed ?? exitReason(result, proposal.limits.memoryGb, PREPARE_TIMEOUT_MS / 60_000)
-      throw new Error(`prepare.py failed. ${why} See ${dirs.rel('setup.log')}.`)
+      throw new Error(
+        `prepare.py failed. ${why}${failed ? '' : lastErrorLine(result)} See ${dirs.rel('setup.log')}.`,
+      )
     }
   }
 
@@ -425,7 +427,7 @@ async function executeRun(
   if (method.timedOut || method.code !== 0) {
     return fail(
       method.timedOut ? 'timed_out' : 'failed',
-      `method.py failed. ${exitReason(method, limits.memoryGb, limits.minutesPerRun)}`,
+      `method.py failed. ${exitReason(method, limits.memoryGb, limits.minutesPerRun)}${lastErrorLine(method)}`,
     )
   }
 
@@ -448,7 +450,7 @@ async function executeRun(
   if (evaluation.timedOut || evaluation.code !== 0) {
     return fail(
       evaluation.timedOut ? 'timed_out' : 'failed',
-      `eval.py failed. ${exitReason(evaluation, limits.memoryGb, limits.minutesPerRun)}`,
+      `eval.py failed. ${exitReason(evaluation, limits.memoryGb, limits.minutesPerRun)}${lastErrorLine(evaluation)}`,
     )
   }
   const { metrics, error } = await readMetrics(path.join(metricsDir, 'metrics.json'), setup.metric)
@@ -578,7 +580,13 @@ async function runLoop(
 
     const rows = runsOf(ctx.db, setup.id)
     const best = bestRun(rows, setup.goal)
-    if (!best || best.score === null) throw new Error('No successful run to start from.')
+    if (!best || best.score === null) {
+      // Say why: most often the baseline itself failed, and its error tells the researcher what to fix.
+      const baseline = rows.find((r) => r.seq === 0)
+      throw new Error(
+        `No successful run to start from.${baseline?.error ? ` The baseline failed: ${baseline.error}` : ''}`,
+      )
+    }
     const bestMethod = await fsp.readFile(dirs.abs(best.methodPath), 'utf8')
 
     let pending = ctx.getCheckpoint<Checkpoint>()?.pending

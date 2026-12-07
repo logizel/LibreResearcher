@@ -39,7 +39,7 @@ describe('ideas jobs', () => {
     const review = JSON.stringify({
       reviews: [
         { label: 'G1', score: 5, reason: 'clear' },
-        { label: 'G2', score: 2, reason: 'weak' },
+        { label: 'Gap 2', score: '2', reason: 'weak' }, // a small model's spelling
       ],
     })
     const args = (claim: string, attacks?: number) =>
@@ -52,10 +52,15 @@ describe('ideas jobs', () => {
       ideaDebate: [
         [
           args('It matters'),
-          args('Too small', 1),
+          // A small model's answer: the number as text and a placeholder id, which is dropped.
+          JSON.stringify({
+            arguments: [{ claim: 'Too small', supports: ['pas_...'], attacks: '1' }],
+          }),
           args('Nobody did it'),
           args('It matters too'),
-          args('Still small', 1),
+          // The second skeptic answers in the wrong shape twice; the debate goes on without it.
+          '{}',
+          '{"argument": "Still small"}',
           args('New'),
         ],
       ],
@@ -73,6 +78,8 @@ describe('ideas jobs', () => {
       .all() as { description: string; evidence: string; score: number }[]
     expect(rows.map((r) => r.description)).toEqual(['Gap from model one', 'Gap from model two'])
     expect(rows.every((r) => JSON.parse(r.evidence).join() === cited)).toBe(true)
+    // Both reviews count, the loosely written one too.
+    expect(rows.every((r) => typeof r.score === 'number')).toBe(true)
 
     const debate = runner.list().find((j) => j.type === 'ideas.debate')
     expect(debate?.status).toBe('waiting_approval')
@@ -88,6 +95,8 @@ describe('ideas jobs', () => {
     ])
     expect(first.arguments[1].attacks).toBe(0)
     expect(first.arguments[0].supports).toEqual([cited])
+    const second = JSON.parse(maps[1]?.map ?? '{}')
+    expect(second.arguments.map((a: { role: string }) => a.role)).toEqual(['advocate', 'novelty'])
 
     const pick = (approval?.payload as { gaps?: { id: string }[] } | undefined)?.gaps?.[1]?.id
     runner.respond(approval?.id as never, { decision: 'approved', value: { gapId: pick } })

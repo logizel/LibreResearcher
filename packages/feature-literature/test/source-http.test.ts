@@ -57,4 +57,19 @@ describe('source http', () => {
     )
     await expect(http.get('pubmed', 'https://x/secret?key=abc')).rejects.not.toThrow('abc')
   })
+
+  it('says to check the key when a source refuses it', async () => {
+    const http = createSourceHttp({ fetch: async () => json({}, 401), sleep: async () => {} })
+    await expect(http.get('core', 'https://x/search?apiKey=abc')).rejects.toThrow(
+      /core refused the request \(HTTP 401\)\. Check its key in Settings/,
+    )
+  })
+
+  it('names a source that sends a web page instead of data', async () => {
+    const http = createSourceHttp({
+      fetch: async () => new Response('<html>Making sure you are not a bot</html>'),
+      sleep: async () => {},
+    })
+    await expect(http.get('dblp', 'https://x')).rejects.toThrow(/dblp sent a web page/)
+  })
 })

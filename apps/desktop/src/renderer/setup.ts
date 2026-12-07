@@ -112,6 +112,33 @@ export function withFirstModel(
   return { settings: { ...settings, providers, assignments }, providerId }
 }
 
+/**
+ * Adds a provider, or finds the one that already sends to the same place, so its key and agents
+ * stay. Its name is the preset's (`groq`), with a number when that name is taken.
+ */
+export function withProvider(
+  settings: Settings,
+  p: { id: string; kind: ProviderConfig['kind']; baseURL?: string; family: string },
+): { settings: Settings; providerId: string } {
+  const baseURL = p.kind === 'openai-compatible' ? p.baseURL?.trim() : undefined
+  if (p.kind === 'openai-compatible' && !baseURL) {
+    throw new Error('Enter the server address of your OpenAI-compatible server.')
+  }
+  const existing = settings.providers.find((x) => sameDestination(x, p.kind, baseURL))
+  if (existing) return { settings, providerId: existing.id }
+  let providerId = p.id
+  for (let n = 2; settings.providers.some((x) => x.id === providerId); n++) {
+    providerId = `${p.id}-${n}`
+  }
+  const provider = {
+    id: providerId,
+    kind: p.kind,
+    family: p.family,
+    ...(baseURL ? { baseURL } : {}),
+  }
+  return { settings: { ...settings, providers: [...settings.providers, provider] }, providerId }
+}
+
 /** Whether a new project's literature plan started, and why not. */
 export type PlanStart = { ok: true } | { ok: false; error: string }
 

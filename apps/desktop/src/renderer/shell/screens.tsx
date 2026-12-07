@@ -7,6 +7,7 @@ import {
   FolderOpen,
   Inbox,
   Lightbulb,
+  MessageSquare,
   PenLine,
   Settings,
   Sparkles,
@@ -40,6 +41,7 @@ export const areaLinks: AreaLink[] = uiModules.flatMap((m) =>
 
 /** The app's own screens. The Inbox is the Approvals screen and Activity the Jobs screen. */
 export const appScreens = {
+  '/assistant': { title: 'Assistant', Icon: MessageSquare },
   '/welcome': { title: 'Get started', Icon: Sparkles },
   '/projects': { title: 'Projects', Icon: FolderOpen },
   '/approvals': { title: 'Inbox', Icon: Inbox },

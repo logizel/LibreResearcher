@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readProjectForm } from '../src/renderer/screens/ProjectForm'
 import { Welcome } from '../src/renderer/screens/Welcome'
 import type { SetupStatus } from '../src/renderer/setup'
+import { NO_KEY } from '../src/shared/providerPresets'
 
 const project: Project = {
   id: 'prj_00000000-0000-4000-8000-000000000001' as ProjectId,
@@ -38,6 +39,7 @@ function fakeMain(replies: Record<string, (arg: unknown) => unknown>) {
     'keys:status': () => ({ keys: [], backend: 'gnome_libsecret' }),
     'keys:set': (): KeySetResult => ({ stored: true }),
     'keys:test': (): KeyTestResult => ({ ok: true }),
+    'keys:models': () => ({ ok: true, models: ['llama-3.3-70b', 'qwen-3-32b'] }),
     'project:pickDir': () => '/home/me/sparse',
     'project:create': () => project,
     'jobs:enqueue': () => ({}),
@@ -67,30 +69,85 @@ const fill = (label: string, value: string) =>
 beforeEach(() => vi.clearAllMocks())
 afterEach(cleanup)
 
+const pick = (name: RegExp) => fireEvent.click(screen.getByRole('radio', { name }))
+
 describe('Welcome: model step', () => {
-  it('saves the provider and model, stores the key, tests it, then moves on', async () => {
+  it('lists free providers first, and marks them', () => {
+    fakeMain({})
+    show({ model: false, project: true })
+    const names = screen.getAllByRole('radio').map((r) => r.closest('label')?.textContent ?? '')
+    expect(names.slice(0, 7).every((n) => n.includes('Free'))).toBe(true)
+    expect(names[0]).toMatch(/^OpenRouter/)
+    expect(names.some((n) => n.startsWith('Groq'))).toBe(true)
+    expect(names.some((n) => n.startsWith('Ollama'))).toBe(true)
+  })
+
+  it('connects Groq with its key, offers its models, tests one, then moves on', async () => {
     const main = fakeMain({})
     const onChanged = show({ model: false, project: true })
-    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'anthropic' } })
-    fill('Model name', 'some-model')
-    fill('API key', ' sk-secret ')
-    fireEvent.click(screen.getByRole('button', { name: 'Save and test' }))
+    pick(/^Groq/)
+    fill('API key', ' gsk-secret ')
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Groq' }))
+    await screen.findByText('Groq is connected.')
+    expect(screen.getByText(/2 models/)).toBeTruthy()
+    expect(screen.getByLabelText('Model')).toHaveProperty('value', 'llama-3.3-70b')
+    fireEvent.click(screen.getByRole('button', { name: 'Use this model' }))
 
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
     expect(main.channels()).toEqual([
       'settings:get',
-      'keys:status',
       'settings:set',
       'keys:set',
+      'keys:models',
+      'settings:get',
+      'keys:status',
+      'settings:set',
       'keys:test',
     ])
-    expect(main.calls[3]?.[1]).toEqual({ providerId: 'anthropic', key: 'sk-secret' })
-    expect(main.calls[4]?.[1]).toEqual({ providerId: 'anthropic', modelId: 'some-model' })
-    expect(main.settings().assignments.find((a) => a.agentId === 'planner')?.models).toEqual([
-      { providerId: 'anthropic', modelId: 'some-model' },
+    expect(main.calls[2]?.[1]).toEqual({ providerId: 'groq', key: 'gsk-secret' })
+    expect(main.calls.at(-1)?.[1]).toEqual({ providerId: 'groq', modelId: 'llama-3.3-70b' })
+    expect(main.settings().providers).toEqual([
+      {
+        id: 'groq',
+        kind: 'openai-compatible',
+        baseURL: 'https://api.groq.com/openai/v1',
+        family: 'llama',
+      },
     ])
-    // The key never stays in the page after it is stored.
-    expect(screen.getByLabelText('API key')).toHaveProperty('value', '')
+    expect(main.settings().assignments.find((a) => a.agentId === 'planner')?.models).toEqual([
+      { providerId: 'groq', modelId: 'llama-3.3-70b' },
+    ])
+  })
+
+  it('offers a free OpenRouter model first', async () => {
+    fakeMain({
+      'keys:models': () => ({ ok: true, models: ['openai/gpt-5', 'meta-llama/llama-4:free'] }),
+    })
+    show({ model: false, project: true })
+    pick(/^OpenRouter/)
+    fill('API key', 'sk-or')
+    fireEvent.click(screen.getByRole('button', { name: 'Connect OpenRouter' }))
+    await screen.findByText(/Names ending in :free cost nothing/)
+    expect(screen.getByLabelText('Model')).toHaveProperty('value', 'meta-llama/llama-4:free')
+  })
+
+  it('connects Ollama without a key, and says when it is not running', async () => {
+    const main = fakeMain({
+      'keys:models': () => ({ ok: false, error: 'fetch failed' }),
+    })
+    show({ model: false, project: true })
+    pick(/^Ollama/)
+    expect(screen.queryByLabelText('API key')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Ollama' }))
+    await screen.findByText(/Is it running\?/)
+    expect(main.calls.find(([c]) => c === 'keys:set')?.[1]).toEqual({
+      providerId: 'ollama',
+      key: NO_KEY,
+    })
+    expect(main.settings().providers[0]).toMatchObject({
+      id: 'ollama',
+      baseURL: 'http://localhost:11434/v1',
+    })
   })
 
   it('asks before storing a key without real encryption', async () => {
@@ -103,16 +160,15 @@ describe('Welcome: model step', () => {
           : { stored: false, warning: 'weak_backend' }
       },
     })
-    const onChanged = show({ model: false, project: true })
-    fill('Model name', 'm')
+    show({ model: false, project: true })
+    pick(/^Groq/)
     fill('API key', 'sk-secret')
-    fireEvent.click(screen.getByRole('button', { name: 'Save and test' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Groq' }))
     await screen.findByText(/no secure key storage/)
-    expect(main.channels()).not.toContain('keys:test')
-    expect(onChanged).not.toHaveBeenCalled()
+    expect(main.channels()).not.toContain('keys:models')
 
     fireEvent.click(screen.getByRole('button', { name: 'Store it anyway' }))
-    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+    await screen.findByText('Groq is connected.')
     expect(asked).toBe(2)
     expect(main.calls.filter(([c]) => c === 'keys:set').at(-1)?.[1]).toMatchObject({
       allowWeak: true,
@@ -121,43 +177,36 @@ describe('Welcome: model step', () => {
 
   it('after a failed test, the researcher can test again or continue anyway', async () => {
     let works = false
-    const main = fakeMain({
-      'keys:test': () => (works ? { ok: true } : { ok: false, error: '401' }),
-    })
+    fakeMain({ 'keys:test': () => (works ? { ok: true } : { ok: false, error: '401' }) })
     const onChanged = show({ model: false, project: true })
-    fill('Model name', 'm')
+    pick(/^Groq/)
     fill('API key', 'sk-wrong')
-    fireEvent.click(screen.getByRole('button', { name: 'Save and test' }))
-    await screen.findByText(/the test call failed \(401\)/)
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Groq' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this model' }))
+    await screen.findByText(/The test call failed \(401\)/)
     expect(onChanged).not.toHaveBeenCalled()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Test again' }))
-    await screen.findByText(/the test call failed \(401\)/)
     works = true
     fireEvent.click(screen.getByRole('button', { name: 'Test again' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
-    expect(main.channels().filter((c) => c === 'keys:set')).toHaveLength(1)
   })
 
   it('continue anyway moves on without a working test', async () => {
     fakeMain({ 'keys:test': () => ({ ok: false, error: 'offline' }) })
     const onChanged = show({ model: false, project: true })
-    fill('Model name', 'm')
+    pick(/^Groq/)
     fill('API key', 'k')
-    fireEvent.click(screen.getByRole('button', { name: 'Save and test' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Groq' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use this model' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue anyway' }))
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
   })
 
-  it('an OpenAI-compatible server needs its address', async () => {
+  it('another OpenAI-compatible server needs its address', async () => {
     const main = fakeMain({})
     show({ model: false, project: true })
-    fireEvent.change(screen.getByLabelText('Provider'), {
-      target: { value: 'openai-compatible' },
-    })
-    fill('Model name', 'm')
+    pick(/^Other server/)
     fill('API key', 'k')
-    fireEvent.click(screen.getByRole('button', { name: 'Save and test' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Connect Other server' }))
     await screen.findByText(/Enter the server address/)
     expect(main.channels()).not.toContain('settings:set')
   })
@@ -230,7 +279,7 @@ describe('Welcome: finished', () => {
     show({ model: true, project: true })
     expect(screen.getByText(/A model with a stored key is set up/)).toBeTruthy()
     expect(screen.getByText(/Your projects are in/)).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Save and test' })).toBeNull()
+    expect(screen.queryByRole('radio')).toBeNull()
   })
 })
 

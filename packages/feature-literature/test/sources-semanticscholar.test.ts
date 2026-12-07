@@ -57,4 +57,17 @@ describe('semantic scholar client', () => {
     expect(result.citing).toHaveLength(1)
     expect(String(get.mock.calls[0][1])).toContain('DOI:10.1/abc/references')
   })
+
+  it('treats a paper Semantic Scholar does not know as one without citations', async () => {
+    const get = vi.fn(async () => {
+      throw new Error('semanticscholar answered HTTP 404')
+    })
+    const citations = semanticScholarClient.citations
+    if (!citations) throw new Error('semantic scholar client must support citations')
+    const result = await citations(
+      { id: 'pap_1', doi: '10.1/abc', title: 'A', year: 2022, authors: [], sources: [] } as never,
+      ctx(get),
+    )
+    expect(result).toEqual({ references: [], citing: [] })
+  })
 })

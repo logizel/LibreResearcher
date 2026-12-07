@@ -68,7 +68,7 @@ experiments/<setup id>/
   runs/<n>/          method.py, log.txt, predictions/, metrics/
 ```
 
-The tables are `exp_setups` (one row per setup, with the hashes) and `exp_runs` (one row per run). Other areas read runs through `ctx.ports.runs`, and start an experiment with `ctx.enqueue(key, sharedJob('experiments.experiment', { gapId, request }))`. That job reuses the gap's newest locked setup, or drafts a new one for the researcher to approve.
+The tables are `exp_setups` (one row per setup, with the hashes) and `exp_runs` (one row per run). Other areas read runs through `ctx.ports.runs`, and start an experiment with `ctx.enqueue(key, sharedJob('experiments.experiment', { gapId, request }))`. That job reuses the gap's newest locked setup that has not run yet or has at least one run that scored. A setup whose every run failed, most often at the baseline, would fail again the same way, so the job drafts a new one for the researcher to approve. When a script fails, the run's error ends with the last line it wrote to stderr, such as `Last error: FileNotFoundError: ... '/data/public/train.json'`, and the job's own error repeats the baseline's when no run succeeded. The agent's setup answer is read loosely (`goal` may be "Maximize", `requirements` and `notes` may be left out) but every package must still be pinned as `name==version`.
 
 ## Docker
 

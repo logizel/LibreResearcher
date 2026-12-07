@@ -4,6 +4,7 @@ import { PanelRight } from 'lucide-react'
 import { Suspense, useEffect, useState } from 'react'
 import { Route, Routes, useLocation, useNavigate } from 'react-router'
 import { uiModules } from '../modules.ui'
+import { Assistant } from './assistant/Assistant'
 import { ScreenBoundary } from './ScreenBoundary'
 import { Approvals } from './screens/Approvals'
 import { Jobs } from './screens/Jobs'
@@ -35,16 +36,12 @@ export function App() {
   const [selectedJob, setSelectedJob] = useState<JobId | null>(null)
   const tabs = useTabs(workspace.project?.id ?? null)
 
-  // The first screen: the guided first run until it is done, then the tab that was active
-  // when the project was last open, or Projects.
+  // The first screen: the assistant, which also guides the first run. Once setup is done, the
+  // tab that was active when the project was last open.
   useEffect(() => {
     if (location.pathname !== '/' || !setup.loaded || !loaded || !tabs.ready) return
     const saved = tabs.savedPath
-    const target = needsSetup
-      ? '/welcome'
-      : saved && !saved.startsWith('/welcome')
-        ? saved
-        : '/projects'
+    const target = !needsSetup && saved && !saved.startsWith('/welcome') ? saved : '/assistant'
     navigate(target, { replace: true })
   }, [location.pathname, setup.loaded, loaded, tabs.ready, tabs.savedPath, needsSetup, navigate])
 
@@ -125,6 +122,19 @@ export function App() {
         <div className="mx-auto w-full max-w-5xl px-6 py-6 xl:px-10 xl:py-8">
           <Routes>
             <Route path="/" element={null} />
+            <Route
+              path="/assistant"
+              element={
+                <Assistant
+                  workspace={workspace}
+                  setup={setup.status}
+                  open={(path) => tabs.open(path)}
+                  onChanged={async () => {
+                    await Promise.all([setup.refresh(), reload()])
+                  }}
+                />
+              }
+            />
             <Route
               path="/welcome"
               element={

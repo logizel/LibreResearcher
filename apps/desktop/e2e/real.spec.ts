@@ -122,18 +122,29 @@ test('a real model takes a new project through literature to a checked claim', a
 
   try {
     await timed('model', async () => {
-      await expect(page.getByRole('heading', { name: 'Welcome to LibreResearcher' })).toBeVisible()
-      await page.getByLabel('Provider').selectOption(kind)
-      if (kind === 'openai-compatible') await page.getByLabel('Server address').fill(BASE_URL)
-      await page.getByLabel('Model name').fill(MODEL)
-      await page.getByLabel('API key').fill(KEY)
-      await page.getByRole('button', { name: 'Save and test' }).click()
+      // No project and no model yet: the assistant asks for a model first.
+      const card = page.getByRole('listitem', { name: 'Connect a model' })
+      await expect(card).toBeVisible()
+      const label = {
+        openai: 'OpenAI',
+        anthropic: 'Anthropic',
+        google: 'Google Gemini',
+        'openai-compatible': 'Other server',
+      }[kind]
+      await card.locator('label', { hasText: new RegExp(`^${label}`) }).click()
+      if (kind === 'openai-compatible') await card.getByLabel('Server address').fill(BASE_URL)
+      await card.getByLabel('API key').fill(KEY)
+      await card.getByRole('button', { name: `Connect ${label}` }).click()
       // The test profile has no keyring, so the app asks before storing the key.
-      await page.getByRole('button', { name: 'Store it anyway' }).click()
-      const failed = page.getByText(/the test call failed/)
-      await expect(page.getByText('A model with a stored key is set up').or(failed)).toBeVisible({
-        timeout: 2 * MINUTE,
-      })
+      await card.getByRole('button', { name: 'Store it anyway' }).click()
+      await card.getByLabel('Model', { exact: true }).fill(MODEL)
+      await card.getByRole('button', { name: 'Use this model' }).click()
+      const failed = page.getByText(/The test call failed/)
+      // The card goes away once the key works.
+      await expect(async () => {
+        if (await failed.isVisible()) return
+        expect(await card.count()).toBe(0)
+      }).toPass({ timeout: 2 * MINUTE })
       if (await failed.isVisible())
         throw new Error((await failed.textContent()) ?? 'The key test failed')
     })
@@ -144,11 +155,12 @@ test('a real model takes a new project through literature to a checked claim', a
         dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [dir] })) as never
       }, projectDir)
       fs.mkdirSync(projectDir)
-      const form = page.getByRole('form', { name: 'New project' })
-      await form.getByRole('button', { name: 'Choose folder…' }).click()
-      await form.getByLabel('Name').fill('Real-key checkpoint')
-      await form.getByLabel('Topic').fill(TOPIC)
-      await form.getByRole('button', { name: 'Create project and start planning' }).click()
+      // The first message is the topic; the assistant names the project and asks for a folder.
+      await page.getByLabel('Message').fill(TOPIC)
+      await page.getByLabel('Message').press('Enter')
+      const start = page.getByRole('listitem', { name: 'Start a project' })
+      await start.getByLabel('Project name').fill('Real-key checkpoint')
+      await start.getByRole('button', { name: 'Choose a folder and start' }).click()
       await until('The project was not created', MINUTE, async () => {
         const alert = page.getByRole('alert')
         if (await alert.count()) throw new Error((await alert.first().textContent()) ?? 'error')

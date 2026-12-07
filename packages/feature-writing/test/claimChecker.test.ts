@@ -237,6 +237,19 @@ describe('runClaimChecker', () => {
     expect(out2.output.result.detail).toContain('an')
   })
 
+  it('accepts a clear verdict written as a word', async () => {
+    const models = twoFamilyRegistry([
+      { ref: OA_REF, model: jsonModel(OA_REF, { supports: 'Yes', rationale: 'Passage says so.' }) },
+      { ref: AN_REF, model: jsonModel(AN_REF, { supports: true, rationale: 'Valid verdict.' }) },
+    ])
+    const outcome = await runClaimChecker({
+      claim: makeClaim(),
+      passages: [fixtures.passages[1]],
+      models,
+    })
+    expect(outcome.verdictStatus).toBe('supported')
+  })
+
   it('returns unsure on invalid structured output', async () => {
     const claim = makeClaim()
     const models = twoFamilyRegistry([
@@ -308,7 +321,7 @@ describe('runClaimChecker', () => {
       },
       {
         ref: AN_REF,
-        model: failingModel(AN_REF, new Error('Provider rate limit 429')),
+        model: failingModel(AN_REF, new Error('Provider error 500')),
       },
     ])
 
@@ -323,7 +336,7 @@ describe('runClaimChecker', () => {
     expect(outcome.output.verdicts).toEqual([
       { model: OA_REF, supports: true, rationale: 'Supported by passage 2.' },
     ])
-    expect(outcome.errors[0]).toContain('Provider rate limit 429')
+    expect(outcome.errors[0]).toContain('Provider error 500')
   })
 
   it('rethrows caller abort signal instead of converting cancellation to unsure', async () => {

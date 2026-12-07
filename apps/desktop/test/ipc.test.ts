@@ -101,15 +101,26 @@ function setup(backend = 'gnome_libsecret', overrides: Partial<IpcRouterDeps> = 
     configChanged: vi.fn(),
   }
   const testKey = vi.fn(async () => ({ ok: true }))
+  const listModels = vi.fn(async () => ({ ok: true as const, models: ['m1', 'm2'] }))
   const deps: IpcRouterDeps = {
     vault,
     settings: store,
     worker,
     pickDir: async () => '/picked',
     testKey,
+    listModels,
     ...overrides,
   }
-  return { router: createIpcRouter(deps), vault, vaultFile, settingsFile, store, worker, testKey }
+  return {
+    router: createIpcRouter(deps),
+    vault,
+    vaultFile,
+    settingsFile,
+    store,
+    worker,
+    testKey,
+    listModels,
+  }
 }
 
 describe('channels', () => {
@@ -222,6 +233,30 @@ describe('keys', () => {
       error: expect.stringMatching(/no key/i),
     })
     expect(testKey).not.toHaveBeenCalled()
+  })
+})
+
+describe('keys:models', () => {
+  it('lists with the stored key and returns only model names', async () => {
+    const { router, vault, listModels } = setup()
+    vault.set('oa', KEY)
+    const reply = await router.handle('keys:models', 'oa')
+    expect(reply).toEqual({ ok: true, models: ['m1', 'm2'] })
+    expect(JSON.stringify(reply)).not.toContain(KEY)
+    expect(listModels).toHaveBeenCalledWith(settings.providers[0], KEY)
+  })
+
+  it('explains a missing key or provider', async () => {
+    const { router, listModels } = setup()
+    expect(await router.handle('keys:models', 'oa')).toEqual({
+      ok: false,
+      error: expect.stringMatching(/no key/i),
+    })
+    expect(await router.handle('keys:models', 'zzz')).toEqual({
+      ok: false,
+      error: expect.stringMatching(/zzz/),
+    })
+    expect(listModels).not.toHaveBeenCalled()
   })
 })
 
@@ -400,7 +435,7 @@ describe('keys when providers change', () => {
   })
 
   it('after settings were reset, providers added again do not inherit old keys', async () => {
-    const { vault, settingsFile, vaultFile, worker, testKey } = setup()
+    const { vault, settingsFile, vaultFile, worker, testKey, listModels } = setup()
     vault.set('oa', KEY)
     fs.writeFileSync(settingsFile, '{ broken')
     vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -412,6 +447,7 @@ describe('keys when providers change', () => {
       worker,
       pickDir: async () => null,
       testKey,
+      listModels,
     })
     await router.handle('settings:set', moved)
     expect(vault.status()).toEqual([])

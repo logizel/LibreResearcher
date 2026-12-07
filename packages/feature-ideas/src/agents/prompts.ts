@@ -17,26 +17,28 @@ export type ProposedGaps = z.infer<typeof ProposedGapsSchema>
 
 /** One model's anonymous review of every proposed gap, by label. */
 export const GapReviewsSchema = z.object({
+  // Loose on purpose: small models write "label": 2 or "score": "4". The job reads the number out
+  // of each and keeps scores between 1 and 5.
   reviews: z.array(
     z.object({
-      label: z.string(),
-      score: z.number().min(1).max(5),
-      reason: z.string(),
+      label: z.union([z.string(), z.number()]),
+      score: z.union([z.number(), z.string()]),
+      reason: z.string().optional(),
     }),
   ),
 })
 
 /** One debater's arguments. `attacks` is the number of an earlier argument, as listed. */
 export const DebaterSchema = z.object({
-  arguments: z
-    .array(
-      z.object({
-        claim: z.string().min(1),
-        supports: z.array(PassageIdSchema),
-        attacks: z.number().int().optional(),
-      }),
-    )
-    .max(6),
+  // Loose on purpose: small models write "attacks": "2" or cite a passage id slightly wrong. The job
+  // keeps at most 6 arguments, only passages it showed, and only numbers of earlier arguments.
+  arguments: z.array(
+    z.object({
+      claim: z.string(),
+      supports: z.array(z.string()).optional(),
+      attacks: z.union([z.number(), z.string()]).nullable().optional(),
+    }),
+  ),
 })
 export type Debater = z.infer<typeof DebaterSchema>
 

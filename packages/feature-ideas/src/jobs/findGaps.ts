@@ -6,6 +6,7 @@ import {
   type JobHandler,
   type ModelRef,
 } from '@libre/contracts'
+import { describeModelError, retryOnBadShape } from '@libre/core'
 import { generateText, Output } from 'ai'
 import {
   GapReviewsSchema,
@@ -30,7 +31,8 @@ interface Checkpoint {
 }
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+const messageOf = (e: unknown) =>
+  describeModelError(e) ?? (e instanceof Error ? e.message : String(e))
 
 /**
  * Agent 4. Several model families propose gaps in the confirmed evidence table, then each model
@@ -66,12 +68,16 @@ export const findGapsJob: JobHandler<FindGapsJobInput> = {
         })
         const prompt = gapFinderPrompt(evidence.text, input.request)
         try {
-          const { output } = await generateText({
-            model: m.model,
-            prompt,
-            output: Output.object({ schema: ProposedGapsSchema }),
-            abortSignal: ctx.signal,
-          })
+          const { output } = await retryOnBadShape(
+            () =>
+              generateText({
+                model: m.model,
+                prompt,
+                output: Output.object({ schema: ProposedGapsSchema }),
+                abortSignal: ctx.signal,
+              }),
+            { signal: ctx.signal },
+          )
           const kept = output.gaps
             .map((g) => ({ ...g, evidence: g.evidence.filter((id) => evidence.shown.has(id)) }))
             // A gap must stand on at least one passage the model was shown.
@@ -118,18 +124,28 @@ export const findGapsJob: JobHandler<FindGapsJobInput> = {
         ctx.progress(`Gap finder ${i + 1} of ${models.length} is reviewing the gaps`)
         const prompt = gapReviewPrompt(evidence.text, labelled)
         try {
-          const { output } = await generateText({
-            model: m.model,
-            prompt,
-            output: Output.object({ schema: GapReviewsSchema }),
-            abortSignal: ctx.signal,
-          })
+          const { output } = await retryOnBadShape(
+            () =>
+              generateText({
+                model: m.model,
+                prompt,
+                output: Output.object({ schema: GapReviewsSchema }),
+                abortSignal: ctx.signal,
+              }),
+            { signal: ctx.signal },
+          )
           for (const r of output.reviews) {
-            const n = Number(r.label.replace(/^G/i, '')) - 1
+            // "G2", "Gap 2" or 2 all mean the second labelled gap.
+            const n = Number(String(r.label).replace(/\D/g, '')) - 1
             const target = order[n]
-            if (!target) continue
+            const score = Number.parseFloat(String(r.score))
+            if (!target || !Number.isFinite(score)) continue
             const list = reviews.get(target.i) ?? []
-            list.push({ reviewer: m.ref, score: r.score, reason: r.reason })
+            list.push({
+              reviewer: m.ref,
+              score: Math.min(5, Math.max(1, score)),
+              reason: r.reason?.trim() ?? '',
+            })
             reviews.set(target.i, list)
           }
           ctx.audit({

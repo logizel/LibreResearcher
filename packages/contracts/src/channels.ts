@@ -18,6 +18,7 @@ const invoke: Record<IpcInvokeChannel, true> = {
   'feature:call': true,
   'keys:set': true,
   'keys:test': true,
+  'keys:models': true,
   'keys:status': true,
   'secrets:set': true,
   'secrets:delete': true,

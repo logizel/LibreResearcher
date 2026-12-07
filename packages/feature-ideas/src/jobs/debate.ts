@@ -6,11 +6,12 @@ import {
   GapIdSchema,
   type JobHandler,
   type Paper,
+  type PassageId,
 } from '@libre/contracts'
-import { assembleContext } from '@libre/core'
-import { generateText, Output } from 'ai'
+import { assembleContext, describeModelError } from '@libre/core'
+import { generateText, NoObjectGeneratedError, Output } from 'ai'
 import { z } from 'zod'
-import { type DebateRole, DebaterSchema, debatePrompt } from '../agents/prompts'
+import { type DebateRole, type Debater, DebaterSchema, debatePrompt } from '../agents/prompts'
 import { chooseGap, getStoredGaps, listStoredGaps, saveDebate } from '../db/store'
 import { loadPassages } from './context'
 
@@ -96,22 +97,49 @@ export const debateJob: JobHandler<DebateInput> = {
         const extra = role === 'novelty' ? priorWorkText(prior) : ''
         const context = assembleContext({ brief, inputs: extra, passages })
         const prompt = debatePrompt(role, gap, context, numbered(args))
-        const { output } = await generateText({
-          model: m.model,
-          prompt,
-          output: Output.object({ schema: DebaterSchema }),
-          abortSignal: ctx.signal,
-        })
-        ctx.step()
+        // A small model now and then answers in the wrong shape. One more try, then the debate
+        // goes on without this debater rather than losing the other gaps' work.
+        let output: Debater | undefined
+        let failure: string | undefined
+        for (let attempt = 0; attempt < 2 && !output; attempt++) {
+          try {
+            const result = await generateText({
+              model: m.model,
+              prompt,
+              output: Output.object({ schema: DebaterSchema }),
+              abortSignal: ctx.signal,
+            })
+            output = result.output
+          } catch (e) {
+            if (ctx.signal.aborted || !NoObjectGeneratedError.isInstance(e)) throw e
+            failure = describeModelError(e) ?? e.message
+          }
+          ctx.step()
+        }
+        if (!output) {
+          ctx.progress(`The ${role} gave no usable answer for this gap; going on without it`)
+          ctx.audit({
+            actor: 'agent',
+            action: `debate.${role}.failed`,
+            model: m.ref,
+            promptHash: sha256(prompt),
+            detail: { gapId: gap.id, reason: failure ?? null },
+          })
+          continue
+        }
         const before = args.length
-        for (const a of output.arguments) {
+        const written = output.arguments.filter((a) => a.claim.trim() !== '').slice(0, 6)
+        for (const a of written) {
           // `attacks` is the number of an earlier argument as listed (1 = the first).
-          const target = a.attacks !== undefined ? a.attacks - 1 : undefined
+          const number = Number.parseInt(String(a.attacks ?? ''), 10)
+          const target = Number.isInteger(number) ? number - 1 : undefined
           args.push({
             gapId: gap.id,
             role,
-            claim: a.claim,
-            supports: a.supports.filter((id) => shown.has(id)),
+            claim: a.claim.trim(),
+            supports: (a.supports ?? [])
+              .map((id) => id.trim())
+              .filter((id): id is PassageId => shown.has(id as PassageId)),
             ...(target !== undefined && target >= 0 && target < before ? { attacks: target } : {}),
           })
         }
@@ -120,7 +148,7 @@ export const debateJob: JobHandler<DebateInput> = {
           action: `debate.${role}`,
           model: m.ref,
           promptHash: sha256(prompt),
-          detail: { gapId: gap.id, arguments: output.arguments.length },
+          detail: { gapId: gap.id, arguments: written.length },
         })
       }
 
