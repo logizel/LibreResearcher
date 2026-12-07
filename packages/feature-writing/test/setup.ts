@@ -1,7 +1,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { FeatureModule, ModelRegistry, Ports } from '@libre/contracts'
 import {
+  type AppHost,
   coreMigrationsFolder,
   createBaseContext,
   createJobRunner,
@@ -46,7 +48,15 @@ afterEach(() => {
 })
 
 /** A new project in a temporary folder, with this module's jobs and queries ready to run. */
-export function setup() {
+export function setup(
+  opts: {
+    models?: ModelRegistry
+    ports?: Partial<Ports>
+    host?: Partial<AppHost>
+    /** Replaces the module's jobs of the same type, such as one built with test deps. */
+    jobs?: FeatureModule['jobs']
+  } = {},
+) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libre-writing-'))
   tmpDirs.push(dir)
   const project = openProject(dir, [
@@ -55,16 +65,31 @@ export function setup() {
   ])
   projects.push(project)
   const events: RunnerEvent[] = []
-  const models = createModelRegistry({
-    settings: { providers: [], assignments: [] },
-    getKey: () => null,
-    fake: true,
-  })
+  const models =
+    opts.models ??
+    createModelRegistry({
+      settings: { providers: [], assignments: [] },
+      getKey: () => null,
+      fake: true,
+    })
+  const host: AppHost = {
+    dataDir: path.join(dir, 'data'),
+    settings: () => ({}),
+    secret: () => null,
+    ...opts.host,
+  }
+  const replaced = new Set((opts.jobs ?? []).map((j) => j.type))
+  const module: FeatureModule = {
+    ...writingModule,
+    jobs: [...writingModule.jobs.filter((j) => !replaced.has(j.type)), ...(opts.jobs ?? [])],
+  }
+  const ports: Ports = { ...wirePorts([], { fakes: true }), ...opts.ports }
   const shared = {
     project,
-    modules: [writingModule],
-    ports: wirePorts([], { fakes: true }),
+    modules: [module],
+    ports,
     models,
+    host,
     emit: (e: RunnerEvent) => void events.push(e),
   }
   return {
@@ -72,6 +97,8 @@ export function setup() {
     events,
     runner: createJobRunner({ ...shared, sleep: async () => {} }),
     queries: createQueryRunner(shared),
-    context: createBaseContext({ project, models }),
+    context: createBaseContext({ project, models, host }),
+    ports,
+    dir,
   }
 }

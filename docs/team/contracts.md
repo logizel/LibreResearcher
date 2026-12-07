@@ -12,15 +12,17 @@ A **port** is how one area reads another area's data without importing its code.
 
 | Port | Methods | Provided by | Used by | Status today |
 |---|---|---|---|---|
-| `PassagesPort` | `getPassage(id)`, `searchPassages({ text, limit?, paperIds? })` | P2 (literature) | P3 (claim checks, drafting, ideas) | **fake**, provided by the `feature-literature` stub. Real at M2 |
-| `PapersPort` | `getPaper(id)`, `listPapers({ included? })` | P2 | P3 (references, DOI check, similarity) | **fake**, same stub. Real at M2 |
-| `EvidencePort` | `getConfirmedTable()` | P2 | P3 (gap finder, drafting) | **fake**, same stub. Real at M2 |
-| `SearchPort` | `searchPapers({ text, yearFrom?, yearTo?, limit? })` | P2 | P3 (novelty checker in the idea debate) | **fake**, same stub. Real at M2 |
-| `EmbedPort` | `embed(texts)` | P2 | P3 (similarity check) | **fake**, same stub. Real at M2 |
-| `IdeasPort` | `getChosenGap()`, `listGaps()` | P3 (ideas) | P3 (writing), P1 (experiments) | **fake**, provided by the `feature-ideas` stub. Real at M3 |
-| `RunsPort` | `getRun(id)`, `listRuns()` | P1 (experiments) | P3 (numbers check, drafting) | **fake**, provided by the `feature-experiments` stub. Real at M3 |
+| `PassagesPort` | `getPassage(id)`, `searchPassages({ text, limit?, paperIds? })`, optional `listPassages({ paperIds?, limit? })` | P2 (literature) | P3 (claim checks, drafting, ideas) | real |
+| `PapersPort` | `getPaper(id)`, `listPapers({ included? })`, optional `getBrief()` and `listSearchLog()` | P2 | P3 (references, DOI check, statements) | real |
+| `EvidencePort` | `getConfirmedTable()` | P2 | P3 (gap finder, drafting) | real |
+| `SearchPort` | `searchPapers({ text, yearFrom?, yearTo?, limit? })` | P2 | P3 (novelty checker in the idea debate) | real |
+| `EmbedPort` | `embed(texts)` | P2 | P3 (similarity check) | real |
+| `IdeasPort` | `getChosenGap()`, `listGaps()` | P3 (ideas) | P3 (writing), P1 (experiments) | real |
+| `RunsPort` | `getRun(id)`, `listRuns()` | P1 (experiments) | P3 (numbers check, drafting) | real |
 
-No port is real yet. Details that matter:
+Details that matter:
+
+- `searchPassages` gives `[]` for blank text, and keeps `limit` to 8–15 (12 if left out). To read every passage of some papers, use `listPassages` (optional, so check it exists: `ports.passages.listPassages?.(...)`).
 
 - Passages flagged `hiddenTextFlag` are **never** returned by a `PassagesPort`. `getPassage` gives `null` for them. This is how flagged text stays hidden from agents. If a screen needs to show hidden text to the researcher, P2 adds a separate accessor.
 - A module provides ports by returning them from `providePorts(ctx)` in its `FeatureModule`. `ctx` has `db`, `models`, `projectDir`, `dataDir`, `settings` and `secret(id)`. Two modules providing the same port is an error when the project opens.
@@ -103,6 +105,8 @@ Their names and inputs are in [`jobs.ts`](../../packages/contracts/src/jobs.ts).
 | `literature.research` | P2 | `ResearchInput` | mock reviewers (P3) |
 | `experiments.experiment` | P1 | `{ gapId, request? }` | mock reviewers (P3) |
 | `writing.draft` | P3 | `{ gapId, request? }` | other areas, once there is a chosen gap |
+| `literature.importPapers` | P2 | `{ papers, origin }` (paper records without id and sources, 1–1000) | Zotero import (P3) |
+| `ideas.findGaps` | P3 | `{ request? }` | the Ideas screen, other areas |
 
 `sharedJob('writing.draft', { gapId })` makes the request. A wrong name or input does not compile. Until the owner has built the handler, the new job is stored and then fails with "not available yet". The one who asked is not affected.
 

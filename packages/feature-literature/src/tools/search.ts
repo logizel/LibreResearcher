@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto'
-import type { AppSettings, Paper, SearchLogEntry, SecretId, SourceId } from '@libre/contracts'
+import type {
+  AppSettings,
+  Paper,
+  ProgressData,
+  SearchLogEntry,
+  SecretId,
+  SourceId,
+} from '@libre/contracts'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { savePapers } from '../db/papers'
 import { lit_SearchLog } from '../db/schema'
@@ -18,7 +25,7 @@ export interface SearchToolContext {
   secret(id: SecretId): string | null
   settings: AppSettings
   signal?: AbortSignal
-  progress?(message: string): void
+  progress?(message: string, data?: ProgressData): void
   step?(): void
   jobId?: string
 }
@@ -112,7 +119,7 @@ export async function searchSources(
 
   const settled = await Promise.allSettled(
     clients.map(async (client) => {
-      ctx.progress?.(`Searching ${client.id} for "${req.text}"`)
+      ctx.progress?.(`Searching ${client.id} for "${req.text}"`, { source: client.id })
       try {
         return await client.search(
           {

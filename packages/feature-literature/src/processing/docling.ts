@@ -134,9 +134,43 @@ export function parseDoclingJson(json: string): ExtractedText[] {
   return passages
 }
 
+/** Docling and the torch it runs on. Changing them installs them again on each computer. */
+export const DOCLING_PACKAGES = ['docling==2.15.0']
 /**
- * Run Docling on one PDF and parse what it wrote. Docling installs itself the first time. A caller
- * that gets an error should fall back to PDF.js.
+ * On Linux, the torch from PyPI brings CUDA's libraries, several GB: installing Docling took more
+ * than the job's hour on a fresh computer (M2 finding 9). The CPU build is a few hundred MB.
+ * Windows and macOS get a CPU build from PyPI anyway.
+ */
+export const CPU_TORCH = {
+  indexUrl: 'https://download.pytorch.org/whl/cpu',
+  packages: ['torch==2.5.1', 'torchvision==0.20.1'],
+}
+/** A paper that Docling has not read in this time is read with PDF.js instead. */
+export const DOCLING_PAPER_MS = 5 * 60_000
+
+/**
+ * Installs Docling the first time, with progress. Later calls return at once. Call it once before
+ * reading papers, so the install never counts against one paper's time limit.
+ */
+export async function installDocling(
+  ctx: Pick<DoclingContext, 'dataDir' | 'signal' | 'progress'>,
+  platform: string = process.platform,
+): Promise<void> {
+  const opts = {
+    dataDir: ctx.dataDir,
+    signal: ctx.signal,
+    onProgress: (progress: { message: string }) => ctx.progress?.(progress.message),
+  }
+  if (platform === 'linux') {
+    await installPythonPackages(CPU_TORCH.packages, { ...opts, indexUrl: CPU_TORCH.indexUrl })
+  }
+  await installPythonPackages(DOCLING_PACKAGES, opts)
+}
+
+/**
+ * Run Docling on one PDF and parse what it wrote. Install it first with `installDocling`. A caller
+ * that gets an error, or a paper that takes longer than `DOCLING_PAPER_MS`, should fall back to
+ * PDF.js.
  */
 export async function extractWithDocling(
   pdfPath: string,
@@ -149,15 +183,15 @@ export async function extractWithDocling(
 }
 
 async function defaultRun(pdfPath: string, outDir: string, ctx: DoclingContext): Promise<string> {
-  const opts = {
-    dataDir: ctx.dataDir,
-    signal: ctx.signal,
-    onProgress: (progress: { message: string }) => ctx.progress?.(progress.message),
-  }
-  await installPythonPackages(['docling==2.15.0'], opts)
+  await installDocling(ctx)
   await fsp.mkdir(outDir, { recursive: true })
+  const signal = AbortSignal.any([
+    ...(ctx.signal ? [ctx.signal] : []),
+    AbortSignal.timeout(DOCLING_PAPER_MS),
+  ])
   const result = await runPython(['-m', 'docling', pdfPath, '--to', 'json', '--output', outDir], {
-    ...opts,
+    dataDir: ctx.dataDir,
+    signal,
     cwd: ctx.projectDir,
   })
   if (result.code !== 0) {

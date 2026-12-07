@@ -1,6 +1,6 @@
 /// <reference path="../pdfjs-worker.d.ts" />
 import type { TextItem, TextMarkedContent } from 'pdfjs-dist/types/src/display/api'
-import { flagsForStyles, type TextStyle } from './hidden'
+import { flagsForRuns, type HiddenText, isInvisibleOnly, type StyledRun } from './hidden'
 import type { ExtractedText } from './types'
 
 type Box = [number, number, number, number]
@@ -36,16 +36,35 @@ function parseRgb(arg: unknown): [number, number, number] | undefined {
   return undefined
 }
 
-/** One style per `showText`, in the order the page draws its text. */
-function stylesOf(
+/** The characters a `showText` draws. PDF.js gives glyph objects, with numbers for spacing. */
+function glyphText(arg: unknown): string {
+  if (!Array.isArray(arg)) return ''
+  let text = ''
+  for (const glyph of arg) {
+    if (glyph && typeof glyph === 'object' && 'unicode' in glyph) {
+      const unicode = (glyph as { unicode?: unknown }).unicode
+      if (typeof unicode === 'string') text += unicode
+    }
+  }
+  return text
+}
+
+interface PageDrawing {
+  /** One run per `showText`, in the order the page draws its text. */
+  runs: StyledRun[]
+  /** True when the page paints an image, as a scanned page does. */
+  hasImage: boolean
+}
+
+function drawingOf(
   OPS: Record<string, number>,
   fnArray: number[],
   argsArray: unknown[][],
-): TextStyle[] {
+): PageDrawing {
   let renderMode: number | undefined
   let fillRgb: [number, number, number] | undefined
-  let fontSize = 12
-  const styles: TextStyle[] = []
+  const runs: StyledRun[] = []
+  let hasImage = false
   for (let i = 0; i < fnArray.length; i++) {
     const fn = fnArray[i]
     const args = argsArray[i] ?? []
@@ -54,14 +73,15 @@ function stylesOf(
       const gray = Number(args[0])
       if (Number.isFinite(gray)) fillRgb = [gray, gray, gray]
     } else if (fn === OPS.setTextRenderingMode) renderMode = Number(args[0])
-    else if (fn === OPS.setFont) {
-      const size = Number(args[1])
-      if (size > 0) fontSize = size
-    } else if (fn === OPS.showText || fn === OPS.showSpacedText) {
-      styles.push({ renderMode, fillRgb, fontSize })
+    else if (fn === OPS.showText || fn === OPS.showSpacedText) {
+      // The font size is left out on purpose: see `TextStyle.fontSize`. Each item's drawn size is
+      // checked below instead.
+      runs.push({ style: { renderMode, fillRgb }, text: glyphText(args[0]) })
+    } else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject) {
+      hasImage = true
     }
   }
-  return styles
+  return { runs, hasImage }
 }
 
 function isTextItem(item: TextItem | TextMarkedContent): item is TextItem {
@@ -73,9 +93,22 @@ function pagePassages(
   page: number,
   view: number[],
   items: (TextItem | TextMarkedContent)[],
-  styles: TextStyle[],
+  drawing: PageDrawing,
 ): ExtractedText[] {
-  const flags = flagsForStyles(styles, items.length)
+  const strings = items.map((item) => (isTextItem(item) ? item.str : ''))
+  let flags = flagsForRuns(drawing.runs, strings)
+  // A scanned page with OCR has an image and an invisible text layer over it, and no visible text.
+  // That text is what the reader sees in the image, so it is not hidden. A planted instruction on a
+  // page without an image stays hidden.
+  const textRuns = drawing.runs.filter((run) => run.text.trim() !== '')
+  if (
+    flags &&
+    drawing.hasImage &&
+    textRuns.length > 0 &&
+    textRuns.every((run) => isInvisibleOnly(run.style))
+  ) {
+    flags = null
+  }
   const width = view[2] ?? 612
   const height = view[3] ?? 792
 
@@ -162,12 +195,12 @@ export async function extractPdf(
       opts.signal?.throwIfAborted()
       const page = await doc.getPage(number)
       const [content, ops] = await Promise.all([page.getTextContent(), page.getOperatorList()])
-      const styles = stylesOf(
+      const drawing = drawingOf(
         pdfjs.OPS as unknown as Record<string, number>,
         ops.fnArray,
         ops.argsArray,
       )
-      passages.push(...pagePassages(number, page.view, content.items, styles))
+      passages.push(...pagePassages(number, page.view, content.items, drawing))
       page.cleanup()
     }
     return passages
@@ -176,11 +209,13 @@ export async function extractPdf(
   }
 }
 
-/** The pages that contain any hidden text, for checking text from another extractor. */
-export async function hiddenPages(
+/** The hidden text of a PDF, to check text from another extractor (Docling) against. */
+export async function hiddenText(
   data: Uint8Array,
   opts: { signal?: AbortSignal } = {},
-): Promise<Set<number>> {
+): Promise<HiddenText[]> {
   const passages = await extractPdf(data, opts)
-  return new Set(passages.filter((passage) => passage.hidden).map((passage) => passage.page))
+  return passages
+    .filter((passage) => passage.hidden)
+    .map((passage) => ({ page: passage.page, bbox: passage.bbox, text: passage.text }))
 }

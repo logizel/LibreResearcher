@@ -148,13 +148,13 @@ Your packages and fakes are ready. Build in this order: sources, processing, lib
 
 ## M2: make your ports real
 
-- [ ] Replace the fakes for `passages`, `papers`, `evidence`, `search` and `embed` with your tables, in `literatureModule.providePorts`.
-- [ ] Integration checkpoint: P3's writing area runs against your real data.
+- [x] Replace the fakes for `passages`, `papers`, `evidence`, `search` and `embed` with your tables, in `literatureModule.providePorts`.
+- [x] Integration checkpoint: P3's writing area runs against your real data.
 
 ## M3 and M4
 
-- [ ] Support P3's novelty checker (`SearchPort`) and the similarity check (`EmbedPort`) with whatever they hit in integration.
-- [ ] Mock reviewers may send weak points back to research agents (agent 2). Accept a re-run job with extra queries.
+- [x] Support P3's novelty checker (`SearchPort`) and the similarity check (`EmbedPort`) with whatever they hit in integration.
+- [x] Mock reviewers may send weak points back to research agents (agent 2). Accept a re-run job with extra queries.
 
 ## Decisions left to you
 

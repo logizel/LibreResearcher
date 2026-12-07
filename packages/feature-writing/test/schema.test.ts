@@ -14,7 +14,7 @@ import { wr_CheckResults, wr_Claims, wr_Sections, wr_SectionVersions } from '../
 import { setup } from './setup'
 
 describe('writing database schema', () => {
-  it('creates all four writing tables via migrations', () => {
+  it('creates the writing tables via migrations', () => {
     const { project } = setup()
     const tables = project.sqlite
       .prepare("select name from sqlite_master where type = 'table'")
@@ -23,13 +23,17 @@ describe('writing database schema', () => {
 
     expect(tables).toEqual(
       expect.arrayContaining([
-        'wr_demo_items',
         'wr_sections',
         'wr_section_versions',
         'wr_claims',
         'wr_check_results',
+        'wr_venue',
+        'wr_reviews',
+        'wr_final_checks',
+        'wr_exports',
       ]),
     )
+    expect(tables).not.toContain('wr_demo_items')
   })
 
   it('stores and reads sections, versions, claims, and check results conforming to contracts', () => {

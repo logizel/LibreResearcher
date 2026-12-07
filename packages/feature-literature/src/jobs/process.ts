@@ -1,15 +1,21 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { type JobHandler, type PaperId, PaperIdSchema } from '@libre/contracts'
+import { type JobHandler, type PaperId, PaperIdSchema, type ProgressData } from '@libre/contracts'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { getStoredPaper, listPapersToProcess, type StoredPaper } from '../db/papers'
 import { replacePassages } from '../db/passages'
 import { lit_Papers } from '../db/schema'
-import { type DoclingContext, extractWithDocling } from '../processing/docling'
-import { type DownloadContext, type DownloadResult, downloadPdf } from '../processing/download'
+import { type DoclingContext, extractWithDocling, installDocling } from '../processing/docling'
+import {
+  type DownloadContext,
+  type DownloadResult,
+  downloadPdf,
+  safeReason,
+} from '../processing/download'
 import { createTransformersEmbedder, type Embedder } from '../processing/embed'
-import { extractPdf, hiddenPages } from '../processing/pdfjs'
+import { coversHiddenText, type HiddenText } from '../processing/hidden'
+import { extractPdf, hiddenText } from '../processing/pdfjs'
 import type { ExtractedText } from '../processing/types'
 
 export const ProcessInputSchema = z.object({
@@ -20,9 +26,11 @@ export type ProcessInput = z.infer<typeof ProcessInputSchema>
 
 export interface ProcessDeps {
   download?(ctx: DownloadContext, paper: StoredPaper): Promise<DownloadResult>
+  /** Installs Docling before the first paper. Tests replace it so they never install Python. */
+  installDocling?(ctx: Pick<DoclingContext, 'dataDir' | 'signal' | 'progress'>): Promise<void>
   extractDocling?(pdfPath: string, ctx: DoclingContext): Promise<ExtractedText[]>
   extractPdfjs?(data: Uint8Array, opts: { signal?: AbortSignal }): Promise<ExtractedText[]>
-  hiddenPages?(data: Uint8Array, opts: { signal?: AbortSignal }): Promise<Set<number>>
+  hiddenText?(data: Uint8Array, opts: { signal?: AbortSignal }): Promise<HiddenText[]>
   embedder?: Embedder
 }
 
@@ -30,10 +38,13 @@ interface ProcessCheckpoint {
   done: string[]
 }
 
-function markFailed(ctx: { db: DownloadContext['db'] }, paperId: PaperId): void {
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+
+/** Marks a paper failed and keeps why, so the paper list can say it (M2 finding 3). */
+function markFailed(ctx: { db: DownloadContext['db'] }, paperId: PaperId, reason: string): void {
   ctx.db
     .update(lit_Papers)
-    .set({ pdfStatus: 'failed', updatedAt: Date.now() })
+    .set({ pdfStatus: 'failed', pdfError: safeReason(reason), updatedAt: Date.now() })
     .where(eq(lit_Papers.id, paperId))
     .run()
 }
@@ -47,7 +58,9 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
   return {
     type: 'literature.process',
     input: ProcessInputSchema,
-    limits: { maxSteps: 500, maxMs: 60 * 60_000 },
+    // Two hours: the first run on a computer also installs Docling (M2 finding 9). Each paper has
+    // its own Docling limit, so one slow paper cannot use it up.
+    limits: { maxSteps: 500, maxMs: 2 * 60 * 60_000 },
 
     async run(ctx, input) {
       const checkpoint = ctx.getCheckpoint<ProcessCheckpoint>() ?? { done: [] }
@@ -59,11 +72,49 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
         : listPapersToProcess(ctx.db, input.limit ?? 10)
 
       const stats = { papers: 0, passages: 0, failed: 0 }
+      const failures: { paperId: PaperId; reason: string }[] = []
+      const fail = (paperId: PaperId, reason: string) => {
+        stats.failed++
+        failures.push({ paperId, reason: safeReason(reason) })
+        markFailed(ctx, paperId, reason)
+      }
 
+      // Docling installs once, before the first paper, so the install is not part of any paper's
+      // own time limit. A failed install leaves every paper to PDF.js.
+      let doclingReady = true
+      if (papers.some((paper) => !done.has(paper.id))) {
+        try {
+          // A test that brings its own Docling needs no install.
+          const install =
+            deps.installDocling ?? (deps.extractDocling ? async () => {} : installDocling)
+          await install({
+            dataDir: ctx.dataDir,
+            signal: ctx.signal,
+            progress: (message) => ctx.progress(message),
+          })
+        } catch (e) {
+          ctx.signal.throwIfAborted()
+          doclingReady = false
+          ctx.audit({
+            actor: 'system',
+            action: 'process.docling_unavailable',
+            model: null,
+            promptHash: null,
+            detail: { reason: safeReason(messageOf(e)) },
+          })
+        }
+      }
+
+      let index = 0
       for (const paper of papers) {
+        index++
         if (done.has(paper.id)) continue
         ctx.signal.throwIfAborted()
-        ctx.progress(`Processing ${paper.title}`)
+        ctx.progress(`Processing ${paper.title}`, {
+          paper: { id: paper.id, title: paper.title },
+          done: index - 1,
+          total: papers.length,
+        } satisfies ProgressData)
 
         const download = deps.download ?? downloadPdf
         const result = await download(
@@ -78,8 +129,7 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
           paper,
         )
         if (!result.path) {
-          stats.failed++
-          markFailed(ctx, paper.id)
+          fail(paper.id, result.reason ?? 'No free PDF was found')
           done.add(paper.id)
           ctx.checkpoint({ done: [...done] })
           continue
@@ -87,7 +137,7 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
 
         try {
           const bytes = await fsp.readFile(path.join(ctx.projectDir, result.path))
-          let extracted = await readWithDocling(deps, result.path, ctx, bytes)
+          let extracted = doclingReady ? await readWithDocling(deps, result.path, ctx, bytes) : null
           if (!extracted) {
             const extract = deps.extractPdfjs ?? extractPdf
             extracted = await extract(bytes, { signal: ctx.signal })
@@ -100,14 +150,14 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
           )
           ctx.db
             .update(lit_Papers)
-            .set({ pdfStatus: 'ok', updatedAt: Date.now() })
+            .set({ pdfStatus: 'ok', pdfError: null, updatedAt: Date.now() })
             .where(eq(lit_Papers.id, paper.id))
             .run()
           stats.papers++
           stats.passages += passages.length
-        } catch {
-          stats.failed++
-          markFailed(ctx, paper.id)
+        } catch (e) {
+          ctx.signal.throwIfAborted()
+          fail(paper.id, messageOf(e))
         }
 
         done.add(paper.id)
@@ -121,7 +171,8 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
         action: 'process.done',
         model: null,
         promptHash: null,
-        detail: stats,
+        // Only the reasons of this run, which are short and hold no address.
+        detail: { ...stats, failures: failures.slice(0, 50) },
       })
       return stats
     },
@@ -129,8 +180,9 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
 }
 
 /**
- * Docling's text, with pages that hold hidden text marked. Returns null when Docling or the hidden
- * check fails, so the caller falls back to PDF.js.
+ * Docling's text, with each passage that holds hidden text marked. Only those passages are hidden,
+ * not their whole page (M2 finding 8). Returns null when Docling or the hidden check fails, or
+ * Docling takes too long, so the caller falls back to PDF.js.
  */
 async function readWithDocling(
   deps: ProcessDeps,
@@ -151,11 +203,12 @@ async function readWithDocling(
       signal: ctx.signal,
       progress: (message) => ctx.progress(message),
     })
-    const pages = await (deps.hiddenPages ?? hiddenPages)(bytes, { signal: ctx.signal })
+    const hidden = await (deps.hiddenText ?? hiddenText)(bytes, { signal: ctx.signal })
     return extracted.map((passage) =>
-      pages.has(passage.page) ? { ...passage, hidden: true } : passage,
+      coversHiddenText(passage, hidden) ? { ...passage, hidden: true } : passage,
     )
   } catch {
+    ctx.signal.throwIfAborted()
     return null
   }
 }

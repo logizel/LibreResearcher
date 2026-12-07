@@ -38,7 +38,9 @@ describe('searchSources', () => {
     expect(result.papers[0].sources.sort()).toEqual(['crossref', 'openalex'])
     expect(project.sqlite.prepare('select count(*) c from lit_papers').get()).toEqual({ c: 1 })
     expect(result.searchLog.map((l) => l.source).sort()).toEqual(['crossref', 'openalex'])
-    expect(progress).toHaveBeenCalledWith(expect.stringContaining('openalex'))
+    expect(progress).toHaveBeenCalledWith(expect.stringContaining('openalex'), {
+      source: 'openalex',
+    })
   })
 
   it('keeps going when one source fails and logs it with zero results', async () => {

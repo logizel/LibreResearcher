@@ -28,15 +28,35 @@ extraResources:
 # Native files cannot be loaded from inside app.asar.
 asarUnpack:
   - '**/node_modules/{better-sqlite3,sqlite-vec*,onnxruntime-node,sharp,@img}/**'
-# The page comes from app://, so pages from file:// need no extra rights.
+# Electron's build-time switches. The packaged app never needs these, so they are off: the
+# background worker is a utilityProcess (not ELECTRON_RUN_AS_NODE), electron-updater runs inside
+# the main process, and nobody may attach a debugger or inject code through NODE_OPTIONS.
 electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: true
+  # The app loads only from app.asar, and on macOS and Windows Electron checks that app.asar is
+  # the one electron-builder packed.
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+  # The page comes from app://, so pages from file:// need no extra rights.
   grantFileProtocolExtraPrivileges: false
 # The root postinstall already builds native modules for Electron.
 npmRebuild: false
 win:
   target: nsis
+  # No spaces: GitHub turns them into dots, and latest.yml must name the uploaded file exactly.
+  artifactName: LibreResearcher-Setup-${version}.${ext}
+# Signing runs only when the release workflow has the certificate (see release.yml). The hardened
+# runtime and these entitlements are what notarization asks for; the JIT entries are for V8.
 mac:
   target: dmg
+  # One dmg per chip: the release builds arm64 on an Apple-silicon runner and x64 on an Intel one.
+  artifactName: LibreResearcher-${version}-mac-${arch}.${ext}
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
 linux:
   category: Education
   # The deb needs a maintainer. A role, not a person: no personal name or email in the package.

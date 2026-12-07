@@ -53,6 +53,7 @@ export { wirePorts } from './ports'
 export {
   createPythonSetup,
   ensurePython,
+  type InstallPackagesOptions,
   installPythonPackages,
   PYTHON_VERSION,
   type PythonProgress,
@@ -64,8 +65,9 @@ export {
   runPython,
   UV_VERSION,
 } from './python'
+export { type DownloadOptions, downloadVerified } from './python/download'
 export { type LockOptions, withLock } from './python/lock'
-export { baseEnv } from './python/process'
+export { baseEnv, type RunOptions, runProgram } from './python/process'
 export {
   createQueryRunner,
   type DataEvent,

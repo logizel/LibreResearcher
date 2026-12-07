@@ -1,42 +1,20 @@
 import {
-  type ClaimId,
   ClaimIdSchema,
-  GapIdSchema,
   newId,
+  type Passage,
   type PassageId,
-  PassageIdSchema,
   type QueryHandler,
   type RunId,
-  RunIdSchema,
   SectionIdSchema,
 } from '@libre/contracts'
 import { asc, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { wr_CheckResults, wr_Claims, wr_Sections, wr_SectionVersions } from '../db/schema'
+import { type SaveSectionInput, SaveSectionInputSchema, writeSection } from '../db/sections'
+
+export { SaveClaimInputSchema, type SaveSectionInput, SaveSectionInputSchema } from '../db/sections'
 
 const MISSING_PASSAGE_ID = 'pas_00000000-0000-4000-8000-999999999999' as PassageId
-
-export const SaveClaimInputSchema = z.object({
-  id: ClaimIdSchema.optional(),
-  text: z.string().trim().min(1),
-  passageIds: z.array(PassageIdSchema),
-  runIds: z.array(RunIdSchema),
-})
-
-export const SaveSectionInputSchema = z.object({
-  sectionId: SectionIdSchema.optional(),
-  title: z.string().trim().min(1),
-  order: z.number().int().optional(),
-  gapId: GapIdSchema.nullable().optional(),
-  doc: z.unknown(),
-  claims: z.array(SaveClaimInputSchema),
-})
-
-export type SaveSectionInput = z.infer<typeof SaveSectionInputSchema>
-
-function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
-  return a.length === b.length && a.every((value, i) => value === b[i])
-}
 
 const listSections: QueryHandler<undefined> = {
   input: z.undefined(),
@@ -117,129 +95,7 @@ const getSection: QueryHandler<{ sectionId: z.infer<typeof SectionIdSchema> }> =
 const saveSection: QueryHandler<SaveSectionInput> = {
   input: SaveSectionInputSchema,
   run(ctx, input) {
-    const now = Date.now()
-    const providedIds = input.claims.flatMap((c) => (c.id ? [c.id] : []))
-    if (new Set(providedIds).size !== providedIds.length) {
-      throw new Error('Duplicate claim IDs are not allowed in a single section save')
-    }
-
-    const saved = ctx.db.transaction((tx) => {
-      let sectionId = input.sectionId
-      if (sectionId) {
-        const existingSection = tx
-          .select()
-          .from(wr_Sections)
-          .where(eq(wr_Sections.id, sectionId))
-          .get()
-        if (!existingSection) {
-          throw new Error(`Section "${sectionId}" not found`)
-        }
-        tx.update(wr_Sections)
-          .set({
-            title: input.title,
-            ...(input.order !== undefined ? { order: input.order } : {}),
-            ...(input.gapId !== undefined ? { gapId: input.gapId } : {}),
-            updatedAt: now,
-          })
-          .where(eq(wr_Sections.id, sectionId))
-          .run()
-      } else {
-        sectionId = SectionIdSchema.parse(newId('sec'))
-        const maxOrderRow = tx
-          .select({ maxOrder: sql<number | null>`max(${wr_Sections.order})` })
-          .from(wr_Sections)
-          .get()
-        const nextOrder = input.order ?? (maxOrderRow?.maxOrder ?? 0) + 1
-        tx.insert(wr_Sections)
-          .values({
-            id: sectionId,
-            title: input.title,
-            order: nextOrder,
-            gapId: input.gapId ?? null,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .run()
-      }
-
-      const maxVersionRow = tx
-        .select({ maxVersion: sql<number | null>`max(${wr_SectionVersions.version})` })
-        .from(wr_SectionVersions)
-        .where(eq(wr_SectionVersions.sectionId, sectionId))
-        .get()
-      const version = (maxVersionRow?.maxVersion ?? 0) + 1
-
-      tx.insert(wr_SectionVersions)
-        .values({
-          id: `${sectionId}:v${version}`,
-          sectionId,
-          version,
-          doc: input.doc,
-          createdAt: now,
-        })
-        .run()
-
-      const existingClaims = tx
-        .select()
-        .from(wr_Claims)
-        .where(eq(wr_Claims.sectionId, sectionId))
-        .all()
-      const existingById = new Map(existingClaims.map((c) => [c.id, c]))
-      const incomingIds = new Set<ClaimId>()
-      const savedClaimIds: ClaimId[] = []
-
-      for (const item of input.claims) {
-        const claimId = item.id ?? ClaimIdSchema.parse(newId('clm'))
-        incomingIds.add(claimId)
-        savedClaimIds.push(claimId)
-        const existing = existingById.get(claimId)
-
-        if (!existing) {
-          tx.insert(wr_Claims)
-            .values({
-              id: claimId,
-              sectionId,
-              text: item.text,
-              passageIds: item.passageIds,
-              runIds: item.runIds,
-              status: 'unchecked',
-              createdAt: now,
-              updatedAt: now,
-            })
-            .run()
-          continue
-        }
-
-        const changed =
-          existing.text !== item.text ||
-          !arraysEqual(existing.passageIds, item.passageIds) ||
-          !arraysEqual(existing.runIds, item.runIds)
-
-        if (changed) {
-          tx.update(wr_Claims)
-            .set({
-              text: item.text,
-              passageIds: item.passageIds,
-              runIds: item.runIds,
-              status: 'unchecked',
-              updatedAt: now,
-            })
-            .where(eq(wr_Claims.id, claimId))
-            .run()
-          // Remove stale check results for edited claims until re-verified.
-          tx.delete(wr_CheckResults).where(eq(wr_CheckResults.claimId, claimId)).run()
-        }
-      }
-
-      for (const existing of existingClaims) {
-        if (!incomingIds.has(existing.id)) {
-          tx.delete(wr_Claims).where(eq(wr_Claims.id, existing.id)).run()
-        }
-      }
-
-      return { sectionId, version, claimIds: savedClaimIds }
-    })
-
+    const saved = writeSection(ctx.db, input)
     ctx.dataChanged('sections')
     ctx.dataChanged('claims')
     ctx.dataChanged('checks')
@@ -259,13 +115,15 @@ const seedDemoSection: QueryHandler<undefined> = {
       return { sectionId: existing.id, seeded: false }
     }
 
-    const [hits, runs] = await Promise.all([
-      ctx.ports.passages.searchPassages({ text: ' ', limit: 10 }),
+    // A blank search finds nothing on the real port (M2 finding 2), so list passages instead.
+    const [passages, runs] = await Promise.all([
+      ctx.ports.passages.listPassages
+        ? ctx.ports.passages.listPassages({ limit: 50 })
+        : Promise.resolve([] as Passage[]),
       ctx.ports.runs.listRuns(),
     ])
     if (ctx.signal.aborted) throw ctx.signal.reason
 
-    const passages = hits.map((h) => h.passage)
     const bleuPassage = passages.find((p) => p.text.includes('28.4')) ?? passages[0]
     const firstRun = runs[0]
 
@@ -386,19 +244,48 @@ const seedDemoSection: QueryHandler<undefined> = {
   },
 }
 
+/**
+ * The papers, runs and every passage a claim cites, loaded by id. A blank search finds nothing on
+ * the real port, so claims never linked to the PDF with real data (M2 finding 2).
+ */
 const listClaimEvidence: QueryHandler<undefined> = {
   input: z.undefined(),
   async run(ctx) {
-    const [papers, passageHits, runs] = await Promise.all([
+    const cited = new Set<PassageId>()
+    for (const row of ctx.db.select({ passageIds: wr_Claims.passageIds }).from(wr_Claims).all()) {
+      for (const id of row.passageIds) cited.add(id)
+    }
+    const [papers, runs] = await Promise.all([
       ctx.ports.papers.listPapers(),
-      ctx.ports.passages.searchPassages({ text: ' ', limit: 50 }),
       ctx.ports.runs.listRuns(),
     ])
-    return {
-      papers,
-      passages: passageHits.map((h) => h.passage),
-      runs,
+    const passages: Passage[] = []
+    for (const id of cited) {
+      if (ctx.signal.aborted) throw ctx.signal.reason
+      const passage = await ctx.ports.passages.getPassage(id)
+      if (passage) passages.push(passage)
     }
+    return { papers, passages, runs }
+  },
+}
+
+/** The passage picker: the passages that best match what the researcher typed. */
+const searchPassages: QueryHandler<{ text: string }> = {
+  input: z.object({ text: z.string().max(2000) }),
+  async run(ctx, { text }) {
+    if (!text.trim()) return []
+    const hits = await ctx.ports.passages.searchPassages({ text, limit: 15 })
+    const papers = new Map<string, string>()
+    const out = []
+    for (const hit of hits) {
+      let title = papers.get(hit.passage.paperId)
+      if (title === undefined) {
+        title = (await ctx.ports.papers.getPaper(hit.passage.paperId))?.title ?? 'Unknown paper'
+        papers.set(hit.passage.paperId, title)
+      }
+      out.push({ passage: hit.passage, title })
+    }
+    return out
   },
 }
 
@@ -408,4 +295,5 @@ export const writingQueries = {
   'sections.save': saveSection,
   'sections.seedDemo': seedDemoSection,
   'claims.evidence': listClaimEvidence,
+  'passages.search': searchPassages,
 }

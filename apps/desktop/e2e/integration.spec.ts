@@ -99,9 +99,8 @@ test('literature data reaches the other areas through the real ports', async () 
   expect(pageErrors).toEqual([])
 })
 
-// Fails today: the writing area finds passages with searchPassages({ text: ' ' }), which the fakes
-// answer and the real port does not. See docs/plan/m2-checkpoint.md. Remove `fixme` once fixed.
-test.fixme('a claim in writing links to its passage in the PDF viewer', async () => {
+// The writing area loads the passages its claims cite by id, through the real passages port.
+test('a claim in writing links to its passage in the PDF viewer', async () => {
   const { feature } = invoker(page)
   const { visible } = await seedLiterature()
   const claimId = `clm_${randomUUID()}`

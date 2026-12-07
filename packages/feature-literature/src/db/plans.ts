@@ -1,4 +1,4 @@
-import type { PlannerInput, PlannerOutput } from '@libre/contracts'
+import type { PlannerInput, PlannerOutput, ResearchBrief } from '@libre/contracts'
 import { desc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { lit_Plans } from './schema'
@@ -43,6 +43,17 @@ export function savePlan(db: BetterSQLite3Database, plan: SavePlanInput): void {
       },
     })
     .run()
+}
+
+/** The research brief of the newest approved plan, or null before any plan is approved. */
+export function latestApprovedBrief(db: BetterSQLite3Database): ResearchBrief | null {
+  const row = db
+    .select({ brief: lit_Plans.brief })
+    .from(lit_Plans)
+    .where(eq(lit_Plans.approved, true))
+    .orderBy(desc(lit_Plans.updatedAt))
+    .get()
+  return row?.brief ?? null
 }
 
 /** The years of the newest approved plan, or null before any plan is approved. */

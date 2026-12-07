@@ -3,6 +3,7 @@ import { Button } from '@libre/ui'
 import { EditorContent, type JSONContent, useEditor, useEditorState } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
 import { useEffect, useMemo, useRef } from 'react'
+import { ClaimInserter } from './ClaimInserter'
 import { AiHighlight, ClaimBlock, ClaimEditorContext, countAiHighlightsInDoc } from './extensions'
 
 export interface WritingEditorProps {
@@ -183,6 +184,18 @@ export function WritingEditor({
           >
             Accept AI text{aiHighlightCount > 0 ? ` (${aiHighlightCount})` : ''}
           </Button>
+          <span className="wr-toolbar__sep" aria-hidden="true" />
+          <ClaimInserter
+            runs={runs}
+            disabled={!editable || !editor}
+            onInsert={(claim) =>
+              editor
+                ?.chain()
+                .focus()
+                .insertContent({ type: 'claimBlock', attrs: { ...claim, status: 'unchecked' } })
+                .run()
+            }
+          />
         </div>
         <div className="wr-editor-surface">
           <EditorContent editor={editor} />

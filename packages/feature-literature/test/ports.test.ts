@@ -77,6 +77,28 @@ describe('literature ports', () => {
     expect(vectors).toHaveLength(1)
     expect(vectors?.[0]).toBeInstanceOf(Float32Array)
     expect(vectors?.[0]).toHaveLength(384)
+    expect((await ports.passages?.listPassages?.({}))?.map((p) => p.id)).toEqual([saved[0].id])
+    expect(await ports.passages?.listPassages?.({ paperIds: [] })).toEqual([])
+  })
+
+  it('serves the approved brief and the search log', async () => {
+    const { project, context } = setup()
+    const ports = createPorts(context)
+    expect(await ports.papers?.getBrief?.()).toBeNull()
+    project.sqlite
+      .prepare(
+        "insert into lit_plans (job_id, topic, venue, year_from, year_to, brief, sub_questions, queries, approved, created_at, updated_at) values ('j', 't', 'v', 2020, 2024, ?, '[]', '[]', 1, 1, 1)",
+      )
+      .run(JSON.stringify({ summary: 'S', inclusionCriteria: [], exclusionCriteria: [] }))
+    project.sqlite
+      .prepare(
+        "insert into lit_search_log (id, source, query, result_count, ts) values ('s', 'arxiv', 'graphs', 3, 5)",
+      )
+      .run()
+    expect(await ports.papers?.getBrief?.()).toMatchObject({ summary: 'S' })
+    expect(await ports.papers?.listSearchLog?.()).toEqual([
+      { source: 'arxiv', query: 'graphs', subQuestionId: undefined, resultCount: 3, ts: 5 },
+    ])
   })
 
   it('serves only confirmed evidence cells through the port', async () => {

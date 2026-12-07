@@ -1,4 +1,7 @@
+import { createRequire } from 'node:module'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { localModelThread } from '@libre/core'
 
 export interface EmbedOptions {
   signal?: AbortSignal
@@ -31,15 +34,24 @@ export interface EmbedderOptions {
 }
 
 const DEFAULT_MODEL = 'Xenova/all-MiniLM-L6-v2'
+
+/** Where `@huggingface/transformers` is, as the thread needs it: this package depends on it. */
+export function transformersUrl(): string {
+  return pathToFileURL(createRequire(import.meta.url).resolve('@huggingface/transformers')).href
+}
 const BATCH = 16
 const cache = new Map<string, Promise<EmbedPipeline>>()
 
+/**
+ * The model runs in a thread of its own (`localModelThread` from core), so a whole library's
+ * embeddings do not hold up every screen and job (M2 finding 5).
+ */
 async function defaultLoad(dataDir: string, model: string): Promise<EmbedPipeline> {
-  const { env, pipeline } = await import('@huggingface/transformers')
-  env.cacheDir = path.join(dataDir, 'models')
-  env.allowLocalModels = false
-  const extract = await pipeline('feature-extraction', model, { dtype: 'q8' })
-  return async (texts, opts) => (await extract(texts, opts)) as unknown as EmbedTensor
+  const thread = localModelThread({
+    transformersUrl: transformersUrl(),
+    cacheDir: path.join(dataDir, 'models'),
+  })
+  return async (texts, opts) => thread.embed(model, texts, { ...opts, dtype: 'q8' })
 }
 
 function pipelineFor(opts: EmbedderOptions): Promise<EmbedPipeline> {

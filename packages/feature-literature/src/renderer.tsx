@@ -1,5 +1,6 @@
 import type { FeatureUI } from '@libre/contracts'
 import { lazy } from 'react'
+import { Chat } from './screens/Chat'
 import { Evidence } from './screens/Evidence'
 import { Home } from './screens/Home'
 import { Papers } from './screens/Papers'
@@ -13,12 +14,16 @@ const PaperViewer = lazy(() => import('./screens/PaperViewer'))
 // enforces this).
 export const literatureUI: FeatureUI = {
   id: 'literature',
-  nav: [{ label: 'Literature', path: '/literature' }],
+  nav: [
+    { label: 'Literature', path: '/literature' },
+    { label: 'Ask the library', path: '/literature/chat' },
+  ],
   routes: [
     { path: '/literature', Component: Home },
     { path: '/literature/papers', Component: Papers },
     { path: '/literature/screening', Component: Screening },
     { path: '/literature/evidence', Component: Evidence },
+    { path: '/literature/chat', Component: Chat },
     { path: '/literature/paper/:id', Component: PaperViewer },
   ],
 }

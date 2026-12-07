@@ -1,0 +1,1 @@
+ALTER TABLE `lit_papers` ADD `pdf_error` text;

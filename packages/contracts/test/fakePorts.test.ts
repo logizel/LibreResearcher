@@ -27,12 +27,24 @@ describe('createFakePorts', () => {
     const { passages } = createFakePorts()
     const all = await passages.searchPassages({ text: 'TRANSFORMER' })
     expect(all.map((h) => h.score)).toEqual([...all.map((h) => h.score)].sort((a, b) => b - a))
-    expect(await passages.searchPassages({ text: 'transformer', limit: 1 })).toHaveLength(1)
+    // Like the real port: limit is kept to 8..15, and blank text finds nothing.
+    const few = await passages.searchPassages({ text: 'transformer', limit: 1 })
+    expect(few.length).toBe(Math.min(8, all.length))
+    expect(await passages.searchPassages({ text: '  ' })).toEqual([])
     const target = fixtures.papers[0].id
     const scoped = await passages.searchPassages({ text: 'transformer', paperIds: [target] })
     expect(scoped.length).toBeGreaterThan(0)
     expect(scoped.every((h) => h.passage.paperId === target)).toBe(true)
     expect(await passages.searchPassages({ text: 'zzz-no-match' })).toEqual([])
+  })
+
+  it('listPassages gives visible passages without a question', async () => {
+    const { passages } = createFakePorts()
+    const listed = (await passages.listPassages?.({})) ?? []
+    expect(listed.length).toBe(fixtures.passages.filter((p) => !p.hiddenTextFlag).length)
+    const target = fixtures.papers[0].id
+    const scoped = (await passages.listPassages?.({ paperIds: [target] })) ?? []
+    expect(scoped.every((p) => p.paperId === target)).toBe(true)
   })
 
   it('getPassage / getPaper / getRun return fixtures or null', async () => {

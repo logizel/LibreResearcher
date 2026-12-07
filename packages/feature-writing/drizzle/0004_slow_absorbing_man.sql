@@ -1,0 +1,1 @@
+DROP TABLE `wr_demo_items`;
