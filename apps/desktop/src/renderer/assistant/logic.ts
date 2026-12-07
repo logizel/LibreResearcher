@@ -368,8 +368,28 @@ export const APPROVAL_TITLES: Record<Approval['kind'], string> = {
   generic: 'the reviewers’ points',
 }
 
+/**
+ * Whether a screening approval only confirms evidence cells. The evidence extraction asks with the
+ * screening's kind, with no include or exclude decisions and at least one cell.
+ */
+export function isEvidenceApproval(a: Pick<Approval, 'kind' | 'payload'>): boolean {
+  if (a.kind !== 'screened_papers') return false
+  const p = a.payload as { decisions?: unknown; evidence?: unknown } | null
+  return (
+    Array.isArray(p?.decisions) &&
+    p.decisions.length === 0 &&
+    Array.isArray(p?.evidence) &&
+    p.evidence.length > 0
+  )
+}
+
+/** What an approval is about, in words, such as "the search plan". */
+export function approvalTitle(a: Pick<Approval, 'kind' | 'payload'>): string {
+  return isEvidenceApproval(a) ? 'the evidence table' : APPROVAL_TITLES[a.kind]
+}
+
 export function answeredText(a: Approval): string {
-  const what = APPROVAL_TITLES[a.kind]
+  const what = approvalTitle(a)
   if (a.status === 'approved') return `You approved ${what}`
   if (a.status === 'edited') return `You changed and approved ${what}`
   return `You rejected ${what}`
@@ -388,7 +408,7 @@ export function nextStep(s: ProjectState, jobs: Job[], pending: Approval[]): Nex
   if (pending.length > 0) {
     return {
       title: 'An agent is waiting for you',
-      detail: `Answer ${APPROVAL_TITLES[pending[0]?.kind ?? 'generic']} above. The agent continues as soon as you do.`,
+      detail: `Answer ${pending[0] ? approvalTitle(pending[0]) : APPROVAL_TITLES.generic} above. The agent continues as soon as you do.`,
     }
   }
   // Helper jobs count too: an extraction started by the approved screening runs on its own.

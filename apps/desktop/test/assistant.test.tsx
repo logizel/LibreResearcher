@@ -13,6 +13,8 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Assistant } from '../src/renderer/assistant/Assistant'
 import {
+  answeredText,
+  approvalTitle,
   buildThread,
   COMMANDS,
   nameFromTopic,
@@ -148,6 +150,35 @@ describe('buildThread', () => {
     ])
     const first = items[1]
     expect(first?.kind === 'job' && first.children.map((c) => c.id)).toEqual([child.id])
+  })
+})
+
+describe('approvalTitle', () => {
+  const cell = { paperId: 'pap_1', column: 'method', value: 'GNN', passageId: 'pas_1' }
+  it('calls a screening approval with only evidence cells the evidence table', () => {
+    const evidence = approval({
+      kind: 'screened_papers',
+      payload: { decisions: [], evidence: [cell] },
+    })
+    expect(approvalTitle(evidence)).toBe('the evidence table')
+    expect(answeredText({ ...evidence, status: 'approved' })).toBe(
+      'You approved the evidence table',
+    )
+    const screening = approval({
+      kind: 'screened_papers',
+      payload: { decisions: [{ paperId: 'pap_1', decision: 'include' }], evidence: [cell] },
+    })
+    expect(approvalTitle(screening)).toBe('the screening')
+    expect(approvalTitle(approval({ kind: 'screened_papers', payload: null }))).toBe(
+      'the screening',
+    )
+    expect(
+      approvalTitle(
+        approval({ kind: 'screened_papers', payload: { decisions: [], evidence: [] } }),
+      ),
+    ).toBe('the screening')
+    expect(approvalTitle(approval({ kind: 'plan' }))).toBe('the search plan')
+    expect(nextStep(base, [], [evidence])?.detail).toMatch(/^Answer the evidence table above/)
   })
 })
 
@@ -325,6 +356,55 @@ describe('Assistant screen', () => {
         module: 'literature',
         type: 'literature.extract',
         input: {},
+      }),
+    )
+  })
+
+  it('shows an evidence approval with its own words and a link to the evidence table', async () => {
+    const calls = fakeMain({ 'approvals:respond': () => undefined })
+    const open = vi.fn()
+    const cell = (paperId: string, column: string) => ({
+      paperId,
+      column,
+      value: 'x',
+      passageId: 'pas_1',
+      confirmed: false,
+    })
+    const evidence = approval({
+      key: 'evidence',
+      kind: 'screened_papers',
+      payload: {
+        decisions: [],
+        evidence: [cell('pap_1', 'method'), cell('pap_1', 'result'), cell('pap_2', 'method')],
+      },
+    })
+    render(
+      <MemoryRouter>
+        <Assistant
+          workspace={{
+            ...emptyWorkspace,
+            project,
+            jobs: [job({ type: 'literature.extract', status: 'waiting_approval' })],
+            approvals: [evidence],
+          }}
+          setup={{ model: true, project: true }}
+          onChanged={vi.fn(async () => {})}
+          open={open}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(
+      screen.getByRole('listitem', { name: 'Waiting for you: the evidence table' }),
+    ).toBeTruthy()
+    expect(screen.getByText(/took 3 cells from 2 papers, each citing a passage/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Review the evidence table' }))
+    expect(open).toHaveBeenCalledWith('/literature/evidence')
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() =>
+      expect(calls.find(([c]) => c === 'approvals:respond')?.[1]).toEqual({
+        id: evidence.id,
+        decision: 'approved',
       }),
     )
   })
