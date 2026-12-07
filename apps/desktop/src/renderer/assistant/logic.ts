@@ -67,6 +67,15 @@ export const COMMANDS: AssistantCommand[] = [
     },
   },
   {
+    id: 'extract',
+    label: 'Extract evidence',
+    description: 'Read the included papers and fill the evidence table',
+    action: {
+      kind: 'job',
+      build: () => ({ module: 'literature', type: 'literature.extract', input: {} }),
+    },
+  },
+  {
     id: 'gaps',
     label: 'Find gaps',
     description: 'Open problems in the evidence, then a debate',
@@ -255,6 +264,7 @@ const JOB_TITLES: Record<string, string> = {
   'literature.research': 'Searching scholarly sources',
   'literature.screen': 'Screening the papers',
   'literature.process': 'Reading a PDF',
+  'literature.extract': 'Extracting the evidence',
   'literature.importPapers': 'Importing papers',
   'ideas.findGaps': 'Looking for research gaps',
   'ideas.debate': 'Debating the ideas',
@@ -381,7 +391,8 @@ export function nextStep(s: ProjectState, jobs: Job[], pending: Approval[]): Nex
       detail: `Answer ${APPROVAL_TITLES[pending[0]?.kind ?? 'generic']} above. The agent continues as soon as you do.`,
     }
   }
-  const running = jobs.filter((j) => LIVE.includes(j.status) && !j.parentJobId)
+  // Helper jobs count too: an extraction started by the approved screening runs on its own.
+  const running = jobs.filter((j) => LIVE.includes(j.status))
   if (running.length > 0) {
     return {
       title: 'The agents are working',
@@ -414,10 +425,10 @@ export function nextStep(s: ProjectState, jobs: Job[], pending: Approval[]): Nex
   }
   if (s.included !== null && s.included > 0 && s.evidence === 0) {
     return {
-      title: 'Confirm the evidence table',
+      title: 'Extract the evidence',
       detail:
-        'Check the method, dataset, metric and result taken from each included paper. Gaps are found only in confirmed cells.',
-      action: { label: 'Open the evidence table', run: { open: '/literature/evidence' } },
+        'The agent reads the PDFs of the included papers and takes the method, dataset, metric and result from each, citing a passage. You confirm the cells; gaps are found only in confirmed cells.',
+      action: { label: 'Extract evidence', run: { command: 'extract' } },
     }
   }
   if (s.evidence !== null && s.evidence > 0 && s.gaps === 0) {

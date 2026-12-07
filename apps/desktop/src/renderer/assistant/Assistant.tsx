@@ -323,7 +323,7 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
       topics: ['papers'],
     },
   )
-  const evidence = useFeatureCall<{ papers: { cells: unknown[] }[] }>(
+  const evidence = useFeatureCall<{ papers: { cells: { confirmed: boolean }[] }[] }>(
     'literature',
     'evidence.list',
     {},
@@ -361,7 +361,10 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
     papers: count(papers.data, (d) => d.papers.length),
     screened: count(papers.data, (d) => d.papers.filter((p) => p.agent || p.researcher).length),
     included: count(papers.data, (d) => d.papers.filter((p) => p.included === true).length),
-    evidence: count(evidence.data, (d) => d.papers.filter((p) => p.cells.length > 0).length),
+    evidence: count(
+      evidence.data,
+      (d) => d.papers.filter((p) => p.cells.some((cell) => cell.confirmed)).length,
+    ),
     gaps: count(ideas.data, (d) => d.gaps.length),
     chosenGapId: ideas.data?.chosenGapId ?? null,
     sections: count(manuscript.data, (d) => d.sections),

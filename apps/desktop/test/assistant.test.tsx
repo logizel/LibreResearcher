@@ -105,6 +105,12 @@ describe('parseLine', () => {
       type: 'writing.draft',
       input: { gapId: 'gap_1', request: 'shorter' },
     })
+    const extract = cmd('extract')?.action
+    expect(extract?.kind === 'job' && extract.build('', base)).toEqual({
+      module: 'literature',
+      type: 'literature.extract',
+      input: {},
+    })
     expect(new Set(COMMANDS.map((c) => c.id)).size).toBe(COMMANDS.length)
   })
 })
@@ -151,7 +157,10 @@ describe('nextStep', () => {
       nextStep({ ...base, ...s }, jobs, [])?.title
     expect(title({})).toBe('Plan the literature search')
     expect(title({ papers: 12 })).toBe('Screen the 12 papers')
-    expect(title({ papers: 12, screened: 12, included: 5 })).toBe('Confirm the evidence table')
+    expect(title({ papers: 12, screened: 12, included: 5 })).toBe('Extract the evidence')
+    expect(
+      nextStep({ ...base, papers: 12, screened: 12, included: 5 }, [], [])?.action?.run,
+    ).toEqual({ command: 'extract' })
     expect(title({ papers: 12, screened: 12, included: 5, evidence: 5 })).toBe('Find research gaps')
     expect(title({ papers: 1, screened: 1, included: 1, evidence: 1, gaps: 3 })).toBe(
       'Choose the gap to work on',
@@ -174,6 +183,11 @@ describe('nextStep', () => {
   it('puts a waiting question and running agents first, and says nothing while unknown', () => {
     expect(nextStep(base, [], [approval({})])?.title).toBe('An agent is waiting for you')
     expect(nextStep(base, [job({ status: 'running' })], [])?.title).toBe('The agents are working')
+    // A helper job, such as the extraction an approved screening starts, counts as working.
+    const screened = { ...base, papers: 12, screened: 12, included: 5 }
+    const parent = job({ type: 'literature.screen' })
+    const helper = job({ type: 'literature.extract', status: 'running', parentJobId: parent.id })
+    expect(nextStep(screened, [parent, helper], [])?.title).toBe('The agents are working')
     expect(nextStep(base, [job({})], [])?.title).toBe('No papers yet')
     const unknown = { ...base, papers: null, screened: null, included: null, evidence: null }
     expect(nextStep({ ...unknown, gaps: null, sections: null, reviews: null }, [], [])).toBeNull()
@@ -281,6 +295,35 @@ describe('Assistant screen', () => {
       expect(calls.find(([c]) => c === 'jobs:enqueue')?.[1]).toEqual({
         module: 'writing',
         type: 'writing.review',
+        input: {},
+      }),
+    )
+  })
+
+  it('offers evidence extraction while no included paper has a confirmed cell', async () => {
+    const calls = fakeMain({
+      'jobs:enqueue': () => ({}),
+      'feature:call': (arg) => {
+        const { name } = arg as { name: string }
+        const paper = { id: 'pap_1', title: 'A', year: 2024, authors: [] }
+        if (name === 'papers.list') {
+          return { papers: [{ paper, included: true, agent: { decision: 'include' } }] }
+        }
+        // A suggested cell is not evidence yet: gaps read only confirmed cells.
+        if (name === 'evidence.list') {
+          return { papers: [{ paperId: 'pap_1', cells: [{ confirmed: false }] }] }
+        }
+        throw new Error('no such module')
+      },
+    })
+    showAssistant({ ...emptyWorkspace, project })
+
+    expect(await screen.findByText('Extract the evidence')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Extract evidence' }))
+    await waitFor(() =>
+      expect(calls.find(([c]) => c === 'jobs:enqueue')?.[1]).toEqual({
+        module: 'literature',
+        type: 'literature.extract',
         input: {},
       }),
     )
