@@ -1,6 +1,6 @@
 # Orca-style window and look
 
-Date: 2026-12-07. Owner: P1. Branch: `p1/orca-shell`.
+Date: 2026-12-07. Branch: `orca-shell`.
 
 ## Why
 
@@ -69,15 +69,15 @@ terminal and git code. Credit: `packages/ui/THIRD_PARTY_NOTICES.md`.
 
 ## Code layout
 
-- `packages/ui` (P1) contents:
+- `packages/ui` contents:
   - Tokens and base styles: `tailwind.css`, which also absorbs the unused `tokens.css`.
   - `cn()`.
-  - The shared components, restyled the Orca way with the same props, so P2 and P3 change
+  - The shared components, restyled the Orca way with the same props, so the feature areas change
     nothing: Button, Badge, Card, Alert, Tabs, ApprovalCard, ProgressLog and
     ProgressSummary. They gain extra optional variants and sizes.
   - New parts: Input, Textarea, Label, Tooltip, DropdownMenu, Kbd, StatusDot, EmptyState,
     the sidebar parts, TabStrip, the new `AppShell` slots and `useTheme`.
-- `apps/desktop` (P1) contents:
+- `apps/desktop` contents:
   - Wiring: `App.tsx`, a new `shell/` folder (Sidebar, TopStrip, ActivityPanel, `useTabs`,
     `useShortcuts`, tab titles) and the restyled `app.css`.
   - Fonts: `@fontsource-variable/geist` and `geist-mono`.
@@ -94,7 +94,7 @@ terminal and git code. Credit: `packages/ui/THIRD_PARTY_NOTICES.md`.
   - `apps/desktop`: the two font packages.
   - Shared versions go in the catalog. None has native code.
 - **Untouched.** `modules.ui.ts`, `modules.worker.ts`, `packages/contracts`, and every
-  feature package's own files, including P3's `writing.css`, which reads the `--lr-*`
+  feature package's own files, including the writing area's `writing.css`, which reads the `--lr-*`
   variables and so follows the new colors.
 
 ## Steps
@@ -113,5 +113,5 @@ terminal and git code. Credit: `packages/ui/THIRD_PARTY_NOTICES.md`.
 - A frameless window with our own window buttons, like Orca's.
 - A command palette (Cmd+K).
 - Literature's sub-pages in the sidebar. This needs an optional `children` field on
-  `FeatureUI.nav`, which is a contract change that P2 and P3 must approve.
-- P3 restyling `writing.css` to the new components.
+  `FeatureUI.nav`, which is a contract change.
+- Restyling `writing.css` to the new components.

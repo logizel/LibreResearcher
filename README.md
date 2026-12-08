@@ -22,12 +22,11 @@ Check your setup with `pnpm lint && pnpm typecheck && pnpm test`.
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | What the app does and how it is built (a text copy of [the requirements PDF](docs/LibreResearcher.pdf)) |
 | [docs/team/setup.md](docs/team/setup.md) | Installing and the commands |
-| [docs/team/ownership.md](docs/team/ownership.md) | Who owns which folder |
 | [docs/team/workflow.md](docs/team/workflow.md) | Branches, pull requests, approvals, migrations, releases |
 | [docs/team/contracts.md](docs/team/contracts.md) | The shared data shapes and ports |
 | [docs/team/writing-jobs.md](docs/team/writing-jobs.md) | How to write a background job |
 | [docs/team/queries-and-screens.md](docs/team/queries-and-screens.md) | How a screen reads data, and how to use files, PDFs and source keys |
-| [docs/plan/roadmap.md](docs/plan/roadmap.md) | Milestones, and the plan for each person |
+| [docs/plan/roadmap.md](docs/plan/roadmap.md) | Milestones and what is built |
 | [CLAUDE.md](CLAUDE.md) | Rules for AI assistants working in this repo |
 
 ## Limits to know about

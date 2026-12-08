@@ -1,8 +1,6 @@
 # @libre/feature-literature
 
-**Owner:** P2. **Scope and tasks:** [`docs/plan/p2-literature.md`](../../docs/plan/p2-literature.md)
-
-Paper search, screening, PDF reading and evidence. Provides the passages, papers, evidence, search and embed ports. They are fakes for now, marked `TODO(P2)`.
+Paper search, screening, PDF reading and evidence. Provides the passages, papers, evidence, search and embed ports.
 
 ## Layout (copy this pattern)
 

@@ -5,12 +5,14 @@ import {
   Button,
   ChatNote,
   ChatThread,
+  LoadingState,
   type MessageSource,
+  PixelLoader,
   PromptBar,
   type PromptMention,
   readProgressData,
-  Shimmer,
   SuggestionCard,
+  ThinkingTrace,
   UserMessage,
   useFeatureCall,
 } from '@libre/ui'
@@ -313,6 +315,8 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
   const [notes, setNotes] = useState<LocalNote[]>([])
   const [shown, setShown] = useState(PAGE)
   const end = useRef<HTMLDivElement>(null)
+  // Answers that arrive after this screen opened stream in; older ones show at once.
+  const [openedAt] = useState(() => Date.now())
 
   const chat = useFeatureCall<ChatList>('literature', 'chat.list', undefined, { topics: ['chat'] })
   const papers = useFeatureCall<{ papers: PaperRow[] }>(
@@ -386,9 +390,11 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
     approvals: workspace.approvals,
   })
   const hidden = Math.max(0, thread.length - shown)
-  const thinking = workspace.jobs.some(
+  const chatJob = workspace.jobs.find(
     (j) => j.type === 'literature.chat' && (j.status === 'queued' || j.status === 'running'),
   )
+  const thinking = chatJob !== undefined
+  const chatSteps = chatJob ? (workspace.progress[chatJob.id] ?? []).map((e) => e.message) : []
   const step = setup?.model === false ? null : nextStep(state, workspace.jobs, pending)
 
   const mentions = useMemo<PromptMention[]>(
@@ -471,6 +477,7 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
       return [
         {
           n: i + 1,
+          id,
           title: s.title,
           detail: `Page ${s.page}`,
           quote: s.text,
@@ -617,6 +624,8 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
                   key={item.message.id}
                   label="Library"
                   sources={sources(item.message)}
+                  stream={item.message.createdAt > openedAt}
+                  copy
                 >
                   {item.message.text}
                 </AssistantMessage>
@@ -649,9 +658,18 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
           }
           return null
         })}
-        {thinking && (
+        {chatJob && (
           <AssistantMessage label="Library">
-            <Shimmer>Looking through the library…</Shimmer>
+            {chatSteps.length > 0 ? (
+              <ThinkingTrace
+                working
+                label="Looking through the library"
+                steps={chatSteps}
+                icon={<PixelLoader />}
+              />
+            ) : (
+              <LoadingState label="Looking through the library" since={chatJob.createdAt} />
+            )}
           </AssistantMessage>
         )}
         {step && (
