@@ -136,6 +136,8 @@ const evidenceList: QueryHandler<Record<string, never>> = {
         paperId: paper.id,
         title: paper.title,
         cells: cells.get(paper.id) ?? [],
+        pdfStatus: paper.pdfStatus ?? null,
+        pdfError: paper.pdfError ?? null,
       })),
     } satisfies EvidenceTable
   },

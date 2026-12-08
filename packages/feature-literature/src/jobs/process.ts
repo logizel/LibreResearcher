@@ -1,6 +1,12 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { type JobHandler, type PaperId, PaperIdSchema, type ProgressData } from '@libre/contracts'
+import {
+  type JobContext,
+  type JobHandler,
+  type PaperId,
+  PaperIdSchema,
+  type ProgressData,
+} from '@libre/contracts'
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { getStoredPaper, listPapersToProcess, type StoredPaper } from '../db/papers'
@@ -49,10 +55,125 @@ function markFailed(ctx: { db: DownloadContext['db'] }, paperId: PaperId, reason
     .run()
 }
 
+/** What one round of PDF reading did. */
+export interface ReadStats {
+  papers: number
+  passages: number
+  failed: number
+  /** Why each failed paper failed, without addresses. */
+  failures: { paperId: PaperId; reason: string }[]
+}
+
 /**
  * Turn papers into citable passages: find a PDF, read it with Docling (PDF.js if Docling fails),
- * flag hidden text, then save and embed the passages. A paper that fails is marked and the job
- * moves on. Finished papers go into the checkpoint, so a re-run does not process them twice.
+ * flag hidden text, then save and embed the passages. A paper that fails is marked and the loop
+ * moves on. Papers in `done` are skipped; each finished paper is added to it and `onPaperDone`
+ * runs, so the caller can save `done` in its checkpoint and a re-run does not read a paper twice.
+ */
+export async function readPdfs(
+  ctx: JobContext,
+  papers: StoredPaper[],
+  deps: ProcessDeps,
+  opts: { done: Set<string>; onPaperDone(): void },
+): Promise<ReadStats> {
+  const { done } = opts
+  const stats: ReadStats = { papers: 0, passages: 0, failed: 0, failures: [] }
+  const fail = (paperId: PaperId, reason: string) => {
+    stats.failed++
+    stats.failures.push({ paperId, reason: safeReason(reason) })
+    markFailed(ctx, paperId, reason)
+  }
+
+  // Docling installs once, before the first paper, so the install is not part of any paper's
+  // own time limit. A failed install leaves every paper to PDF.js.
+  let doclingReady = true
+  if (papers.some((paper) => !done.has(paper.id))) {
+    try {
+      // A test that brings its own Docling needs no install.
+      const install = deps.installDocling ?? (deps.extractDocling ? async () => {} : installDocling)
+      await install({
+        dataDir: ctx.dataDir,
+        signal: ctx.signal,
+        progress: (message) => ctx.progress(message),
+      })
+    } catch (e) {
+      ctx.signal.throwIfAborted()
+      doclingReady = false
+      ctx.audit({
+        actor: 'system',
+        action: 'process.docling_unavailable',
+        model: null,
+        promptHash: null,
+        detail: { reason: safeReason(messageOf(e)) },
+      })
+    }
+  }
+
+  let index = 0
+  for (const paper of papers) {
+    index++
+    if (done.has(paper.id)) continue
+    ctx.signal.throwIfAborted()
+    ctx.progress(`Processing ${paper.title}`, {
+      paper: { id: paper.id, title: paper.title },
+      done: index - 1,
+      total: papers.length,
+    } satisfies ProgressData)
+
+    const download = deps.download ?? downloadPdf
+    const result = await download(
+      {
+        db: ctx.db,
+        projectDir: ctx.projectDir,
+        secret: ctx.secret,
+        settings: ctx.settings,
+        signal: ctx.signal,
+        progress: (message) => ctx.progress(message),
+      },
+      paper,
+    )
+    if (!result.path) {
+      fail(paper.id, result.reason ?? 'No free PDF was found')
+      done.add(paper.id)
+      opts.onPaperDone()
+      continue
+    }
+
+    try {
+      const bytes = await fsp.readFile(path.join(ctx.projectDir, result.path))
+      let extracted = doclingReady ? await readWithDocling(deps, result.path, ctx, bytes) : null
+      if (!extracted) {
+        const extract = deps.extractPdfjs ?? extractPdf
+        extracted = await extract(bytes, { signal: ctx.signal })
+      }
+      const passages = await replacePassages(
+        { db: ctx.db, signal: ctx.signal },
+        paper.id,
+        extracted,
+        deps.embedder ?? createTransformersEmbedder({ dataDir: ctx.dataDir }),
+      )
+      ctx.db
+        .update(lit_Papers)
+        .set({ pdfStatus: 'ok', pdfError: null, updatedAt: Date.now() })
+        .where(eq(lit_Papers.id, paper.id))
+        .run()
+      stats.papers++
+      stats.passages += passages.length
+    } catch (e) {
+      ctx.signal.throwIfAborted()
+      fail(paper.id, messageOf(e))
+    }
+
+    done.add(paper.id)
+    opts.onPaperDone()
+    ctx.step()
+  }
+  return stats
+}
+
+/**
+ * Read the PDFs of the given papers, or of the most relevant papers not tried yet. Finished papers
+ * go into the checkpoint, so a re-run does not process them twice.
  */
 export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInput> {
   return {
@@ -71,99 +192,10 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
             .filter((paper): paper is StoredPaper => paper !== null)
         : listPapersToProcess(ctx.db, input.limit ?? 10)
 
-      const stats = { papers: 0, passages: 0, failed: 0 }
-      const failures: { paperId: PaperId; reason: string }[] = []
-      const fail = (paperId: PaperId, reason: string) => {
-        stats.failed++
-        failures.push({ paperId, reason: safeReason(reason) })
-        markFailed(ctx, paperId, reason)
-      }
-
-      // Docling installs once, before the first paper, so the install is not part of any paper's
-      // own time limit. A failed install leaves every paper to PDF.js.
-      let doclingReady = true
-      if (papers.some((paper) => !done.has(paper.id))) {
-        try {
-          // A test that brings its own Docling needs no install.
-          const install =
-            deps.installDocling ?? (deps.extractDocling ? async () => {} : installDocling)
-          await install({
-            dataDir: ctx.dataDir,
-            signal: ctx.signal,
-            progress: (message) => ctx.progress(message),
-          })
-        } catch (e) {
-          ctx.signal.throwIfAborted()
-          doclingReady = false
-          ctx.audit({
-            actor: 'system',
-            action: 'process.docling_unavailable',
-            model: null,
-            promptHash: null,
-            detail: { reason: safeReason(messageOf(e)) },
-          })
-        }
-      }
-
-      let index = 0
-      for (const paper of papers) {
-        index++
-        if (done.has(paper.id)) continue
-        ctx.signal.throwIfAborted()
-        ctx.progress(`Processing ${paper.title}`, {
-          paper: { id: paper.id, title: paper.title },
-          done: index - 1,
-          total: papers.length,
-        } satisfies ProgressData)
-
-        const download = deps.download ?? downloadPdf
-        const result = await download(
-          {
-            db: ctx.db,
-            projectDir: ctx.projectDir,
-            secret: ctx.secret,
-            settings: ctx.settings,
-            signal: ctx.signal,
-            progress: (message) => ctx.progress(message),
-          },
-          paper,
-        )
-        if (!result.path) {
-          fail(paper.id, result.reason ?? 'No free PDF was found')
-          done.add(paper.id)
-          ctx.checkpoint({ done: [...done] })
-          continue
-        }
-
-        try {
-          const bytes = await fsp.readFile(path.join(ctx.projectDir, result.path))
-          let extracted = doclingReady ? await readWithDocling(deps, result.path, ctx, bytes) : null
-          if (!extracted) {
-            const extract = deps.extractPdfjs ?? extractPdf
-            extracted = await extract(bytes, { signal: ctx.signal })
-          }
-          const passages = await replacePassages(
-            { db: ctx.db, signal: ctx.signal },
-            paper.id,
-            extracted,
-            deps.embedder ?? createTransformersEmbedder({ dataDir: ctx.dataDir }),
-          )
-          ctx.db
-            .update(lit_Papers)
-            .set({ pdfStatus: 'ok', pdfError: null, updatedAt: Date.now() })
-            .where(eq(lit_Papers.id, paper.id))
-            .run()
-          stats.papers++
-          stats.passages += passages.length
-        } catch (e) {
-          ctx.signal.throwIfAborted()
-          fail(paper.id, messageOf(e))
-        }
-
-        done.add(paper.id)
-        ctx.checkpoint({ done: [...done] })
-        ctx.step()
-      }
+      const { failures, ...stats } = await readPdfs(ctx, papers, deps, {
+        done,
+        onPaperDone: () => ctx.checkpoint({ done: [...done] }),
+      })
 
       ctx.dataChanged('papers')
       ctx.audit({

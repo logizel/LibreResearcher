@@ -120,6 +120,61 @@ describe('literature.screen', () => {
     expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'screening' })
     expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'papers' })
     expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'evidence' })
+    // The included paper already has a cited cell, so no extraction starts.
+    expect(runner.list().some((j) => j.type === 'literature.extract')).toBe(false)
+  })
+
+  it('starts evidence extraction for included papers that got no cell', async () => {
+    const script: string[] = []
+    const downloads: string[] = []
+    const { project, runner } = setup({
+      module: createLiteratureModule({
+        screening: { rank: (papers: Paper[]) => papers },
+        process: {
+          download: async (_ctx, paper) => {
+            downloads.push(paper.title)
+            return { path: null, reason: 'No free PDF was found' }
+          },
+          extractDocling: async () => [],
+          embedder,
+        },
+      }),
+      fakeScript: script,
+    })
+    const [a, b] = savePapers({ db: project.db }, [
+      source('10.1/a', 'Graph methods'),
+      source('10.1/b', 'Protein methods'),
+    ])
+    script.push(
+      JSON.stringify({
+        decisions: [
+          { paperId: a.id, decision: 'include', reason: 'Uses graphs' },
+          { paperId: b.id, decision: 'exclude', reason: 'Off topic' },
+        ],
+      }),
+    )
+
+    runner.enqueue('literature', 'literature.screen', {})
+    await runner.tick()
+    runner.respond(runner.listApprovals('pending')[0].id, { decision: 'approved' })
+    await runner.tick()
+
+    const screen = runner.list().find((j) => j.type === 'literature.screen')
+    const extract = runner.list().filter((j) => j.type === 'literature.extract')
+    expect(extract).toHaveLength(1)
+    expect(extract[0]).toMatchObject({
+      parentJobId: screen?.id,
+      input: { paperIds: [a.id] },
+      status: 'succeeded',
+    })
+    // It read the included paper only; with no PDF there is nothing to confirm.
+    expect(downloads).toEqual(['Graph methods'])
+    expect(runner.listApprovals('pending')).toHaveLength(0)
+
+    // A re-run of the screening starts no second extraction.
+    project.sqlite.prepare("update core_jobs set status = 'queued' where id = ?").run(screen?.id)
+    await runner.tick()
+    expect(runner.list().filter((j) => j.type === 'literature.extract')).toHaveLength(1)
   })
 
   it('fails on an edited answer with the wrong shape and applies nothing', async () => {
