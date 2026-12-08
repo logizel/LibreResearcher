@@ -3,6 +3,7 @@ import {
   Badge,
   Button,
   Card,
+  FilterChips,
   featureCall,
   invoke,
   LoadingState,
@@ -28,6 +29,13 @@ function matches(row: PaperListRow, filter: Filter): boolean {
 }
 
 const FILTERS: Filter[] = ['all', 'undecided', 'included', 'excluded']
+
+const FILTER_TONES = {
+  all: undefined,
+  undecided: 'warning',
+  included: 'success',
+  excluded: 'muted',
+} as const
 
 const FILTER_LABELS: Record<Filter, string> = {
   all: 'All',
@@ -104,17 +112,24 @@ export function Screening() {
 
       {(error ?? actionError) && <Alert variant="error">{error ?? actionError}</Alert>}
 
-      <div className="flex flex-wrap gap-2">
-        {FILTERS.map((name) => (
-          <Button
-            key={name}
-            variant={filter === name ? 'primary' : 'default'}
-            onClick={() => setFilter(name)}
-          >
-            {FILTER_LABELS[name]}
-          </Button>
-        ))}
-      </div>
+      <FilterChips
+        label="Show papers"
+        className="flex flex-wrap gap-2"
+        value={filter}
+        onChange={setFilter}
+        options={FILTERS.map((key) => ({
+          key,
+          label: FILTER_LABELS[key],
+          tone: FILTER_TONES[key],
+          count: (data?.papers ?? []).filter((row) =>
+            key === 'all'
+              ? true
+              : key === 'undecided'
+                ? row.included === null
+                : row.included === (key === 'included'),
+          ).length,
+        }))}
+      />
 
       {!data &&
         (loading ? (

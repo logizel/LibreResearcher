@@ -26,6 +26,8 @@ export {
   UserMessage,
 } from './Chat'
 export { CodeBlock, type CodeLanguage, parseDiff } from './CodeBlock'
+export { CommandPalette, filterPalette, type PaletteItem } from './CommandPalette'
+export { ContextCards, type ContextChunk } from './ContextCards'
 export { cn } from './cn'
 export {
   DropdownMenu,
@@ -39,6 +41,8 @@ export {
 } from './DropdownMenu'
 export { EmptyState } from './EmptyState'
 export { fieldClass, Input, Label, Select, Textarea } from './Field'
+export { FilterChips, type FilterOption } from './FilterChips'
+export { GlideMenu } from './GlideMenu'
 export { type FeatureCallState, useApprovals, useFeatureCall, useJobs } from './hooks'
 export { Kbd } from './Kbd'
 export {
@@ -47,10 +51,20 @@ export {
   LoadingState,
   PixelLoader,
 } from './LoadingState'
+export {
+  EntityChip,
+  type PillTone,
+  SignalMeter,
+  signalOf,
+  ValuePill,
+} from './Pills'
 export type { ProgressEvent } from './ProgressLog'
 export { ProgressLog, type ProgressLogProps } from './ProgressLog'
 export { ProgressSummary, type ProgressSummaryProps, readProgressData } from './ProgressSummary'
 export { PromptBar, type PromptCommand, type PromptMention, tokenAt } from './PromptBar'
+export { RecommendationCard, type RecommendationOption } from './RecommendationCard'
+export { type FlowState, type FlowStep, ResearchFlow } from './ResearchFlow'
+export { type SelectionAction, SelectionActions } from './SelectionActions'
 export {
   SidebarBody,
   SidebarButton,
@@ -63,6 +77,8 @@ export {
 export { type Status, StatusDot } from './StatusDot'
 export {
   type Citation,
+  LiveText,
+  liveText,
   plainText,
   StreamingText,
   type StreamPart,

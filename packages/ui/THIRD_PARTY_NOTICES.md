@@ -38,8 +38,10 @@ sources, messages, task rows with a thinking trace, suggestion card, shimmer) an
 and `lr-shimmer` animations follow Beautiful UI, https://www.beautifului.dev/, source at
 https://github.com/TurboKach/ai-native-react-components. So do `LoadingState.tsx` (the pixel-grid
 loader with its timer and the `lr-pixel-on` animation), `ThinkingTrace.tsx`, `StreamingText.tsx`
-(with the `lr-blur-in` and `lr-caret` animations) and `CodeBlock.tsx`, taken from the registry at
-https://www.beautifului.dev/r/registry.json. They are rewritten with props and this package's
+(with the `lr-blur-in` and `lr-caret` animations), `CodeBlock.tsx`, `RecommendationCard.tsx`,
+`ContextCards.tsx`, `CommandPalette.tsx` (from Search), `FilterChips.tsx` (from Filter Table),
+`GlideMenu.tsx`, `ResearchFlow.tsx` (from Flowchart), `SelectionActions.tsx` and `Pills.tsx`
+(ValuePill and EntityChip), taken from the registry at https://www.beautifului.dev/r/registry.json. They are rewritten with props and this package's
 tokens; no demo data is used.
 
 MIT License

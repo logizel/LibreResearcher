@@ -1,4 +1,5 @@
 import type { FeatureUI } from '@libre/contracts'
+import { SetupReview } from './approvals/SetupReview'
 import { Home } from './screens/Home'
 
 // Renderer entry: runs in the browser page. Never import Node modules, `@libre/core`,
@@ -8,4 +9,5 @@ export const experimentsUI: FeatureUI = {
   id: 'experiments',
   nav: [{ label: 'Experiments', path: '/experiments' }],
   routes: [{ path: '/experiments', Component: Home }],
+  approvals: { experiment_setup: SetupReview },
 }

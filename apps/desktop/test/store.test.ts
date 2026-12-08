@@ -1,6 +1,6 @@
 import type { Approval, Job, Project } from '@libre/contracts'
 import { describe, expect, it } from 'vitest'
-import { emptyWorkspace, reduceWorkspace } from '../src/renderer/store'
+import { draftOf, emptyWorkspace, reduceWorkspace } from '../src/renderer/store'
 
 const job = (id: string, status: Job['status'], createdAt = 1) => ({ id, status, createdAt }) as Job
 const approval = (id: string, status: Approval['status']) => ({ id, status }) as Approval
@@ -30,6 +30,24 @@ describe('workspace store', () => {
     }
     expect(s.progress.a).toHaveLength(500)
     expect(s.progress.a?.at(-1)?.message).toBe('509')
+  })
+
+  it('keeps only the newest text of a streaming answer, under one step', () => {
+    let s = emptyWorkspace
+    const jobId = 'a' as Job['id']
+    s = reduceWorkspace(s, { type: 'progress', event: { jobId, message: 'Searching the library' } })
+    s = reduceWorkspace(s, { type: 'progress', event: { jobId, message: 'Writing the answer' } })
+    for (const draft of ['Trans', 'Transformers use', 'Transformers use attention.']) {
+      s = reduceWorkspace(s, {
+        type: 'progress',
+        event: { jobId, message: 'Writing the answer', data: { draft } },
+      })
+    }
+    expect(s.progress.a?.map((e) => e.message)).toEqual([
+      'Searching the library',
+      'Writing the answer',
+    ])
+    expect(draftOf(s.progress.a?.at(-1))).toBe('Transformers use attention.')
   })
 
   it('opening a project clears the previous one', () => {

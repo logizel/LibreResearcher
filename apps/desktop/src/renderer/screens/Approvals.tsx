@@ -1,11 +1,61 @@
-import type { Approval } from '@libre/contracts'
+import type { Approval, Job } from '@libre/contracts'
 import { ApprovalCard, EmptyState } from '@libre/ui'
 import { Inbox } from 'lucide-react'
+import { useState } from 'react'
+import { approvalView } from '../approvalViews'
+import { APPROVAL_TITLES } from '../assistant/logic'
 import { ErrorNote } from '../ErrorNote'
 import { useRespond } from '../useRespond'
 
+/** One approval: the area's own view when it has one, with the raw proposal a click away. */
+function InboxItem({
+  approval,
+  jobs,
+  open,
+  respond,
+}: {
+  approval: Approval
+  jobs: Job[]
+  open?: (path: string) => void
+  respond: ReturnType<typeof useRespond>['respond']
+}) {
+  const View = approvalView(approval, jobs)
+  const [raw, setRaw] = useState(false)
+  const onRespond = (answer: Parameters<typeof respond>[1]) => respond(approval.id, answer)
+  if (!View) return <ApprovalCard approval={approval} onRespond={onRespond} />
+  return (
+    <section
+      aria-label={APPROVAL_TITLES[approval.kind]}
+      className="flex flex-col gap-3 rounded-xl border border-warning/40 bg-card p-3.5"
+    >
+      <h2 className="m-0 text-sm font-semibold first-letter:uppercase">
+        {APPROVAL_TITLES[approval.kind]}
+      </h2>
+      <View approval={approval} onRespond={onRespond} open={open} />
+      <button
+        type="button"
+        aria-expanded={raw}
+        onClick={() => setRaw(!raw)}
+        className="self-start text-xs text-muted-foreground hover:text-foreground"
+      >
+        {raw ? 'Hide the proposal as JSON' : 'Everything, or edit as JSON'}
+      </button>
+      {raw && <ApprovalCard approval={approval} onRespond={onRespond} />}
+    </section>
+  )
+}
+
 /** Everything the agents wait on, to approve, edit or reject. */
-export function Approvals({ pending }: { pending: Approval[] }) {
+export function Approvals({
+  pending,
+  jobs = [],
+  open,
+}: {
+  pending: Approval[]
+  /** To find each approval's area, and so its view. */
+  jobs?: Job[]
+  open?: (path: string) => void
+}) {
   const { error, respond } = useRespond()
 
   return (
@@ -23,10 +73,12 @@ export function Approvals({ pending }: { pending: Approval[] }) {
         </EmptyState>
       )}
       {pending.map((approval) => (
-        <ApprovalCard
+        <InboxItem
           key={approval.id}
           approval={approval}
-          onRespond={(answer) => respond(approval.id, answer)}
+          jobs={jobs}
+          open={open}
+          respond={respond}
         />
       ))}
     </section>

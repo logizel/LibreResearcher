@@ -1,6 +1,7 @@
 import { ArrowUp, Check, ChevronRight, Sparkles, X } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Button } from './Button'
+import { ContextCards } from './ContextCards'
 import { cn } from './cn'
 import { PixelLoader } from './LoadingState'
 import { StreamingText } from './StreamingText'
@@ -97,29 +98,19 @@ export function AssistantMessage({
         </div>
       )}
       {sources.length > 0 && (
-        <ul aria-label="Sources" className="grid gap-1.5 sm:grid-cols-2">
-          {sources.map((s) => (
-            <li key={s.n}>
-              <button
-                type="button"
-                onClick={s.onOpen}
-                disabled={!s.onOpen}
-                className="flex w-full flex-col gap-0.5 rounded-lg border border-border bg-card px-2.5 py-2 text-left transition-colors enabled:hover:bg-accent"
-              >
-                <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-                  <span className="inline-flex size-4 shrink-0 items-center justify-center rounded bg-muted text-3xs tabular-nums">
-                    {s.n}
-                  </span>
-                  <span className="truncate">{s.title}</span>
-                </span>
-                {s.detail && <span className="text-2xs text-muted-foreground">{s.detail}</span>}
-                {s.quote && (
-                  <span className="line-clamp-2 text-2xs text-muted-foreground">“{s.quote}”</span>
-                )}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <ContextCards
+          columns={2}
+          chunks={sources.map((s) => ({
+            id: `${s.n}-${s.id ?? s.title}`,
+            n: s.n,
+            title: s.title,
+            meta: s.detail,
+            body: s.quote ?? '',
+            source: s.onOpen ? 'Open at this passage' : undefined,
+            badge: s.onOpen ? 'PDF' : undefined,
+            onOpen: s.onOpen,
+          }))}
+        />
       )}
       {actions && <div className="flex flex-wrap gap-1.5">{actions}</div>}
     </li>

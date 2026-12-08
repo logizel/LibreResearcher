@@ -5,6 +5,7 @@ import {
   Card,
   CardBody,
   CardHeader,
+  FilterChips,
   featureCall,
   invoke,
   LoadingState,
@@ -44,6 +45,13 @@ function messageOf(e: unknown): string {
 type PaperFilter = 'all' | 'undecided' | 'included' | 'excluded'
 
 const FILTERS: PaperFilter[] = ['all', 'undecided', 'included', 'excluded']
+
+const FILTER_TONES = {
+  all: undefined,
+  undecided: 'warning',
+  included: 'success',
+  excluded: 'muted',
+} as const
 
 const FILTER_LABELS: Record<PaperFilter, string> = {
   all: 'All',
@@ -218,17 +226,24 @@ export function Papers() {
         </Card>
       )}
 
-      <div className="flex flex-wrap gap-2 mb-4">
-        {FILTERS.map((name) => (
-          <Button
-            key={name}
-            variant={filter === name ? 'primary' : 'default'}
-            onClick={() => setFilter(name)}
-          >
-            {FILTER_LABELS[name]}
-          </Button>
-        ))}
-      </div>
+      <FilterChips
+        label="Show papers"
+        className="flex flex-wrap gap-2 mb-4"
+        value={filter}
+        onChange={setFilter}
+        options={FILTERS.map((key) => ({
+          key,
+          label: FILTER_LABELS[key],
+          tone: FILTER_TONES[key],
+          count: papers.filter((row) =>
+            key === 'all'
+              ? true
+              : key === 'undecided'
+                ? row.included === null
+                : row.included === (key === 'included'),
+          ).length,
+        }))}
+      />
 
       {shown.length === 0 && data && <p className="text-text-muted">No papers in this view.</p>}
 

@@ -22,5 +22,10 @@ export const ProgressDataSchema = z.object({
   done: z.number().int().nonnegative().optional(),
   /** All units, such as papers. */
   total: z.number().int().nonnegative().optional(),
+  /**
+   * The text a model has written so far, for an answer that streams in. Send the whole text each
+   * time, not the new part, under the same message; the screens keep only the newest one.
+   */
+  draft: z.string().optional(),
 })
 export type ProgressData = z.infer<typeof ProgressDataSchema>

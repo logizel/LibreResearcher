@@ -30,6 +30,16 @@ export const emptyWorkspace: Workspace = {
   progress: {},
 }
 
+/** The text written so far, if this event is a streaming answer (`{ draft }` in its data). */
+export function draftOf(event: ProgressEvent | undefined): string | null {
+  const draft = (event?.data as { draft?: unknown } | undefined)?.draft
+  return typeof draft === 'string' ? draft : null
+}
+
+function isDraft(event: ProgressEvent): boolean {
+  return draftOf(event) !== null
+}
+
 function upsert<T extends { id: string }>(list: T[], item: T): T[] {
   return list.some((x) => x.id === item.id)
     ? list.map((x) => (x.id === item.id ? item : x))
@@ -58,7 +68,12 @@ export function reduceWorkspace(state: Workspace, action: WorkspaceAction): Work
       return { ...state, approvals: upsert(state.approvals, action.approval) }
     case 'progress': {
       const { jobId } = action.event
-      const log = [...(state.progress[jobId] ?? []), action.event].slice(-MAX_PROGRESS)
+      const before = state.progress[jobId] ?? []
+      // A streaming answer sends its whole text again and again under one message: keep the
+      // newest only, so the log shows one step and not hundreds.
+      const last = before[before.length - 1]
+      const kept = last && isDraft(action.event) && last.message === action.event.message
+      const log = [...(kept ? before.slice(0, -1) : before), action.event].slice(-MAX_PROGRESS)
       return { ...state, progress: { ...state.progress, [jobId]: log } }
     }
   }

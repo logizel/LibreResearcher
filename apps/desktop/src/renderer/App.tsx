@@ -1,7 +1,7 @@
 import type { JobId } from '@libre/contracts'
 import { AppShell, Button, LoadingState, TabStrip, Tooltip, TooltipProvider } from '@libre/ui'
-import { PanelRight } from 'lucide-react'
-import { Suspense, useEffect, useState } from 'react'
+import { PanelRight, Search } from 'lucide-react'
+import { Suspense, useCallback, useEffect, useState } from 'react'
 import { Route, Routes, useLocation, useNavigate } from 'react-router'
 import { uiModules } from '../modules.ui'
 import { Assistant } from './assistant/Assistant'
@@ -14,6 +14,7 @@ import { Welcome } from './screens/Welcome'
 import { setupDone } from './setup'
 import { ActivityPanel } from './shell/ActivityPanel'
 import { NewTabMenu } from './shell/NewTabMenu'
+import { Palette } from './shell/Palette'
 import { ShellSidebar } from './shell/ShellSidebar'
 import { describePath } from './shell/screens'
 import { useStoredFlag } from './shell/usePrefs'
@@ -34,6 +35,7 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useStoredFlag('lr-sidebar-open', true)
   const [panelOpen, setPanelOpen] = useStoredFlag('lr-panel-open', false)
   const [selectedJob, setSelectedJob] = useState<JobId | null>(null)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const tabs = useTabs(workspace.project?.id ?? null)
 
   // The first screen: the assistant, which also guides the first run. Once setup is done, the
@@ -45,6 +47,8 @@ export function App() {
     navigate(target, { replace: true })
   }, [location.pathname, setup.loaded, loaded, tabs.ready, tabs.savedPath, needsSetup, navigate])
 
+  const openScreen = useCallback((path: string) => tabs.open(path), [tabs.open])
+
   const showJob = (id: JobId) => {
     setSelectedJob(id)
     setPanelOpen(true)
@@ -53,6 +57,7 @@ export function App() {
   useShortcuts({
     toggleSidebar: () => setSidebarOpen(!sidebarOpen),
     togglePanel: () => setPanelOpen(!panelOpen),
+    openPalette: () => setPaletteOpen(true),
     stepTab: tabs.step,
     goToTab: (i) => {
       const tab = tabs.tabs[i]
@@ -88,23 +93,35 @@ export function App() {
           />
         }
         actions={
-          <Tooltip content={panelOpen ? 'Hide activity' : 'Show activity'} shortcut={`${mod}J`}>
-            <Button
-              variant="ghost-muted"
-              size={pending.length > 0 ? 'sm' : 'icon-sm'}
-              aria-label="Toggle activity panel"
-              aria-pressed={panelOpen}
-              onClick={() => setPanelOpen(!panelOpen)}
-              className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
-            >
-              <PanelRight />
-              {pending.length > 0 && (
-                <span className="rounded-full bg-warning/15 px-1.5 text-2xs font-semibold tabular-nums text-warning-text">
-                  {pending.length}
-                </span>
-              )}
-            </Button>
-          </Tooltip>
+          <>
+            <Tooltip content="Search screens and commands" shortcut={`${mod}K`}>
+              <Button
+                variant="ghost-muted"
+                size="icon-sm"
+                aria-label="Search screens and commands"
+                onClick={() => setPaletteOpen(true)}
+              >
+                <Search />
+              </Button>
+            </Tooltip>
+            <Tooltip content={panelOpen ? 'Hide activity' : 'Show activity'} shortcut={`${mod}J`}>
+              <Button
+                variant="ghost-muted"
+                size={pending.length > 0 ? 'sm' : 'icon-sm'}
+                aria-label="Toggle activity panel"
+                aria-pressed={panelOpen}
+                onClick={() => setPanelOpen(!panelOpen)}
+                className="aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+              >
+                <PanelRight />
+                {pending.length > 0 && (
+                  <span className="rounded-full bg-warning/15 px-1.5 text-2xs font-semibold tabular-nums text-warning-text">
+                    {pending.length}
+                  </span>
+                )}
+              </Button>
+            </Tooltip>
+          </>
         }
         panelOpen={panelOpen}
         panel={
@@ -158,7 +175,12 @@ export function App() {
               }
             />
             <Route path="/jobs" element={<Jobs workspace={workspace} />} />
-            <Route path="/approvals" element={<Approvals pending={pending} />} />
+            <Route
+              path="/approvals"
+              element={
+                <Approvals pending={pending} jobs={workspace.jobs} open={(p) => tabs.open(p)} />
+              }
+            />
             <Route path="/settings" element={<Settings />} />
             {uiModules.flatMap((m) =>
               m.routes.map(({ path, Component }) => (
@@ -179,6 +201,13 @@ export function App() {
           </Routes>
         </div>
       </AppShell>
+      <Palette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        openScreen={openScreen}
+        hasProject={workspace.project !== null}
+        onProjectOpened={reload}
+      />
     </TooltipProvider>
   )
 }

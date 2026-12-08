@@ -81,7 +81,7 @@ describe('screening screen', () => {
     )
 
     expect(await screen.findByText('Kept')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Undecided' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Undecided/ }))
     expect(screen.queryByText('Kept')).toBeNull()
     expect(screen.getByText('Waiting')).toBeTruthy()
 

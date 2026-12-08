@@ -10,7 +10,7 @@ describe('literature.chat', () => {
     const shown = fixtures.passages.find((p) => !p.hiddenTextFlag && /transformer/i.test(p.text))
     expect(shown).toBeDefined()
     const madeUp = 'pas_00000000-0000-4000-8000-000000000999'
-    const { runner, queries } = setup({
+    const { runner, queries, events } = setup({
       fakeScript: [
         JSON.stringify({ answer: 'Transformers use attention.', passageIds: [shown?.id, madeUp] }),
       ],
@@ -27,6 +27,13 @@ describe('literature.chat', () => {
       ['researcher', 'transformer', []],
       ['assistant', 'Transformers use attention.', [shown?.id]],
     ])
+    // The answer streamed to the screen as it was written.
+    const drafts = events.flatMap((e) =>
+      e.type === 'progress' && typeof (e.data as { draft?: unknown })?.draft === 'string'
+        ? [(e.data as { draft: string }).draft]
+        : [],
+    )
+    expect(drafts.at(-1)).toBe('Transformers use attention.')
   })
 
   it('says so when no passage matches, without calling a model', async () => {
