@@ -540,29 +540,54 @@ describe('verifyAndPersistClaim', () => {
     expect(claimRow?.verdicts).toBeNull()
   })
 
-  it('does not run AI literature verification on run-only claims and returns unsure or failed', async () => {
+  it('does not run AI literature verification on run-only claims; the run numbers decide', async () => {
     const { project } = setup()
     const ports = createFakePorts()
     const forAgentSpy = vi.fn(() => [])
     const models: ModelRegistry = { forAgent: forAgentSpy }
+    const runOnly = (text: string) =>
+      seedSectionAndClaim(project.db, { text, passageIds: [], runIds: [fixtures.runs[0].id] })
+        .claimId
 
-    const { claimId: okRunClaim } = seedSectionAndClaim(project.db, {
-      text: 'Run achieved 28.9 BLEU.',
-      passageIds: [],
-      runIds: [fixtures.runs[0].id],
-    })
-    const res1 = await verifyAndPersistClaim(project.db, ports, okRunClaim, { models })
-    expect(forAgentSpy).not.toHaveBeenCalled()
-    expect(res1.status).toBe('unsure')
+    // Every number matches the cited run's metrics: the run proves the claim.
+    const res1 = await verifyAndPersistClaim(
+      project.db,
+      ports,
+      runOnly('Run achieved 28.9 BLEU.'),
+      {
+        models,
+      },
+    )
+    expect(res1.status).toBe('supported')
+    expect(res1.results[0]).toMatchObject({ check: 'claim', ok: true })
 
-    const { claimId: badRunClaim } = seedSectionAndClaim(project.db, {
-      text: 'Run achieved 99.5 BLEU.',
-      passageIds: [],
-      runIds: [fixtures.runs[0].id],
-    })
-    const res2 = await verifyAndPersistClaim(project.db, ports, badRunClaim, { models })
-    expect(forAgentSpy).not.toHaveBeenCalled()
+    // A number the run does not hold.
+    const res2 = await verifyAndPersistClaim(
+      project.db,
+      ports,
+      runOnly('Run achieved 99.5 BLEU.'),
+      {
+        models,
+      },
+    )
     expect(res2.status).toBe('failed')
+
+    // No number at all: nothing for the run to prove.
+    const res3 = await verifyAndPersistClaim(project.db, ports, runOnly('The run did well.'), {
+      models,
+    })
+    expect(res3.status).toBe('unsure')
+
+    // A traced number next to a placeholder still waits for the missing value.
+    const res4 = await verifyAndPersistClaim(
+      project.db,
+      ports,
+      runOnly('Run achieved 28.9 BLEU and [VALUE: verify] F1.'),
+      { models },
+    )
+    expect(res4.status).toBe('unsure')
+
+    expect(forAgentSpy).not.toHaveBeenCalled()
   })
 
   it('updates existing rows idempotently on rerun and recovers after fixing claim', async () => {
