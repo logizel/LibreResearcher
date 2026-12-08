@@ -1,13 +1,13 @@
 import type { KeyTestResult, ProviderConfig } from '@libre/contracts'
-import { Badge, Button, Input, Label, Select } from '@libre/ui'
+import { Badge, Button, Combobox, Input, Label, Select } from '@libre/ui'
 import { ChevronRight, KeyRound } from 'lucide-react'
-import { useId, useState } from 'react'
+import { useState } from 'react'
 import { NO_KEY, presetOf } from '../../../shared/providerPresets'
 import { ErrorNote } from '../../ErrorNote'
 import { PROVIDER_KINDS } from '../../providers'
 import { useAction } from '../../useAction'
 import { WeakStorageQuestion } from '../WeakStorageQuestion'
-import type { ModelList } from './ModelPicker'
+import { freeBadge, type ModelList } from './ModelPicker'
 
 /**
  * One provider: its key, a test call, and its details. Each provider has exactly one key; every
@@ -35,7 +35,6 @@ export function ProviderCard({
 }) {
   const { error, run } = useAction()
   const preset = presetOf(provider)
-  const listId = useId()
   const [key, setKey] = useState('')
   const [confirming, setConfirming] = useState(false)
   const [model, setModel] = useState(testModel)
@@ -158,23 +157,20 @@ export function ProviderCard({
       )}
 
       <div className="flex flex-wrap items-end gap-2">
-        <Label className="flex min-w-64 flex-1 flex-col gap-1 text-xs font-medium">
-          Model to test with
-          <Input
-            list={listId}
-            value={model}
-            placeholder={firstListed || 'Such as the model an agent will use'}
-            onFocus={loadList}
-            onChange={(e) => setModel(e.target.value)}
-          />
-          {list?.status === 'ok' && (
-            <datalist id={listId}>
-              {list.models.map((m) => (
-                <option key={m} value={m} />
-              ))}
-            </datalist>
-          )}
-        </Label>
+        <div className="flex min-w-64 flex-1 flex-col gap-1 text-xs font-medium">
+          <span>Model to test with</span>
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: loads the list when the field inside gets focus */}
+          <div onFocus={loadList}>
+            <Combobox
+              aria-label="Model to test with"
+              value={model}
+              options={list?.status === 'ok' ? list.models : []}
+              placeholder={firstListed || 'Such as the model an agent will use'}
+              onChange={setModel}
+              renderOption={freeBadge}
+            />
+          </div>
+        </div>
         <Button
           onClick={() => run(() => testWith(modelToTest))}
           disabled={!stored || modelToTest === '' || test === 'running'}

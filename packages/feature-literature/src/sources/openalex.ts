@@ -54,7 +54,7 @@ function toPaper(work: OpenAlexWork): SourcePaper | null {
     year: work.publication_year ?? 0,
     authors: (work.authorships ?? [])
       .map((a) => a.author?.display_name?.trim())
-      .filter((name): name is string => Boolean(name)),
+      .filter((name): name is string => Boolean(name) && !/\d/.test(name as string)),
     venue: work.primary_location?.source?.display_name ?? undefined,
     abstract: reconstructAbstract(work.abstract_inverted_index),
     oaPdfUrl:

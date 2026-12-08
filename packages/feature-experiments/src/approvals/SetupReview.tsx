@@ -1,7 +1,7 @@
 import type { ApprovalViewProps } from '@libre/contracts'
-import { Button, CodeBlock, cn, Textarea, ValuePill } from '@libre/ui'
+import { Button, CodeBlock, cn, Input, Label, Select, Textarea, ValuePill } from '@libre/ui'
 import { useState } from 'react'
-import { type SetupProposal, SetupProposalSchema } from '../protocol'
+import { LIMIT_BOUNDS, type SetupProposal, SetupProposalSchema } from '../protocol'
 
 type Script = keyof SetupProposal['files']
 const SCRIPTS: { file: Script; what: string }[] = [
@@ -31,16 +31,39 @@ function Fact({ label, children }: { label: string; children: React.ReactNode })
 /**
  * `experiment_setup` in the Assistant and the Inbox: what will be locked (data, eval.py, metric),
  * how runs are limited, and the scripts themselves. Approve to lock it and start the baseline.
- * Changing the setup goes through "Everything, or edit", which sends the same shape back.
+ * The metric, the goal and the run limits can be changed here; the answer is then `edited`, with
+ * the same shape. Anything else can be changed as JSON under "Details" in the Inbox.
  */
 export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
   const parsed = SetupProposalSchema.safeParse(approval.payload)
   const [tab, setTab] = useState<Script>('method.py')
   const [rejecting, setRejecting] = useState(false)
   const [reason, setReason] = useState('')
+  const [edits, setEdits] = useState<{
+    metric?: string
+    goal?: SetupProposal['goal']
+    runs?: number
+    minutesPerRun?: number
+  }>({})
 
   if (!parsed.success) return null
-  const s = parsed.data
+  const original = parsed.data
+  const s: SetupProposal = {
+    ...original,
+    metric: edits.metric ?? original.metric,
+    goal: edits.goal ?? original.goal,
+    limits: {
+      ...original.limits,
+      runs: edits.runs ?? original.limits.runs,
+      minutesPerRun: edits.minutesPerRun ?? original.limits.minutesPerRun,
+    },
+  }
+  const changed = JSON.stringify(s) !== JSON.stringify(original)
+  const check = SetupProposalSchema.safeParse(s)
+  const problem = check.success
+    ? null
+    : check.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')
+  const madeBy = original.files['prepare.py'] !== null
   const scripts = SCRIPTS.filter((x) => s.files[x.file] !== null)
   const current = s.files[tab] ?? s.files['method.py']
 
@@ -73,7 +96,9 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
         </Fact>
         <Fact label="Data">
           {s.data.files.length === 0
-            ? 'none given'
+            ? madeBy
+              ? 'made by prepare.py'
+              : 'none given'
             : `${s.data.files.length} ${s.data.files.length === 1 ? 'file' : 'files'}, ${bytes(s.data.totalBytes)}`}
         </Fact>
         <Fact label="Packages">
@@ -95,7 +120,9 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
 
       {s.notes.trim() && (
         <div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs leading-relaxed">
-          <div className="mb-0.5 font-medium text-muted-foreground">Notes from the agent</div>
+          <div className="mb-0.5 font-medium text-muted-foreground">
+            {s.source === 'agent' ? 'Notes from the agent' : 'Notes'}
+          </div>
           <p className="m-0 whitespace-pre-wrap">{s.notes}</p>
         </div>
       )}
@@ -126,6 +153,58 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
         <CodeBlock code={current} filename={tab} maxHeight="18rem" />
       </div>
 
+      <fieldset className="m-0 grid grid-cols-2 gap-3 rounded-lg border border-border p-3 sm:grid-cols-4">
+        <legend className="px-1 text-2xs font-medium text-muted-foreground">
+          Before you approve
+        </legend>
+        <Label className="flex flex-col gap-1 text-xs font-medium">
+          Metric key
+          <Input
+            value={s.metric}
+            onChange={(e) => setEdits({ ...edits, metric: e.target.value.trim() })}
+            className="h-8 font-mono text-xs"
+          />
+        </Label>
+        <Label className="flex flex-col gap-1 text-xs font-medium">
+          Goal
+          <Select
+            value={s.goal}
+            onChange={(e) => setEdits({ ...edits, goal: e.target.value as SetupProposal['goal'] })}
+            className="h-8 text-xs"
+          >
+            <option value="maximize">maximize</option>
+            <option value="minimize">minimize</option>
+          </Select>
+        </Label>
+        <Label className="flex flex-col gap-1 text-xs font-medium">
+          Changes per job
+          <Input
+            type="number"
+            min={LIMIT_BOUNDS.runs.min}
+            max={LIMIT_BOUNDS.runs.max}
+            value={s.limits.runs}
+            onChange={(e) => setEdits({ ...edits, runs: Number(e.target.value) })}
+            className="h-8 text-xs"
+          />
+        </Label>
+        <Label className="flex flex-col gap-1 text-xs font-medium">
+          Minutes per run
+          <Input
+            type="number"
+            min={LIMIT_BOUNDS.minutesPerRun.min}
+            max={LIMIT_BOUNDS.minutesPerRun.max}
+            value={s.limits.minutesPerRun}
+            onChange={(e) => setEdits({ ...edits, minutesPerRun: Number(e.target.value) })}
+            className="h-8 text-xs"
+          />
+        </Label>
+        {problem && (
+          <p role="alert" className="col-span-full m-0 text-xs text-danger">
+            {problem}
+          </p>
+        )}
+      </fieldset>
+
       {rejecting ? (
         <div className="flex flex-col gap-2">
           <Textarea
@@ -152,8 +231,15 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
         </div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="primary" onClick={() => onRespond({ decision: 'approved' })}>
-            Approve and run the baseline
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={problem !== null}
+            onClick={() =>
+              onRespond(changed ? { decision: 'edited', value: s } : { decision: 'approved' })
+            }
+          >
+            {changed ? 'Approve my changes and run the baseline' : 'Approve and run the baseline'}
           </Button>
           <Button size="sm" variant="ghost-muted" onClick={() => setRejecting(true)}>
             Reject

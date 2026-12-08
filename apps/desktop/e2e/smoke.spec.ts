@@ -87,7 +87,7 @@ test('demo job runs through approval and audit', async () => {
 
   await nav('/jobs').click()
   const job = page.getByRole('article', { name: 'test.demo' })
-  await expect(job.getByText('succeeded')).toBeVisible()
+  await expect(job.getByText('Done', { exact: true })).toBeVisible()
   await expect(job.getByText('starting').first()).toBeVisible()
   await expect(page.getByRole('cell', { name: 'demo.done' })).toBeVisible()
   expect(await feature('items.list')).toMatchObject([{ label: 'demo' }])
@@ -154,10 +154,10 @@ test('without fake ports, the areas’ own ports are used', async () => {
   await startJob('test.parent', null)
   await nav('/jobs').click()
   await expect(
-    page.getByRole('article', { name: 'test.parent' }).getByText('succeeded'),
+    page.getByRole('article', { name: 'test.parent' }).getByText('Done', { exact: true }),
   ).toBeVisible()
   await expect(
-    page.getByRole('article', { name: 'test.demo' }).getByText('waiting_approval'),
+    page.getByRole('article', { name: 'test.demo' }).getByText('Waiting for you'),
   ).toBeVisible()
   expect(await feature('items.list')).toEqual([])
 })
@@ -459,7 +459,7 @@ test('the worker restarts once after a crash, then reports the error', async () 
   })
 
   await nav('/jobs').click()
-  const jobs = page.getByRole('article', { name: 'test.demo' }).getByText('waiting_approval')
+  const jobs = page.getByRole('article', { name: 'test.demo' }).getByText('Waiting for you')
   await startJob('test.demo', { label: 'one' })
   await expect(jobs).toHaveCount(1)
   const hanging = feature('hang')

@@ -57,8 +57,10 @@ export function manuscriptMarkdown(opts: {
   const header: Record<string, string | string[]> = { title: opts.title }
   if (opts.anonymous) header.author = ['Anonymous authors']
   if (abstract?.text.trim()) header.abstract = abstract.text.trim()
+  // The AI-use statement stays in the app, for a venue's submission form: it is not part of
+  // the paper's text.
   const body = opts.sections
-    .filter((s) => s !== abstract && s.text.trim())
+    .filter((s) => s !== abstract && s.text.trim() && !sameTitle(s.title, 'AI-use statement'))
     .map((s) => `# ${s.title}\n\n${docToMarkdown(s.doc, opts.citeKey)}`)
   return [yamlBlock(header), ...body, '# References\n\n::: {#refs}\n:::', ''].join('\n\n')
 }
@@ -102,7 +104,7 @@ export function createExportJob(deps: ExportDeps = {}): JobHandler<ExportInput> 
         finalChecksId: checks.id,
         checks: checks.results.map((r) => ({ check: r.check, ok: r.ok, detail: r.detail })),
         statement:
-          'I have read the whole manuscript, I take responsibility for every claim in it, and I will disclose the use of AI as the AI-use statement describes.',
+          'I have read the whole manuscript, I take responsibility for every claim in it, and I will disclose the use of AI wherever the venue asks for it.',
       })
       if (outcome.status === 'rejected') return { exported: 0 }
       // The researcher may have edited while the sign-off was waiting.

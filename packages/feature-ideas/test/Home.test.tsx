@@ -35,7 +35,9 @@ const overview: IdeasOverview = {
     },
   ],
   chosenGapId: null,
-  passages: { [passageId]: { paperId: 'pap_1' as never, page: 3, text: 'x' } },
+  passages: {
+    [passageId]: { paperId: 'pap_1' as never, page: 3, text: 'x', cite: 'Najm et al. 2026' },
+  },
 }
 
 describe('ideas home screen', () => {
@@ -67,7 +69,7 @@ describe('ideas home screen', () => {
     expect(screen.getByRole('heading', { name: 'Ideas' })).toBeTruthy()
     expect(await screen.findByText('Nobody tried attention on low-resource pairs')).toBeTruthy()
     expect(screen.getByText('Too small')).toBeTruthy()
-    expect(screen.getByRole('link', { name: 'page 3' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: 'Najm et al. 2026 · p. 3' })).toBeTruthy()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Choose this gap' }))
     await vi.waitFor(() =>

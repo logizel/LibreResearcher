@@ -200,7 +200,8 @@ export function ScreeningApproval({ approval, onRespond, open }: ApprovalViewPro
       )}
 
       <p className="m-0 text-muted-foreground">
-        Approving applies these decisions and confirms the evidence cells. You can change any paper
+        Approving applies these decisions
+        {evidence.length > 0 ? ' and confirms the evidence cells' : ''}. You can change any paper
         later on the Screening screen.
       </p>
       <div className="flex flex-wrap gap-2">

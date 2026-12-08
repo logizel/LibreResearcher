@@ -259,7 +259,25 @@ export const reviewJob: JobHandler<ReviewInput> = {
 
     const gap = await ctx.ports.ideas.getChosenGap()
     const sent: string[] = []
+    // Points for drafting go out as one redraft: separate redrafts would run side by side, each
+    // from the same old text, and the last one to finish would undo the others.
+    const forDrafting = picked.filter((p) => p.sendTo === 'drafting')
+    if (forDrafting.length > 0 && !gap) {
+      throw new Error('Choose a gap on the Ideas screen before sending points to drafting.')
+    }
+    if (forDrafting.length > 0 && gap) {
+      ctx.enqueue(
+        `send:draft:${sha256(forDrafting.map((p) => p.id).join(',')).slice(0, 12)}`,
+        sharedJob('writing.draft', {
+          gapId: gap.id,
+          request: forDrafting.map((p) => `- ${p.text.replace(/\s+/g, ' ')}`).join('\n'),
+        }),
+      )
+      sent.push(...forDrafting.map((p) => p.id))
+      ctx.progress(`Sent ${forDrafting.length} point(s) to drafting, as one redraft`)
+    }
     for (const [i, p] of picked.entries()) {
+      if (p.sendTo === 'drafting') continue
       if (p.sendTo === 'research') {
         const id = `review-${sha256(p.id).slice(0, 8)}`
         ctx.enqueue(
@@ -270,16 +288,12 @@ export const reviewJob: JobHandler<ReviewInput> = {
           }),
         )
       } else if (!gap) {
-        throw new Error(
-          'Choose a gap on the Ideas screen before sending points to experiments or drafting.',
-        )
-      } else if (p.sendTo === 'experiment') {
+        throw new Error('Choose a gap on the Ideas screen before sending points to experiments.')
+      } else {
         ctx.enqueue(
           `send:${p.id}`,
           sharedJob('experiments.experiment', { gapId: gap.id, request: p.text }),
         )
-      } else {
-        ctx.enqueue(`send:${p.id}`, sharedJob('writing.draft', { gapId: gap.id, request: p.text }))
       }
       sent.push(p.id)
       ctx.progress(`Sent point ${i + 1} of ${picked.length} to ${p.sendTo}`)

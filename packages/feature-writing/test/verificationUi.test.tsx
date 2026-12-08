@@ -320,6 +320,28 @@ describe('writing verification UI', () => {
     ).toBe(false)
   })
 
+  it('removes a claim block from the editor with its Remove button', async () => {
+    createFakeEnv({
+      claim: {
+        id: CLM_1,
+        sectionId: SEC_1,
+        text: 'The model "achieves 28.4 BLEU".',
+        passageIds: [fixtures.passages[1].id],
+        runIds: [],
+        status: 'failed',
+      },
+    })
+    const { container } = renderWorkspace()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Remove claim' })).toBeTruthy()
+    })
+    expect(container.querySelector(`.ProseMirror [data-claim-id="${CLM_1}"]`)).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove claim' }))
+    await waitFor(() => {
+      expect(container.querySelector(`.ProseMirror [data-claim-id="${CLM_1}"]`)).toBeNull()
+    })
+  })
+
   it('shows enqueue errors and re-enables verify after failed or cancelled jobs', async () => {
     const env = createFakeEnv({
       claim: {

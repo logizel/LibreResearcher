@@ -9,7 +9,7 @@ import {
   type ModelRef,
   type ProgressData,
 } from '@libre/contracts'
-import { PYTHON_VERSION } from '@libre/core'
+import { describeModelError, PYTHON_VERSION } from '@libre/core'
 import { z } from 'zod'
 import {
   draftPrompt,
@@ -614,7 +614,25 @@ async function runLoop(
         attempt,
         attempts: total,
       })
-      const proposed = await proposeMethod(agent.model, prompt, ctx.signal)
+      let proposed: Awaited<ReturnType<typeof proposeMethod>>
+      try {
+        proposed = await proposeMethod(agent.model, prompt, ctx.signal)
+      } catch (e) {
+        ctx.signal.throwIfAborted()
+        // The runs so far are logged and scored. A model that cannot answer now (a limit of its
+        // plan, say) ends the job there instead of failing it and hiding that work.
+        if (attempt === 1) throw e
+        const reason = describeModelError(e) ?? (e instanceof Error ? e.message : String(e))
+        ctx.audit({
+          actor: 'agent',
+          action: 'experiment.stopped',
+          model: agent.ref,
+          promptHash: sha256(prompt),
+          detail: { afterChanges: attempt - 1, reason },
+        })
+        report(`Stopped after ${attempt - 1} of ${total} changes: ${reason}`, attempt - 1)
+        return
+      }
       ctx.step()
       const seq = Math.max(...rows.map((r) => r.seq)) + 1
       pending = {

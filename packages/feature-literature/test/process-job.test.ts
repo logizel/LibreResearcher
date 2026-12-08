@@ -77,6 +77,35 @@ describe('literature.process', () => {
     expect(count(project, 'lit_passage_vec')).toBe(2)
   })
 
+  it('reads the same papers when it runs again, not the next ones', async () => {
+    const { project, runner } = setup({
+      module: createLiteratureModule({
+        process: {
+          download,
+          extractDocling: async () => extracted,
+          hiddenText: async () => [],
+          embedder,
+        },
+      }),
+    })
+    savePapers({ db: project.db }, [
+      { doi: '10.1/a', title: 'A', year: 2024, authors: [], sources: ['crossref'] },
+      { doi: '10.1/b', title: 'B', year: 2024, authors: [], sources: ['crossref'] },
+    ])
+
+    runner.enqueue('literature', 'literature.process', { limit: 1 })
+    await runner.tick()
+    const job = runner.list().find((j) => j.type === 'literature.process')
+    expect(count(project, 'lit_passages')).toBe(1)
+
+    // A restart runs the job again from the start. It must not pick the paper that is next now.
+    project.sqlite.prepare("update core_jobs set status = 'queued' where id = ?").run(job?.id)
+    await runner.tick()
+    expect(count(project, 'lit_passages')).toBe(1)
+    const states = project.sqlite.prepare('select pdf_status from lit_papers').all()
+    expect(states).toContainEqual({ pdf_status: null })
+  })
+
   it('falls back to PDF.js when Docling fails', async () => {
     const { project, runner } = setup({
       module: createLiteratureModule({

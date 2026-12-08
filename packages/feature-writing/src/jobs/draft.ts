@@ -9,11 +9,10 @@ import {
   type JobHandler,
   type Passage,
   type PassageId,
-  type Run,
   type RunId,
   SectionIdSchema,
 } from '@libre/contracts'
-import { assembleContext, retryOnBadShape } from '@libre/core'
+import { retryOnBadShape } from '@libre/core'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { checkNumbersMatch } from '../checks/numbersMatch'
@@ -22,6 +21,7 @@ import { writeSection } from '../db/sections'
 import { type DraftBlock, docFromBlocks } from '../doc'
 import { stableClaimId } from '../ids'
 import { GENERATED_SECTIONS } from '../venues'
+import { draftContext } from './draftContext'
 
 /** What the drafting model writes for one section. */
 export const DraftSectionSchema = z.object({
@@ -56,15 +56,20 @@ const asClaim = (text: string): Claim => ({
 
 const sha256 = (text: string) => createHash('sha256').update(text).digest('hex')
 
-function runsText(runs: Run[]): string {
-  if (runs.length === 0) return '### Experiment runs\nNone.'
-  const lines = runs.map((r) => {
-    const metrics = Object.entries(r.metrics)
-      .map(([k, v]) => `${k}=${v}`)
-      .join(', ')
-    return `- [${r.id}] ${r.kept ? 'kept' : 'discarded'}; ${metrics}; change: ${r.methodDiff.slice(0, 300)}`
-  })
-  return `### Experiment runs\n${lines.join('\n')}`
+/**
+ * The sections a redraft touches. The request holds one reviewer point per line. A point that
+ * names sections ("the Method section…") redrafts those; a point that names none redrafts every
+ * section, and so does a draft with no request.
+ */
+export function sectionsFor(all: string[], request?: string): string[] {
+  const points = (request ?? '')
+    .split('\n')
+    .map((p) => p.trim().toLowerCase())
+    .filter(Boolean)
+  if (points.length === 0) return all
+  const named = points.map((p) => all.filter((t) => p.includes(t.toLowerCase())))
+  if (named.some((n) => n.length === 0)) return all
+  return all.filter((t) => named.some((n) => n.includes(t)))
 }
 
 export function draftPrompt(opts: {
@@ -84,19 +89,22 @@ export function draftPrompt(opts: {
     '',
     'Write the section as a list of blocks:',
     '- "claim": one sentence that states a fact, a finding of prior work, or a result. Every claim',
-    '  cites the passages (pas_...) or experiment runs (run_...) that support it, by their exact',
-    '  ids from below. Every number in a claim must appear in a cited passage or run.',
+    '  cites the passages (P1, P2…) or experiment runs (R1, R2…) that support it, by their exact',
+    '  labels from below, in passageIds and runIds. Every number in a claim must appear in a cited',
+    '  passage or run.',
     '- "text": connecting prose with no facts, no numbers and no findings: transitions, the plan of',
     '  the section, the research question in your own words.',
     'Never invent an id, a number, a paper or a result. Quote a passage only word for word, inside',
     'double quotes. If the sources do not support something, leave it out.',
-    ...(opts.request ? ['', `Revise the section to address this point: ${opts.request}`] : []),
+    ...(opts.request
+      ? ['', 'Revise the section to address these reviewer points:', opts.request]
+      : []),
     ...(opts.previous ? ['', '## The current version of this section', opts.previous] : []),
     '',
     opts.context,
     '',
     'Answer with one JSON object:',
-    '{ "blocks": [{ "kind": "text", "text": "..." }, { "kind": "claim", "text": "...", "passageIds": ["pas_..."], "runIds": [] }] }',
+    '{ "blocks": [{ "kind": "text", "text": "..." }, { "kind": "claim", "text": "...", "passageIds": ["P1"], "runIds": ["R2"] }] }',
   ].join('\n')
 }
 
@@ -127,19 +135,11 @@ export const draftJob: JobHandler<DraftJobInput> = {
     const toWrite = profile.requiredSections.filter(
       (t) => !GENERATED_SECTIONS.some((g) => sameTitle(g, t)),
     )
-    // A reviewer's point that names sections redrafts only those; otherwise every section.
-    const named = input.request
-      ? toWrite.filter((t) => input.request?.toLowerCase().includes(t.toLowerCase()))
-      : []
-    const sections = named.length > 0 ? named : toWrite
+    const sections = sectionsFor(toWrite, input.request)
 
     const evidence = await ctx.ports.evidence.getConfirmedTable()
     const runs = await ctx.ports.runs.listRuns()
-    const runIds = new Set(runs.map((r) => r.id))
     const brief = (await ctx.ports.papers.getBrief?.()) ?? undefined
-    const evidenceLines = evidence.map(
-      (c) => `- ${c.paperId} ${c.column}: ${c.value} [${c.passageId}]`,
-    )
     const existing = loadManuscript(ctx.db)
 
     for (const [n, title] of sections.entries()) {
@@ -147,29 +147,26 @@ export const draftJob: JobHandler<DraftJobInput> = {
       ctx.signal.throwIfAborted()
       ctx.progress(`Drafting ${title}`, { done: n, total: sections.length })
 
-      // The passages the model may cite: the gap's, the evidence table's, and the best matches.
-      const ids = new Set<PassageId>([...gap.evidence, ...evidence.map((c) => c.passageId)])
+      // The passages the model may cite, most relevant first: the gap's, the best matches for
+      // this section, then the evidence table's. As many as fit go into the prompt.
       const hits = await ctx.ports.passages.searchPassages({
         text: `${title}: ${gap.description}`,
         limit: 15,
       })
-      for (const h of hits) ids.add(h.passage.id)
+      const ids = new Set<PassageId>([
+        ...gap.evidence,
+        ...hits.map((h) => h.passage.id),
+        ...evidence.map((c) => c.passageId),
+      ])
       const passages: Passage[] = []
       for (const id of [...ids].slice(0, 60)) {
         const p = await ctx.ports.passages.getPassage(id)
         if (p) passages.push(p)
       }
-      const shown = new Set(passages.map((p) => p.id))
+      const labelled = await draftContext(ctx, { brief, evidence, runs, passages })
 
       const current = existing.find((s) => sameTitle(s.title, title))
-      const context = assembleContext({
-        brief,
-        inputs: [
-          `### Evidence table\n${evidenceLines.join('\n') || 'Empty.'}`,
-          runsText(runs),
-        ].join('\n\n'),
-        passages,
-      })
+      const context = labelled.text
       const prompt = draftPrompt({
         section: title,
         sections: profile.requiredSections,
@@ -193,25 +190,51 @@ export const draftJob: JobHandler<DraftJobInput> = {
 
       const runById = new Map(runs.map((r) => [r.id, r]))
       const passageById = new Map(passages.map((p) => [p.id, p]))
+      // A cited passage of the table that was not loaded above: load it for the numbers check.
+      for (const b of output.blocks) {
+        for (const cited of [...(b.passageIds ?? []), ...labelled.citedIn(b.text)]) {
+          const id = labelled.passage(cited)
+          if (id && !passageById.has(id)) {
+            const p = await ctx.ports.passages.getPassage(id)
+            if (p) passageById.set(id, p)
+          }
+        }
+      }
       const claims: { id: ClaimId; text: string; passageIds: PassageId[]; runIds: RunId[] }[] = []
       const written = output.blocks.filter((b) => b.text.trim() !== '').slice(0, MAX_BLOCKS)
       const blocks: DraftBlock[] = written.map((b, i) => {
         if (b.kind.trim().toLowerCase() !== 'claim') {
           // Connecting text may not carry numbers: any number in it traces to nothing.
-          return { kind: 'text', text: checkNumbersMatch(asClaim(b.text), [], []).sanitizedText }
+          const prose = labelled.clean(b.text)
+          return {
+            kind: 'text',
+            text: prose.restore(checkNumbersMatch(asClaim(prose.text), [], []).sanitizedText),
+          }
         }
-        const passageIds = (b.passageIds ?? [])
-          .map((id) => id.trim())
-          .filter((id): id is PassageId => shown.has(id as PassageId))
-        const cited = (b.runIds ?? [])
-          .map((id) => id.trim())
-          .filter((id): id is RunId => runIds.has(id as RunId))
+        // Models mix the lists up ("R2" among the passages) or cite in the text ("[P3]"), so
+        // every label the block names counts, sorted by what it resolves to.
+        const named = [...(b.passageIds ?? []), ...(b.runIds ?? []), ...labelled.citedIn(b.text)]
+        const passageIds = [
+          ...new Set(
+            named
+              .map((cited) => labelled.passage(cited))
+              .filter((id): id is PassageId => id !== undefined && passageById.has(id)),
+          ),
+        ]
+        const cited = [
+          ...new Set(
+            named.map((c) => labelled.run(c)).filter((id): id is RunId => id !== undefined),
+          ),
+        ]
         const id = stableClaimId(`${ctx.jobId}:${title}:${i}`)
-        const text = checkNumbersMatch(
-          asClaim(b.text),
-          passageIds.flatMap((pid) => passageById.get(pid) ?? []),
-          cited.flatMap((rid) => runById.get(rid) ?? []),
-        ).sanitizedText
+        const prose = labelled.clean(b.text, { claim: true })
+        const text = prose.restore(
+          checkNumbersMatch(
+            asClaim(prose.text),
+            passageIds.flatMap((pid) => passageById.get(pid) ?? []),
+            cited.flatMap((rid) => runById.get(rid) ?? []),
+          ).sanitizedText,
+        )
         claims.push({ id, text, passageIds, runIds: cited })
         return { kind: 'claim', claimId: id, text, passageIds, runIds: cited }
       })

@@ -141,6 +141,11 @@ export type IpcInvoke = {
   'approvals:respond': (res: ApprovalResponse) => Promise<void>
   /** The open project's audit log, oldest first. */
   'audit:list': () => Promise<AuditEntry[]>
+  /**
+   * The newest progress messages of each job of the open project, oldest first, as main saw them
+   * since the project opened. A window that loads again uses it to show what running jobs are doing.
+   */
+  'jobs:progressLog': () => Promise<Record<string, Array<IpcEvents['jobs:progress']>>>
   /** Answers with whatever the query returned. Binary data arrives as `Uint8Array`. */
   'feature:call': (req: FeatureCallRequest) => Promise<unknown>
   'keys:set': (req: KeySetRequest) => Promise<KeySetResult>
@@ -187,6 +192,7 @@ export const IpcRequestSchemas = {
   'approvals:list': NoArgument,
   'approvals:respond': ApprovalResponseSchema,
   'audit:list': NoArgument,
+  'jobs:progressLog': NoArgument,
   'feature:call': FeatureCallRequestSchema,
   'keys:set': KeySetRequestSchema,
   'keys:test': KeyTestRequestSchema,

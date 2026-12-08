@@ -11,6 +11,9 @@ import { z } from 'zod'
 
 const MAX_RECENT = 10
 
+/** A folder without trailing slashes, so "/a/b/" and "/a/b" are one project. */
+const sameDir = (dir: string) => dir.replace(/(?<=.)[\\/]+$/, '')
+
 const FileSchema = z.object({ models: SettingsSchema, recent: z.array(RecentProjectSchema) })
 type File = z.infer<typeof FileSchema>
 
@@ -62,11 +65,25 @@ export function createSettingsStore(file: string): SettingsStore {
   return {
     get: () => state.models,
     set: (models) => save({ ...state, models }),
-    recent: () => state.recent,
-    addRecent: ({ dir, name }) =>
+    // "/a/b/" and "/a/b" are one project. Older files may hold both, so reading drops repeats too.
+    recent: () => {
+      const seen = new Set<string>()
+      return state.recent.filter((r) => {
+        const key = sameDir(r.dir)
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+    },
+    addRecent: ({ dir, name }) => {
+      const key = sameDir(dir)
       save({
         ...state,
-        recent: [{ dir, name }, ...state.recent.filter((r) => r.dir !== dir)].slice(0, MAX_RECENT),
-      }),
+        recent: [{ dir: key, name }, ...state.recent.filter((r) => sameDir(r.dir) !== key)].slice(
+          0,
+          MAX_RECENT,
+        ),
+      })
+    },
   }
 }

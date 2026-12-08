@@ -169,7 +169,7 @@ export function zoteroClient(key: string, signal: AbortSignal, deps: ZoteroDeps 
   async function json<T>(pathAndQuery: string): Promise<{ body: T; headers: Headers }> {
     const res = await call(pathAndQuery)
     if (res.status === 403)
-      throw new Error('Zotero refused the key. Check it in Settings, under source keys.')
+      throw new Error('Zotero refused the key. Check it in Settings, under Scholarly sources.')
     if (!res.ok) throw new Error(`Zotero answered ${res.status}`)
     return { body: (await res.json()) as T, headers: res.headers }
   }
@@ -220,7 +220,7 @@ export function createZoteroJob(deps: ZoteroDeps = {}): JobHandler<ZoteroInput> 
     async run(ctx, raw) {
       const input = ZoteroInputSchema.parse(raw)
       const key = ctx.secret('zotero')
-      if (!key) throw new Error('Add your Zotero API key in Settings, under source keys.')
+      if (!key) throw new Error('Add your Zotero API key in Settings, under Scholarly sources.')
       const zotero = zoteroClient(key, ctx.signal, deps)
       ctx.progress('Connecting to Zotero')
       const userId = await zotero.userId()

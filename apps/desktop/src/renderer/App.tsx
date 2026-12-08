@@ -8,6 +8,7 @@ import { Assistant } from './assistant/Assistant'
 import { ScreenBoundary } from './ScreenBoundary'
 import { Approvals } from './screens/Approvals'
 import { Jobs } from './screens/Jobs'
+import { NoProject } from './screens/NoProject'
 import { Projects } from './screens/Projects'
 import { Settings } from './screens/Settings'
 import { Welcome } from './screens/Welcome'
@@ -188,12 +189,21 @@ export function App() {
                   key={path}
                   path={path}
                   element={
-                    <ScreenBoundary key={path}>
-                      {/* An area may load a heavy screen only when it is opened, with React.lazy. */}
-                      <Suspense fallback={<LoadingState label="Opening" timer={false} />}>
-                        <Component />
-                      </Suspense>
-                    </ScreenBoundary>
+                    loaded && !workspace.project ? (
+                      <NoProject
+                        path={location.pathname}
+                        module={m.id}
+                        onOpened={reload}
+                        openScreen={openScreen}
+                      />
+                    ) : (
+                      <ScreenBoundary key={path}>
+                        {/* An area may load a heavy screen only when it is opened, with React.lazy. */}
+                        <Suspense fallback={<LoadingState label="Opening" timer={false} />}>
+                          <Component />
+                        </Suspense>
+                      </ScreenBoundary>
+                    )
                   }
                 />
               )),

@@ -8,6 +8,7 @@ import { loadManuscript, saveVenue } from '../src/db/manuscript'
 import { wr_Claims, wr_Exports, wr_FinalChecks, wr_Reviews } from '../src/db/schema'
 import { writeSection } from '../src/db/sections'
 import { docFromBlocks } from '../src/doc'
+import { sectionsFor } from '../src/jobs/draft'
 import { createExportJob } from '../src/jobs/export'
 import { createFinalChecksJob } from '../src/jobs/finalChecks'
 import { createZoteroJob } from '../src/jobs/zotero'
@@ -85,6 +86,29 @@ describe('writing.draft', () => {
     expect(runner.list().filter((j) => j.type === 'writing.verifyClaim')).toHaveLength(2)
     expect(listAudit(project.db).filter((e) => e.action === 'draft.section')).toHaveLength(2)
   })
+
+  it('reads labels from either list or the text, and keeps the run numbers', async () => {
+    const run = fixtures.runs[0]
+    const metric = Object.values(run?.metrics ?? {})[0]
+    const section = JSON.stringify({
+      blocks: [{ kind: 'claim', text: `Our method reaches ${metric} [R1].`, passageIds: ['R1'] }],
+    })
+    const models = registry({ drafting: [[section]] })
+    const { runner, project } = setup({ models })
+    saveVenue(project.db, {
+      ...(VENUE_PRESETS.generic as VenueProfile),
+      requiredSections: ['Results'],
+    })
+
+    runner.enqueue('writing', 'writing.draft', { gapId: gap.id })
+    await runner.tick()
+    expect(runner.list().find((j) => j.type === 'writing.draft')?.status).toBe('succeeded')
+    const [claim] = loadManuscript(project.db).flatMap((s) => s.claims)
+    expect(claim?.runIds).toEqual([run?.id])
+    expect(claim?.text).toContain(String(metric))
+    expect(claim?.text).not.toContain('R1')
+    expect(claim?.text).not.toContain('[VALUE: verify]')
+  })
 })
 
 describe('writing.review', () => {
@@ -119,13 +143,63 @@ describe('writing.review', () => {
     await runner.tick()
     expect(runner.list().find((j) => j.type === 'writing.review')?.status).toBe('succeeded')
     const redraft = runner.list().find((j) => j.type === 'writing.draft')
-    expect(redraft?.input).toEqual({ gapId: gap.id, request: 'Clarify the Introduction' })
+    expect(redraft?.input).toEqual({ gapId: gap.id, request: '- Clarify the Introduction' })
     const statuses = project.db
       .select()
       .from(wr_Reviews)
       .all()
       .flatMap((r) => r.points.map((p) => p.status))
     expect(statuses.sort()).toEqual(['dismissed', 'dismissed', 'dismissed', 'sent'])
+  })
+})
+
+describe('sectionsFor', () => {
+  const all = ['Abstract', 'Method', 'Results']
+  it('redrafts the sections the points name, or all when a point names none', () => {
+    expect(sectionsFor(all)).toEqual(all)
+    expect(sectionsFor(all, '- Fix the Method\n- Shorten the Results')).toEqual([
+      'Method',
+      'Results',
+    ])
+    expect(sectionsFor(all, '- Fix the Method\n- Some citations look made up')).toEqual(all)
+  })
+})
+
+describe('writing.review with several points for drafting', () => {
+  it('sends them as one redraft', async () => {
+    const review = (texts: string[]) =>
+      JSON.stringify({
+        summary: 'S',
+        points: texts.map((text) => ({ text, sendTo: 'drafting' })),
+      })
+    const models = registry({
+      mockReviewer: [
+        [
+          review(['a']),
+          review(['b']),
+          review(['c']),
+          review(['Fix the Method', 'Cut the Results']),
+        ],
+      ],
+    })
+    const { runner, project } = setup({ models })
+    writeSection(project.db, {
+      title: 'Method',
+      order: 1,
+      doc: docFromBlocks([{ kind: 'text', text: 'A draft.' }]),
+      claims: [],
+    })
+    runner.enqueue('writing', 'writing.review', {})
+    await runner.tick()
+    const [approval] = runner.listApprovals('pending')
+    runner.respond(approval?.id as never, { decision: 'approved' })
+    await runner.tick()
+    const redrafts = runner.list().filter((j) => j.type === 'writing.draft')
+    expect(redrafts).toHaveLength(1)
+    expect(redrafts[0]?.input).toEqual({
+      gapId: gap.id,
+      request: '- Fix the Method\n- Cut the Results',
+    })
   })
 })
 

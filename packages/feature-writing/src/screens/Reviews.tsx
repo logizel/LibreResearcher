@@ -4,12 +4,15 @@ import {
   Button,
   Card,
   EmptyState,
+  Icon,
   invoke,
+  PageHeader,
   useApprovals,
   useFeatureCall,
   useJobs,
 } from '@libre/ui'
 import { useEffect, useState } from 'react'
+import { lastFailed } from './lastFailed'
 import { WritingTabs } from './WritingTabs'
 import './writing.css'
 
@@ -56,7 +59,7 @@ export function Reviews() {
   const [picked, setPicked] = useState<Set<string>>(new Set())
   const [actionError, setActionError] = useState<string | null>(null)
   const running = jobs.some((j) => j.type === 'writing.review' && ACTIVE.has(j.status))
-  const failed = jobs.find((j) => j.type === 'writing.review' && j.status === 'failed')
+  const failed = lastFailed(jobs, 'writing.review')
 
   // Start from the area chair's points.
   useEffect(() => {
@@ -83,27 +86,25 @@ export function Reviews() {
   return (
     <section className="wr-reviews flex flex-col gap-4">
       <WritingTabs />
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-semibold">Mock reviews</h1>
-          <p className="text-sm text-muted-foreground">
-            Several reviewer agents read the draft against the venue&apos;s criteria; an area chair
-            writes the meta-review. You choose which points go back to research, experiments or
-            drafting.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          disabled={running || Boolean(pending)}
-          onClick={() =>
-            act(() =>
-              invoke('jobs:enqueue', { module: 'writing', type: 'writing.review', input: {} }),
-            )
-          }
-        >
-          {running ? 'Reviewing…' : reviews.length ? 'Review again' : 'Review the draft'}
-        </Button>
-      </header>
+      <PageHeader
+        eyebrow="Manuscript"
+        title="Mock reviews"
+        description="Several reviewer agents read the draft against the venue's criteria; an area chair writes the meta-review. You choose which points go back to research, experiments or drafting."
+        actions={
+          <Button
+            variant="primary"
+            disabled={running || Boolean(pending)}
+            onClick={() =>
+              act(() =>
+                invoke('jobs:enqueue', { module: 'writing', type: 'writing.review', input: {} }),
+              )
+            }
+          >
+            <Icon.ListChecks aria-hidden />
+            {running ? 'Reviewing…' : reviews.length ? 'Review again' : 'Review the draft'}
+          </Button>
+        }
+      />
 
       {error && <Alert variant="error">{error}</Alert>}
       {actionError && <Alert variant="error">{actionError}</Alert>}
@@ -112,15 +113,21 @@ export function Reviews() {
       )}
 
       {reviews.length === 0 ? (
-        <EmptyState title="No reviews yet">
-          Draft the paper first, then press Review the draft.
+        <EmptyState
+          className="rounded-xl border border-dashed border-border"
+          icon={<Icon.ListChecks aria-hidden className="size-5" />}
+          title={running ? 'The reviewers are reading the draft' : 'No reviews yet'}
+        >
+          {running
+            ? 'Each reviewer writes a report, then the area chair sums them up. This takes a few minutes.'
+            : 'Draft the paper first, then press Review the draft.'}
         </EmptyState>
       ) : (
         <ul className="flex flex-col gap-3" aria-label="Reviews">
           {reviews.map((r) => (
             <li key={r.id}>
               <Card className={r.isAreaChair ? 'border-primary' : ''}>
-                <div className="flex flex-col gap-2 p-4">
+                <div className="flex flex-col gap-2">
                   <div className="flex items-center gap-2">
                     <h2 className="text-sm font-semibold">{r.reviewer}</h2>
                     {r.isAreaChair && <Badge>Meta-review</Badge>}

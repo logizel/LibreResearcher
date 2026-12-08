@@ -16,7 +16,7 @@ import {
   type SecretsStatus,
   type Settings as SettingsData,
 } from '@libre/contracts'
-import { Button, Input, Label } from '@libre/ui'
+import { Button, Input, Label, PageHeader } from '@libre/ui'
 import { Plus } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
@@ -218,11 +218,11 @@ export function Settings() {
 
   return (
     <section className="app-screen">
-      <h1>Settings</h1>
-      <p>
-        Two steps make the agents work: add the provider your key comes from and paste the key, then
-        pick the model the agents use.
-      </p>
+      <PageHeader
+        eyebrow="App"
+        title="Settings"
+        description="Two steps make the agents work: add the provider your key comes from and paste the key, then pick the model the agents use."
+      />
       <p className="app-note">
         Prompts, including unpublished ideas, go to the provider you choose.
       </p>

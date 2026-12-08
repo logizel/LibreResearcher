@@ -1,4 +1,4 @@
-import type { Paper } from '@libre/contracts'
+import { type Paper, personAuthors } from '@libre/contracts'
 
 // References for the export, made only from the paper records the project collected: BibTeX for
 // the LaTeX export and CSL JSON for Pandoc's citeproc. Nothing here is written by a model.
@@ -31,7 +31,8 @@ export function citeKeys(papers: Paper[]): Map<string, string> {
   const keys = new Map<string, string>()
   const used = new Set<string>()
   for (const p of papers) {
-    const author = asciiWord(familyName(p.authors[0] ?? 'anon')).toLowerCase() || 'anon'
+    const author =
+      asciiWord(familyName(personAuthors(p.authors)[0] ?? 'anon')).toLowerCase() || 'anon'
     const word =
       p.title
         .split(/\s+/)
@@ -76,7 +77,7 @@ export function toBibtex(papers: Paper[], keys = citeKeys(papers)): string {
       const fields: [string, string][] = [
         // Double braces keep the title's capitals as they are.
         ['title', `{${bibEscape(p.title)}}`],
-        ['author', p.authors.map(bibEscape).join(' and ') || 'Anonymous'],
+        ['author', personAuthors(p.authors).map(bibEscape).join(' and ') || 'Anonymous'],
         ['year', String(p.year || '')],
       ]
       if (p.venue)
@@ -120,7 +121,7 @@ export function toCslJson(papers: Paper[], keys = citeKeys(papers)): object[] {
             ? 'article-journal'
             : 'article',
       title: p.title,
-      author: p.authors.map(cslName),
+      author: personAuthors(p.authors).map(cslName),
       ...(p.year ? { issued: { 'date-parts': [[p.year]] } } : {}),
       ...(p.venue ? { 'container-title': p.venue } : {}),
       ...(p.doi ? { DOI: p.doi } : {}),

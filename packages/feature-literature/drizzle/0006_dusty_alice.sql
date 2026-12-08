@@ -1,0 +1,1 @@
+ALTER TABLE `lit_search_log` ADD `error` text;

@@ -3,9 +3,13 @@ import {
   Badge,
   Button,
   CodeBlock,
+  EmptyState,
   fieldClass,
+  Icon,
   invoke,
   LoadingState,
+  PageHeader,
+  StatTile,
   useApprovals,
   useFeatureCall,
   useJobs,
@@ -67,14 +71,20 @@ function DockerCard({ status, reload }: { status: DockerStatus; reload: () => vo
 
   if (status.state === 'ready') {
     return (
-      <p className="exp-docker text-sm text-text-muted">Docker {status.serverVersion} is ready.</p>
+      <span className="exp-docker inline-flex items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground">
+        <span aria-hidden className="size-1.5 rounded-full bg-success" />
+        Docker {status.serverVersion} is ready.
+      </span>
     )
   }
 
   const canInstall =
     status.state === 'missing' && (status.platform === 'darwin' || status.platform === 'win32')
   return (
-    <section className="exp-docker space-y-3" aria-label="Docker">
+    <section
+      className="exp-docker space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs"
+      aria-label="Docker"
+    >
       <Alert variant="warning">
         <div>
           <p className="font-medium">Experiments run in Docker, which is not ready.</p>
@@ -198,11 +208,35 @@ function StartCard({ dockerReady }: { dockerReady: boolean }) {
     )
   }
   if (!gaps.data) return <LoadingState label="Loading gaps" timer={false} />
-  if (gaps.data.gaps.length === 0) return <p className="text-sm">Choose a gap in Ideas first.</p>
+  if (gaps.data.gaps.length === 0) {
+    return (
+      <EmptyState
+        className="exp-start rounded-xl border border-dashed border-border"
+        icon={<Icon.Lightbulb aria-hidden className="size-5" />}
+        title="Choose a gap in Ideas first."
+      >
+        <p className="m-0 max-w-md text-sm text-muted-foreground">
+          An experiment tests one research gap. Find gaps in Ideas, pick one, and come back here.
+        </p>
+        <Button className="mt-2" onClick={() => window.location.assign('#/ideas')}>
+          <Icon.Lightbulb aria-hidden />
+          Open Ideas
+        </Button>
+      </EmptyState>
+    )
+  }
 
   return (
-    <section className="exp-start space-y-3" aria-label="New experiment">
-      <h2 className="text-base font-semibold">New experiment</h2>
+    <section
+      className="exp-start space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs"
+      aria-label="New experiment"
+    >
+      <div className="flex items-center gap-2">
+        <span className="grid size-7 place-items-center rounded-lg bg-primary/10 text-primary">
+          <Icon.FlaskConical aria-hidden className="size-4" />
+        </span>
+        <h2 className="m-0 text-base font-semibold">New experiment</h2>
+      </div>
       <label className="flex flex-col gap-1.5 text-sm font-medium">
         Gap
         <select
@@ -218,10 +252,10 @@ function StartCard({ dockerReady }: { dockerReady: boolean }) {
           ))}
         </select>
       </label>
-      <p className="text-sm text-text-muted">
-        The setup (data, eval.py, metric and the first method) is shown in Approvals before anything
-        runs. Give a folder with method.py, eval.py and optionally prepare.py, requirements.txt and
-        data/, or let the agent draft it.
+      <p className="m-0 text-sm text-muted-foreground">
+        The setup (data, eval.py, metric and the first method) is shown for your approval before
+        anything runs. Give a folder with method.py, eval.py and optionally prepare.py,
+        requirements.txt and data/, or let the agent draft it.
       </p>
       <div className="flex gap-2">
         <Button
@@ -229,9 +263,11 @@ function StartCard({ dockerReady }: { dockerReady: boolean }) {
           disabled={!dockerReady || busy || !selected}
           onClick={() => run(() => start())}
         >
+          <Icon.Sparkles aria-hidden />
           Let the agent draft it
         </Button>
         <Button disabled={!dockerReady || busy || !selected} onClick={fromFolder}>
+          <Icon.FolderOpen aria-hidden />
           Use my folder…
         </Button>
       </div>
@@ -273,64 +309,77 @@ function Runs({ setup }: { setup: SetupSummary }) {
   const [open, setOpen] = useState<string | null>(null)
   if (runs.error) return <p role="alert">{runs.error}</p>
   if (!runs.data) return <LoadingState label="Loading runs" timer={false} />
-  if (runs.data.length === 0) return <p className="text-sm text-text-muted">No runs yet.</p>
+  if (runs.data.length === 0) {
+    return <p className="m-0 text-sm text-muted-foreground">No runs yet.</p>
+  }
   return (
-    <table className="exp-runs w-full text-sm">
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>Change</th>
-          <th>{setup.metric}</th>
-          <th>Result</th>
-          <th>Time</th>
-        </tr>
-      </thead>
-      <tbody>
-        {runs.data.map((run) => (
-          <tr key={run.id} className="align-top">
-            <td>{run.seq}</td>
-            <td>
-              <button
-                type="button"
-                className="exp-run-toggle text-left underline"
-                onClick={() => setOpen(open === run.id ? null : run.id)}
-              >
-                {run.rationale}
-              </button>
-              {run.error && <p className="text-danger">{run.error}</p>}
-              {open === run.id && (
-                <div className="space-y-2">
-                  {run.methodDiff && (
-                    <CodeBlock
-                      className="exp-diff"
-                      code={run.methodDiff}
-                      language="diff"
-                      filename="method.py"
-                    />
-                  )}
-                  <RunLog runId={run.id} />
-                </div>
-              )}
-            </td>
-            <td>{run.metrics[setup.metric] ?? '—'}</td>
-            <td>
-              <Badge
-                variant={run.kept ? 'success' : run.status === 'succeeded' ? 'muted' : 'danger'}
-              >
-                {run.kept
-                  ? 'kept'
-                  : run.status === 'succeeded'
-                    ? 'discarded'
-                    : run.status === 'timed_out'
-                      ? 'timed out'
-                      : 'failed'}
-              </Badge>
-            </td>
-            <td>{Math.round(run.durationMs / 1000)} s</td>
+    <div className="overflow-x-auto rounded-lg border border-border">
+      <table className="exp-runs w-full border-collapse text-sm">
+        <thead className="bg-muted text-xs text-muted-foreground">
+          <tr>
+            <th className="px-3 py-2 text-left font-medium">#</th>
+            <th className="px-3 py-2 text-left font-medium">Change</th>
+            <th className="px-3 py-2 text-left font-medium">{setup.metric}</th>
+            <th className="px-3 py-2 text-left font-medium">Result</th>
+            <th className="px-3 py-2 text-right font-medium">Time</th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {runs.data.map((run) => (
+            <tr key={run.id} className="border-t border-border align-top">
+              <td className="px-3 py-2 tabular-nums text-muted-foreground">{run.seq}</td>
+              <td className="px-3 py-2">
+                <button
+                  type="button"
+                  className="exp-run-toggle inline-flex items-start gap-1 text-left hover:text-primary"
+                  aria-expanded={open === run.id}
+                  onClick={() => setOpen(open === run.id ? null : run.id)}
+                >
+                  <Icon.ChevronRight
+                    aria-hidden
+                    className={`mt-0.5 size-3.5 shrink-0 transition-transform ${open === run.id ? 'rotate-90' : ''}`}
+                  />
+                  {run.rationale}
+                </button>
+                {run.error && <p className="m-0 mt-1 text-xs text-danger">{run.error}</p>}
+                {open === run.id && (
+                  <div className="mt-2 space-y-2">
+                    {run.methodDiff && (
+                      <CodeBlock
+                        className="exp-diff"
+                        code={run.methodDiff}
+                        language="diff"
+                        filename="method.py"
+                      />
+                    )}
+                    <RunLog runId={run.id} />
+                  </div>
+                )}
+              </td>
+              <td className="px-3 py-2 font-mono tabular-nums">
+                {run.metrics[setup.metric] ?? '—'}
+              </td>
+              <td className="px-3 py-2">
+                <Badge
+                  variant={run.kept ? 'success' : run.status === 'succeeded' ? 'muted' : 'danger'}
+                >
+                  {run.kept
+                    ? 'kept'
+                    : run.status === 'succeeded'
+                      ? 'discarded'
+                      : run.status === 'timed_out'
+                        ? 'timed out'
+                        : 'failed'}
+                </Badge>
+              </td>
+              <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
+                {Math.round(run.durationMs / 1000)} s
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
@@ -351,12 +400,12 @@ function SetupCard({ setup, dockerReady }: { setup: SetupSummary; dockerReady: b
         ? 'danger'
         : 'warning'
   return (
-    <article className="exp-setup space-y-2 rounded border border-border p-3">
-      <header className="flex items-center justify-between gap-2">
-        <h3 className="font-semibold">{setup.gapDescription}</h3>
+    <article className="exp-setup space-y-3 rounded-xl border border-border bg-card p-4 shadow-xs">
+      <header className="flex items-start justify-between gap-3">
+        <h3 className="m-0 text-sm font-semibold leading-snug">{setup.gapDescription}</h3>
         <Badge variant={variant}>{setup.status}</Badge>
       </header>
-      <p className="text-sm text-text-muted">
+      <p className="m-0 text-sm text-muted-foreground">
         {setup.goal === 'maximize' ? 'Maximize' : 'Minimize'} {setup.metric}
         {setup.best ? ` · best ${setup.best.value}` : ''} · {setup.limits.runs} changes per job,{' '}
         {setup.limits.minutesPerRun} min, {setup.limits.memoryGb} GB, {setup.limits.cpus} CPUs ·
@@ -364,7 +413,7 @@ function SetupCard({ setup, dockerReady }: { setup: SetupSummary; dockerReady: b
         {setup.pythonVersion ? ` · Python ${setup.pythonVersion}` : ''}
       </p>
       {setup.datasetHash && (
-        <p className="exp-hashes text-xs text-text-muted break-all">
+        <p className="exp-hashes m-0 break-all font-mono text-2xs text-muted-foreground">
           Locked data {setup.datasetHash.slice(0, 16)}… · eval.py{' '}
           {setup.evalScriptHash?.slice(0, 16)}…
         </p>
@@ -377,6 +426,7 @@ function SetupCard({ setup, dockerReady }: { setup: SetupSummary; dockerReady: b
       <Runs setup={setup} />
       {setup.status === 'ready' && (
         <Button disabled={!dockerReady || busy} onClick={more}>
+          <Icon.Play aria-hidden />
           Try more changes
         </Button>
       )}
@@ -397,7 +447,7 @@ function PendingSetups() {
   if (pending.length === 0) return null
   return (
     <section aria-label="Setups waiting for you" className="space-y-3">
-      <h2 className="text-base font-semibold">Waiting for your approval</h2>
+      <h2 className="m-0 text-base font-semibold">Waiting for your approval</h2>
       {pending.map((approval) => (
         <article
           key={approval.id}
@@ -440,43 +490,59 @@ export function Home() {
   const dockerReady = docker.data?.state === 'ready'
   const reload = () => setCheck((n) => n + 1)
 
+  const best = setups.data?.filter((x) => x.best).length ?? 0
+  const totalRuns = setups.data?.reduce((n, x) => n + x.runs, 0) ?? 0
+
   return (
-    <section className="exp-home space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">Experiments</h1>
-        <p className="text-text-muted">
-          The agent changes only the method. The data, eval.py and the metric are locked, and every
-          run is logged.
-        </p>
-        <p className="text-xs text-text-muted">
-          Runs have no GPU: Docker cannot use the GPU on macOS, and large experiments may need a GPU
-          this computer lacks.
-        </p>
-      </div>
-      {docker.error && (
-        <p role="alert" className="text-danger">
-          {docker.error}
-        </p>
+    <section className="exp-home flex flex-col gap-6">
+      <PageHeader
+        eyebrow="Experiments"
+        title="Experiments"
+        description="The agent changes only the method. The data, eval.py and the metric are locked, and every run is logged."
+        actions={
+          docker.data?.state === 'ready' ? (
+            <DockerCard status={docker.data} reload={reload} />
+          ) : null
+        }
+      />
+      {docker.error && <Alert variant="error">{docker.error}</Alert>}
+      {docker.data && docker.data.state !== 'ready' && (
+        <DockerCard status={docker.data} reload={reload} />
       )}
-      {docker.data && <DockerCard status={docker.data} reload={reload} />}
+      {setups.data && setups.data.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatTile label="Experiments" value={setups.data.length} />
+          <StatTile label="Runs" value={totalRuns} hint="every change is one run" />
+          <StatTile label="With a best result" value={best} tone="success" />
+          <StatTile
+            label="Running now"
+            value={running.length}
+            tone={running.length > 0 ? 'warning' : 'muted'}
+          />
+        </div>
+      )}
       {running.length > 0 && (
-        <p className="text-sm">
-          {running.length} experiment job{running.length === 1 ? '' : 's'} running. The Jobs screen
-          shows what each is doing.
-        </p>
+        <Alert variant="info">
+          {running.length} experiment job{running.length === 1 ? ' is' : 's are'} running. Activity
+          shows what each one is doing.
+        </Alert>
       )}
       <PendingSetups />
       <StartCard dockerReady={dockerReady} />
       <section className="space-y-3" aria-label="Experiment log">
-        <h2 className="text-base font-semibold">Experiment log</h2>
-        {setups.error && <p role="alert">{setups.error}</p>}
+        <h2 className="m-0 text-base font-semibold">Experiment log</h2>
+        {setups.error && <Alert variant="error">{setups.error}</Alert>}
         {setups.data?.length === 0 && (
-          <p className="text-sm text-text-muted">No experiments yet.</p>
+          <p className="m-0 text-sm text-muted-foreground">No experiments yet.</p>
         )}
         {setups.data?.map((setup) => (
           <SetupCard key={setup.id} setup={setup} dockerReady={dockerReady} />
         ))}
       </section>
+      <p className="m-0 text-xs text-muted-foreground">
+        Runs have no GPU: Docker cannot use the GPU on macOS, and large experiments may need a GPU
+        this computer lacks.
+      </p>
     </section>
   )
 }

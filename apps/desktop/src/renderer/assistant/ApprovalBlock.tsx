@@ -100,7 +100,7 @@ export function ApprovalBlock({
               details ? 'size-3.5 rotate-90 transition-transform' : 'size-3.5 transition-transform'
             }
           />
-          Everything, or edit
+          {View ? 'Details' : 'Everything, or edit'}
         </button>
       </div>
       {details && (
@@ -108,6 +108,7 @@ export function ApprovalBlock({
           approval={approval}
           onRespond={onRespond}
           title={APPROVAL_TITLES[approval.kind]}
+          decide={!View}
         />
       )}
     </li>

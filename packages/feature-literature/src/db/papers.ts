@@ -4,6 +4,7 @@ import {
   type Paper,
   type PaperId,
   paperDedupKey,
+  paperTitleKey,
   type SourceId,
 } from '@libre/contracts'
 import { asc, desc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm'
@@ -23,6 +24,11 @@ export interface SavePapersContext {
   signal?: AbortSignal
 }
 
+/** A preprint and its published version are often a year or two apart. */
+function closeYears(a: number | undefined, b: number | undefined): boolean {
+  return !a || !b || Math.abs(a - b) <= 2
+}
+
 function filled(value: string | undefined): value is string {
   return value !== undefined && value.trim() !== ''
 }
@@ -30,8 +36,16 @@ function filled(value: string | undefined): value is string {
 /** Merge papers that describe the same work. The first non-empty value wins. */
 export function mergeSourcePapers(papers: SourcePaper[]): SourcePaper[] {
   const groups = new Map<string, SourcePaper>()
+  // Title key to group key, so a preprint and its published version with other ids merge too.
+  const byTitle = new Map<string, string>()
   for (const incoming of papers) {
-    const key = paperDedupKey(incoming)
+    const titleKey = paperTitleKey(incoming)
+    const sameWork = titleKey ? byTitle.get(titleKey) : undefined
+    const key =
+      sameWork && closeYears(groups.get(sameWork)?.year, incoming.year)
+        ? sameWork
+        : paperDedupKey(incoming)
+    if (titleKey && !byTitle.has(titleKey)) byTitle.set(titleKey, key)
     const current = groups.get(key)
     if (!current) {
       groups.set(key, {
@@ -107,12 +121,34 @@ export function savePapers(
 ): Paper[] {
   const now = Date.now()
   const saved: Paper[] = []
+  // Papers already stored, by title key, to catch the same work saved under another id.
+  const byTitle = new Map<string, { id: PaperId; year: number }>()
+  for (const row of ctx.db
+    .select({
+      id: lit_Papers.id,
+      title: lit_Papers.title,
+      authors: lit_Papers.authors,
+      year: lit_Papers.year,
+    })
+    .from(lit_Papers)
+    .all()) {
+    const titleKey = paperTitleKey(row)
+    if (titleKey && !byTitle.has(titleKey))
+      byTitle.set(titleKey, { id: row.id as PaperId, year: row.year })
+  }
+  const sameWork = (paper: SourcePaper) => {
+    const titleKey = paperTitleKey(paper)
+    const match = titleKey ? byTitle.get(titleKey) : undefined
+    if (!match || !closeYears(match.year, paper.year)) return undefined
+    return ctx.db.select().from(lit_Papers).where(eq(lit_Papers.id, match.id)).get()
+  }
 
   for (const paper of mergeSourcePapers(papers)) {
     ctx.signal?.throwIfAborted()
     const key = paperDedupKey(paper)
     const incomingRelevance = opts.relevance?.(paper)
-    const existing = ctx.db.select().from(lit_Papers).where(eq(lit_Papers.dedupKey, key)).get()
+    const existing =
+      ctx.db.select().from(lit_Papers).where(eq(lit_Papers.dedupKey, key)).get() ?? sameWork(paper)
 
     if (existing) {
       const merged = mergeSourcePapers([fromRow(existing), paper])[0]
@@ -169,7 +205,11 @@ export function savePapers(
       .run()
 
     const row = ctx.db.select().from(lit_Papers).where(eq(lit_Papers.dedupKey, key)).get()
-    if (row) saved.push(paperFromRow(row))
+    if (row) {
+      saved.push(paperFromRow(row))
+      const titleKey = paperTitleKey(row)
+      if (titleKey && !byTitle.has(titleKey)) byTitle.set(titleKey, { id: row.id, year: row.year })
+    }
   }
 
   return saved

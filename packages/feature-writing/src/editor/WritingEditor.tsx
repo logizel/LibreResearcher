@@ -1,4 +1,4 @@
-import type { Claim, JobStatus, Passage, Run } from '@libre/contracts'
+import type { Claim, JobStatus, Paper, Passage, Run } from '@libre/contracts'
 import { Button } from '@libre/ui'
 import { EditorContent, type JSONContent, useEditor, useEditorState } from '@tiptap/react'
 import StarterKit from '@tiptap/starter-kit'
@@ -14,6 +14,8 @@ export interface WritingEditorProps {
   claims: Claim[]
   passages: Passage[]
   runs: Run[]
+  /** The papers of the cited passages, for the citation chips. */
+  papers?: Paper[]
   selectedClaimId?: string | null
   verifyingClaimIds?: ReadonlySet<string>
   jobStatusByClaimId?: ReadonlyMap<string, JobStatus>
@@ -29,6 +31,7 @@ export function WritingEditor({
   claims,
   passages,
   runs,
+  papers,
   selectedClaimId,
   verifyingClaimIds,
   jobStatusByClaimId,
@@ -43,6 +46,7 @@ export function WritingEditor({
   const claimsById = useMemo(() => new Map(claims.map((c) => [c.id, c])), [claims])
   const passagesById = useMemo(() => new Map(passages.map((p) => [p.id, p])), [passages])
   const runsById = useMemo(() => new Map(runs.map((r) => [r.id, r])), [runs])
+  const papersById = useMemo(() => new Map((papers ?? []).map((p) => [p.id, p])), [papers])
 
   const editor = useEditor({
     extensions: [StarterKit, ClaimBlock, AiHighlight],
@@ -106,6 +110,7 @@ export function WritingEditor({
         claimsById,
         passagesById,
         runsById,
+        papersById,
         selectedClaimId,
         verifyingClaimIds,
         jobStatusByClaimId,

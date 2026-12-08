@@ -67,6 +67,8 @@ export const SearchLogEntrySchema = z.object({
   subQuestionId: z.string().optional(),
   resultCount: z.number().int(),
   ts: z.number(),
+  /** Why the source could not be searched. A failed search is not "0 results". */
+  error: z.string().optional(),
 })
 export type SearchLogEntry = z.infer<typeof SearchLogEntrySchema>
 
@@ -105,6 +107,18 @@ function lastName(author: string | undefined): string {
 }
 
 /**
+ * A second identity for the same work under different ids: an arXiv preprint, its conference
+ * version and a video record each have their own DOI, but share the title and first author.
+ * Null when the title is too short to tell works apart, such as "Introduction".
+ */
+export function paperTitleKey(p: Pick<Paper, 'title' | 'authors'>): string | null {
+  const title = normalizeTitle(p.title).replace(/ /g, '')
+  const author = lastName(p.authors[0])
+  if (title.length < 25 || author === '') return null
+  return `${title}|${author}`
+}
+
+/**
  * Stable identity for de-duplicating papers across sources. First available of:
  * doi, arXiv id (version stripped), pmid, then normalized title + year + first author.
  */
@@ -117,4 +131,13 @@ export function paperDedupKey(
   }
   if (p.pmid) return `pmid:${p.pmid.trim()}`
   return `tyfa:${normalizeTitle(p.title)}|${p.year}|${lastName(p.authors[0])}`
+}
+
+/**
+ * The authors that are people. Sources sometimes list an organization with a year as an author,
+ * such as "Association for Computational Linguistics 2026", and a citation would then read
+ * "2026 et al.". A person's name has no digits.
+ */
+export function personAuthors(authors: string[]): string[] {
+  return authors.filter((name) => !/\d/.test(name))
 }

@@ -10,6 +10,7 @@ import type {
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { savePapers } from '../db/papers'
 import { lit_SearchLog } from '../db/schema'
+import { safeReason } from '../processing/download'
 import { arxivClient } from '../sources/arxiv'
 import { coreClient } from '../sources/core'
 import { crossrefClient } from '../sources/crossref'
@@ -175,6 +176,7 @@ export async function searchSources(
         subQuestionId: req.subQuestionId,
         resultCount: 0,
         ts,
+        error: safeReason(message),
       })
     }
   })
@@ -191,6 +193,7 @@ export async function searchSources(
           resultCount: entry.resultCount,
           ts: entry.ts,
           jobId: jobId ?? null,
+          error: entry.error ?? null,
         })),
       )
       .onConflictDoNothing()

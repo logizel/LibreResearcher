@@ -59,6 +59,8 @@ export interface SimilarityOptions {
   signal?: AbortSignal
   /** Passages to compare each sentence with. */
   hits?: number
+  /** Called before each sentence, so a long check shows where it is. */
+  onSentence?: (done: number, total: number) => void
 }
 
 /**
@@ -81,42 +83,45 @@ export async function similarityCheck(
     return titles.get(id) as string
   }
 
-  for (const section of sections) {
-    for (const sentence of sentences(section.text)) {
-      opts.signal?.throwIfAborted()
-      const own = withoutQuotes(sentence)
-      if (words(own).length < SHINGLE_WORDS) continue
-      checked++
-      const hits = await ports.passages.searchPassages({ text: own, limit: opts.hits ?? 8 })
-      let flagged: string | null = null
-      for (const h of hits) {
-        const shared = sharedShingle(own, h.passage.text)
-        if (shared) {
-          flagged = `shares "${shared}" with ${await paperTitle(h.passage.paperId)}, page ${h.passage.page}`
-          break
-        }
+  // Each sentence is a search with a reranker, a few seconds on a laptop, so count them first.
+  const todo = sections.flatMap((section) =>
+    sentences(section.text)
+      .map((sentence) => ({ section, sentence, own: withoutQuotes(sentence) }))
+      .filter((t) => words(t.own).length >= SHINGLE_WORDS),
+  )
+  for (const { section, sentence, own } of todo) {
+    opts.signal?.throwIfAborted()
+    opts.onSentence?.(checked, todo.length)
+    checked++
+    const hits = await ports.passages.searchPassages({ text: own, limit: opts.hits ?? 8 })
+    let flagged: string | null = null
+    for (const h of hits) {
+      const shared = sharedShingle(own, h.passage.text)
+      if (shared) {
+        flagged = `shares "${shared}" with ${await paperTitle(h.passage.paperId)}, page ${h.passage.page}`
+        break
       }
-      if (!flagged && hits.length > 0) {
-        // Compare with each sentence of the closest passages, by meaning.
-        const theirs = hits
-          .slice(0, 3)
-          .flatMap((h) => sentences(h.passage.text).map((s) => ({ s, passage: h.passage })))
-          .filter((t) => words(t.s).length >= 5)
-        if (theirs.length > 0) {
-          const vectors = await ports.embed.embed([own, ...theirs.map((t) => t.s)])
-          const mine = vectors[0]
-          if (mine) {
-            for (const [i, t] of theirs.entries()) {
-              const v = vectors[i + 1]
-              if (!v || cosine(mine, v) < COSINE_LIMIT || wordOverlap(own, t.s) < 0.5) continue
-              flagged = `is a close paraphrase of ${await paperTitle(t.passage.paperId)}, page ${t.passage.page}: "${t.s.slice(0, 120)}"`
-              break
-            }
+    }
+    if (!flagged && hits.length > 0) {
+      // Compare with each sentence of the closest passages, by meaning.
+      const theirs = hits
+        .slice(0, 3)
+        .flatMap((h) => sentences(h.passage.text).map((s) => ({ s, passage: h.passage })))
+        .filter((t) => words(t.s).length >= 5)
+      if (theirs.length > 0) {
+        const vectors = await ports.embed.embed([own, ...theirs.map((t) => t.s)])
+        const mine = vectors[0]
+        if (mine) {
+          for (const [i, t] of theirs.entries()) {
+            const v = vectors[i + 1]
+            if (!v || cosine(mine, v) < COSINE_LIMIT || wordOverlap(own, t.s) < 0.5) continue
+            flagged = `is a close paraphrase of ${await paperTitle(t.passage.paperId)}, page ${t.passage.page}: "${t.s.slice(0, 120)}"`
+            break
           }
         }
       }
-      if (flagged) items.push(`${section.title}: "${sentence.slice(0, 100)}" ${flagged}`)
     }
+    if (flagged) items.push(`${section.title}: "${sentence.slice(0, 100)}" ${flagged}`)
   }
   const note =
     'This compares the text only with the papers collected in this project; it is not a plagiarism service such as iThenticate.'

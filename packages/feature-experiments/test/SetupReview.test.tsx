@@ -64,6 +64,33 @@ describe('SetupReview', () => {
     expect(onRespond).toHaveBeenCalledWith({ decision: 'rejected', reason: 'Use the 2023 split' })
   })
 
+  it('sends an edited setup when the metric or the goal changes', () => {
+    const onRespond = vi.fn()
+    render(<SetupReview approval={approval(proposal)} onRespond={onRespond} />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Metric key' }), {
+      target: { value: 'f1' },
+    })
+    fireEvent.change(screen.getByRole('combobox', { name: 'Goal' }), {
+      target: { value: 'minimize' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Approve my changes and run the baseline' }))
+    expect(onRespond).toHaveBeenCalledWith({
+      decision: 'edited',
+      value: { ...proposal, metric: 'f1', goal: 'minimize' },
+    })
+  })
+
+  it('does not approve a metric key the job would refuse', () => {
+    render(<SetupReview approval={approval(proposal)} onRespond={() => {}} />)
+    fireEvent.change(screen.getByRole('textbox', { name: 'Metric key' }), {
+      target: { value: 'my metric!' },
+    })
+    expect(screen.getByRole('alert').textContent).toMatch(/metric/)
+    expect(
+      (screen.getByRole('button', { name: /Approve my changes/ }) as HTMLButtonElement).disabled,
+    ).toBe(true)
+  })
+
   it('shows nothing for a payload of another shape', () => {
     const { container } = render(<SetupReview approval={approval({})} onRespond={() => {}} />)
     expect(container.innerHTML).toBe('')

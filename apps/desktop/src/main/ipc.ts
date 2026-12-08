@@ -1,5 +1,6 @@
 import {
   INVOKE_CHANNELS,
+  type IpcEvents,
   type IpcInvoke,
   type IpcInvokeChannel,
   IpcRequestSchemas,
@@ -33,6 +34,8 @@ export interface IpcRouterDeps {
   listModels(provider: ProviderConfig, key: string): Promise<KeyModelsResult>
   /** The folder a new project really goes in, such as a subfolder of a busy folder. */
   projectDir?(dir: string, name: string): string
+  /** The newest progress messages of each job, kept in main (see `createProgressLog`). */
+  progressLog?(): Record<string, Array<IpcEvents['jobs:progress']>>
 }
 
 export interface IpcRouter {
@@ -75,6 +78,7 @@ export function createIpcRouter(deps: IpcRouterDeps): IpcRouter {
     'approvals:list': forward('approvals:list'),
     'approvals:respond': forward('approvals:respond'),
     'audit:list': forward('audit:list'),
+    'jobs:progressLog': async () => deps.progressLog?.() ?? {},
     'feature:call': forward('feature:call'),
     'keys:set': async ({ providerId, key, allowWeak }) => {
       if (!provider(providerId)) {

@@ -8,10 +8,11 @@ import {
   type Paper,
   type PassageId,
 } from '@libre/contracts'
-import { assembleContext, describeModelError } from '@libre/core'
+import { assembleContext, describeModelError, isProviderShapeError } from '@libre/core'
 import { generateText, NoObjectGeneratedError, Output } from 'ai'
 import { z } from 'zod'
 import { type DebateRole, type Debater, DebaterSchema, debatePrompt } from '../agents/prompts'
+import { readableCitations, shortCite } from '../cite'
 import { chooseGap, getStoredGaps, listStoredGaps, saveDebate } from '../db/store'
 import { loadPassages } from './context'
 
@@ -83,6 +84,11 @@ export const debateJob: JobHandler<DebateInput> = {
 
       const passages = await loadPassages(ctx, gap.evidence)
       const shown = new Set(passages.map((p) => p.id))
+      const citeByPassage = new Map<string, string>()
+      for (const p of passages) {
+        const paper = await ctx.ports.papers.getPaper(p.paperId)
+        if (paper) citeByPassage.set(p.id, shortCite(paper))
+      }
       let prior: Paper[] = []
       try {
         prior = await ctx.ports.search.searchPapers({ text: gap.description, limit: 10 })
@@ -111,8 +117,9 @@ export const debateJob: JobHandler<DebateInput> = {
             })
             output = result.output
           } catch (e) {
-            if (ctx.signal.aborted || !NoObjectGeneratedError.isInstance(e)) throw e
-            failure = describeModelError(e) ?? e.message
+            const badShape = NoObjectGeneratedError.isInstance(e) || isProviderShapeError(e)
+            if (ctx.signal.aborted || !badShape) throw e
+            failure = describeModelError(e) ?? (e instanceof Error ? e.message : String(e))
           }
           ctx.step()
         }
@@ -136,7 +143,8 @@ export const debateJob: JobHandler<DebateInput> = {
           args.push({
             gapId: gap.id,
             role,
-            claim: a.claim.trim(),
+            // A debater sometimes pastes a passage id into its claim: show the paper instead.
+            claim: readableCitations(a.claim, (id) => citeByPassage.get(id)),
             supports: (a.supports ?? [])
               .map((id) => id.trim())
               .filter((id): id is PassageId => shown.has(id as PassageId)),

@@ -26,6 +26,7 @@ export {
   UserMessage,
 } from './Chat'
 export { CodeBlock, type CodeLanguage, parseDiff } from './CodeBlock'
+export { Combobox, matchesQuery } from './Combobox'
 export { CommandPalette, filterPalette, type PaletteItem } from './CommandPalette'
 export { ContextCards, type ContextChunk } from './ContextCards'
 export { cn } from './cn'
@@ -45,6 +46,7 @@ export { FilterChips, type FilterOption } from './FilterChips'
 export { GlideMenu } from './GlideMenu'
 export {
   type FeatureCallState,
+  trackJobProgress,
   useApprovals,
   useFeatureCall,
   useJobProgress,

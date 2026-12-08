@@ -20,6 +20,15 @@ export function useWorkspace(): {
     await Promise.all([
       invoke('jobs:list').then((jobs) => dispatch({ type: 'jobs', jobs })),
       invoke('approvals:list').then((approvals) => dispatch({ type: 'approvals', approvals })),
+      // After a reload, show what running jobs were doing instead of waiting for their next step.
+      invoke('jobs:progressLog').then(
+        (log) => {
+          for (const events of Object.values(log)) {
+            for (const event of events) dispatch({ type: 'progress', event })
+          }
+        },
+        () => {},
+      ),
     ])
   }, [])
 

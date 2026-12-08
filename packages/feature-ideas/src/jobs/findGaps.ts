@@ -5,6 +5,7 @@ import {
   type GapId,
   type JobHandler,
   type ModelRef,
+  type PassageId,
 } from '@libre/contracts'
 import { describeModelError, retryOnBadShape } from '@libre/core'
 import { generateText, Output } from 'ai'
@@ -23,7 +24,10 @@ import { evidenceContext } from './context'
 /** How many of the best-reviewed gaps go on to the idea debate. */
 export const DEBATE_TOP = 3
 
-type Proposal = ProposedGaps['gaps'][number] & { proposedBy: ModelRef }
+type Proposal = Omit<ProposedGaps['gaps'][number], 'evidence'> & {
+  evidence: PassageId[]
+  proposedBy: ModelRef
+}
 
 interface Checkpoint {
   proposals?: Proposal[]
@@ -60,6 +64,7 @@ export const findGapsJob: JobHandler<FindGapsJobInput> = {
     let proposals = checkpoint.proposals
     if (!proposals) {
       proposals = []
+      const failures: string[] = []
       for (const [i, m] of models.entries()) {
         ctx.signal.throwIfAborted()
         ctx.progress(`Gap finder ${i + 1} of ${models.length} is proposing gaps`, {
@@ -79,7 +84,17 @@ export const findGapsJob: JobHandler<FindGapsJobInput> = {
             { signal: ctx.signal },
           )
           const kept = output.gaps
-            .map((g) => ({ ...g, evidence: g.evidence.filter((id) => evidence.shown.has(id)) }))
+            .map((g) => ({
+              ...g,
+              description: evidence.readable(g.description),
+              evidence: [
+                ...new Set(
+                  g.evidence
+                    .map((cited) => evidence.resolve(cited))
+                    .filter((id): id is PassageId => id !== undefined),
+                ),
+              ],
+            }))
             // A gap must stand on at least one passage the model was shown.
             .filter((g) => g.evidence.length > 0)
           proposals.push(...kept.map((g) => ({ ...g, proposedBy: m.ref })))
@@ -93,6 +108,7 @@ export const findGapsJob: JobHandler<FindGapsJobInput> = {
         } catch (e) {
           ctx.signal.throwIfAborted()
           // One model failing leaves the others; all failing fails the job below.
+          failures.push(messageOf(e))
           ctx.audit({
             actor: 'agent',
             action: 'gaps.proposal_failed',
@@ -104,6 +120,14 @@ export const findGapsJob: JobHandler<FindGapsJobInput> = {
         ctx.step()
       }
       if (proposals.length === 0) {
+        // Say why: a model that could not answer (a rate limit, say) is not a table without gaps.
+        if (failures.length === models.length) {
+          throw new Error(
+            models.length === 1
+              ? `The gap finder could not answer: ${failures[0]}`
+              : `No gap finder could answer. The last error: ${failures[failures.length - 1]}`,
+          )
+        }
         throw new Error('No gap finder proposed a gap that cites a passage of the evidence table.')
       }
       ctx.checkpoint({ proposals })
@@ -116,7 +140,10 @@ export const findGapsJob: JobHandler<FindGapsJobInput> = {
         .map((p, i) => ({ p, i, key: sha256(`${ctx.jobId}:${i}`) }))
         .sort((a, b) => a.key.localeCompare(b.key))
       const labelled = order
-        .map((o, n) => `G${n + 1} (${o.p.kind}): ${o.p.description} [${o.p.evidence.join(', ')}]`)
+        .map(
+          (o, n) =>
+            `G${n + 1} (${o.p.kind}): ${o.p.description} [${o.p.evidence.map(evidence.label).join(', ')}]`,
+        )
         .join('\n')
       const reviews = new Map<number, GapReview[]>()
       for (const [i, m] of models.entries()) {

@@ -51,7 +51,7 @@ export function Palette({
         id: `screen:${l.path}`,
         label: l.label,
         group: 'Screens',
-        icon: <AreaIcon module={l.module} />,
+        icon: <AreaIcon module={l.module} path={l.path} />,
         keywords: l.module,
         onSelect: () => openScreen(l.path),
       })),

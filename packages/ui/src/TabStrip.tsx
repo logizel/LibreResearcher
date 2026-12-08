@@ -1,5 +1,5 @@
 import { X } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useRef } from 'react'
 import { cn } from './cn'
 
 export interface TabItem {
@@ -21,9 +21,18 @@ export interface TabStripProps {
 
 /** Tabs along the top of the window, as in Orca's tab bar (MIT, see THIRD_PARTY_NOTICES.md). */
 export function TabStrip({ tabs, activeId, onSelect, onClose, end }: TabStripProps) {
+  const list = useRef<HTMLDivElement>(null)
+  // The active tab is always in view, also when many tabs no longer fit.
+  useEffect(() => {
+    if (!activeId) return
+    const el = list.current?.querySelector<HTMLElement>(`[data-tab-id="${CSS.escape(activeId)}"]`)
+    el?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [activeId])
+
   return (
     <div className="flex min-w-0 items-center gap-1">
       <div
+        ref={list}
         role="tablist"
         aria-label="Open screens"
         className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
@@ -33,8 +42,10 @@ export function TabStrip({ tabs, activeId, onSelect, onClose, end }: TabStripPro
           return (
             <div
               key={tab.id}
+              data-tab-id={tab.id}
               className={cn(
-                'group relative flex h-7 min-w-0 max-w-[13rem] shrink-0 items-center rounded-md border text-[13px] transition-colors',
+                // Tabs shrink, as in a browser, down to a readable width; then the strip scrolls.
+                'group relative flex h-7 w-[11rem] min-w-[6.5rem] max-w-[13rem] shrink items-center rounded-md border text-[13px] transition-colors',
                 active
                   ? 'border-border bg-background text-foreground shadow-xs'
                   : 'border-transparent text-muted-foreground hover:bg-foreground/5 hover:text-foreground',

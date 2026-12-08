@@ -22,6 +22,7 @@ import { readFlags } from './flags'
 import { createIpcRouter, registerIpc } from './ipc'
 import { linuxPasswordStore } from './keyring'
 import { appName } from './profile'
+import { createProgressLog } from './progressLog'
 import { createSettingsStore } from './settings'
 import { startUpdates } from './updater'
 import { createDesktopVault } from './vault'
@@ -153,11 +154,15 @@ async function main(): Promise<void> {
         }
       : null,
   }
+  const progressLog = createProgressLog()
   const worker = createWorkerHost({
     spawn: () => spawnWorker(path.join(import.meta.dirname, 'worker.js'), init),
     getSettings: settings.get,
     getKey: vault.get,
-    onEvent: (channel, payload) => window?.webContents.send(channel, payload),
+    onEvent: (channel, payload) => {
+      progressLog.record(channel, payload)
+      window?.webContents.send(channel, payload)
+    },
     checkTarget: checkProjectFolder,
     onError: showError,
   })
@@ -167,6 +172,7 @@ async function main(): Promise<void> {
     settings,
     worker,
     projectDir: projectDirFor,
+    progressLog: progressLog.all,
     async pickDir() {
       const options = { properties: ['openDirectory' as const, 'createDirectory' as const] }
       const result = await (window
@@ -210,7 +216,20 @@ async function main(): Promise<void> {
   })
 
   if (flags.e2eProjectDir) await openTestProject(flags.e2eProjectDir)
+  else await reopenLastProject()
   createWindow()
+
+  // The researcher comes back to the project they left, and its paused jobs continue. A project
+  // that moved or no longer opens is skipped: the Assistant then offers the recent list.
+  async function reopenLastProject(): Promise<void> {
+    const last = settings.recent()[0]
+    if (!last || !existsSync(path.join(last.dir, 'project.sqlite'))) return
+    try {
+      await router.handle('project:open', { dir: last.dir })
+    } catch (e) {
+      console.warn(`Could not reopen the last project: ${e instanceof Error ? e.message : e}`)
+    }
+  }
 
   async function openTestProject(dir: string): Promise<void> {
     if (existsSync(path.join(dir, 'project.sqlite'))) await router.handle('project:open', { dir })

@@ -1,5 +1,6 @@
 import type { ProjectCreateRequest } from '@libre/contracts'
-import { Button } from '@libre/ui'
+import { Button, Input, Label } from '@libre/ui'
+import { FolderOpen } from 'lucide-react'
 import { type FormEvent, useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { useAction } from '../useAction'
@@ -68,35 +69,46 @@ export function ProjectForm({
   }
 
   return (
-    <form className="app-form" onSubmit={submit} aria-label="New project">
+    <form className="flex flex-col gap-4" onSubmit={submit} aria-label="New project">
       <ErrorNote message={error} />
-      <div className="app-row">
-        <Button onClick={pickFolder}>Choose folder…</Button>
-        <span className="app-muted">{dir || 'No folder chosen'}</span>
+      <div className="flex flex-wrap items-center gap-3 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-2.5">
+        <Button size="sm" onClick={pickFolder}>
+          <FolderOpen aria-hidden />
+          Choose folder…
+        </Button>
+        <span
+          className={dir ? 'min-w-0 truncate font-mono text-xs' : 'text-sm text-muted-foreground'}
+        >
+          {dir || 'No folder chosen'}
+        </span>
       </div>
-      <label>
-        Name
-        <input name="name" required />
-      </label>
-      <label>
-        Topic
-        <input name="topic" required />
-      </label>
-      <label>
-        Venue
-        <input name="venue" placeholder="Optional" />
-      </label>
-      <label>
-        From year
-        <input name="yearFrom" type="number" step={1} defaultValue={thisYear - 5} required />
-      </label>
-      <label>
-        To year
-        <input name="yearTo" type="number" step={1} defaultValue={thisYear} required />
-      </label>
-      <Button type="submit" variant="primary" disabled={busy || dir === ''}>
-        {submitLabel}
-      </Button>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Label>
+          Name
+          <Input name="name" required placeholder="Such as Sparse attention" />
+        </Label>
+        <Label>
+          Venue
+          <Input name="venue" placeholder="Optional, such as ACL" />
+        </Label>
+        <Label className="sm:col-span-2">
+          Topic
+          <Input name="topic" required placeholder="What the research is about, in a sentence" />
+        </Label>
+        <Label>
+          From year
+          <Input name="yearFrom" type="number" step={1} defaultValue={thisYear - 5} required />
+        </Label>
+        <Label>
+          To year
+          <Input name="yearTo" type="number" step={1} defaultValue={thisYear} required />
+        </Label>
+      </div>
+      <div>
+        <Button type="submit" variant="primary" disabled={busy || dir === ''}>
+          {submitLabel}
+        </Button>
+      </div>
     </form>
   )
 }

@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest'
 import { checkPaper, doiCheck, titlesMatch } from '../src/checks/doi'
 import { sharedShingle, similarityCheck, withoutQuotes } from '../src/checks/similarity'
 import { venueCheck } from '../src/checks/venueRules'
-import { docFromBlocks, docText, docToMarkdown } from '../src/doc'
+import { shortCite } from '../src/cite'
+import { docFromBlocks, docText, docToMarkdown, sentences } from '../src/doc'
 import { bibEscape, citeKeys, toBibtex, toCslJson } from '../src/export/bibtex'
 import { ensureCsl } from '../src/export/tools'
 import { manuscriptMarkdown } from '../src/jobs/export'
@@ -37,6 +38,27 @@ describe('DOI check', () => {
         'Scaling laws for neural language models: a study',
       ),
     ).toBe(true)
+  })
+
+  it('matches a title renamed with a few words added, but not a different paper', () => {
+    expect(
+      titlesMatch(
+        'Multilingual Retrieval-Augmented Generation for Knowledge-Intensive Task',
+        'Multilingual Retrieval-Augmented Generation for Knowledge-Intensive Question Answering Task',
+      ),
+    ).toBe(true)
+    expect(
+      titlesMatch(
+        'Dense Passage Retrieval for Open-Domain Question Answering',
+        'Sparse Passage Retrieval for Closed-Domain Question Answering',
+      ),
+    ).toBe(false)
+  })
+
+  it('does not end a sentence at "et al." or "e.g."', () => {
+    expect(
+      sentences('LoRA helps (Choi et al. 2025). It works, e.g. on QA. See Fig. 2 for more.'),
+    ).toEqual(['LoRA helps (Choi et al. 2025).', 'It works, e.g. on QA.', 'See Fig. 2 for more.'])
   })
 
   it('passes a DOI with the same title and year, and fails one for another paper', async () => {
@@ -108,6 +130,35 @@ describe('similarity check', () => {
       },
     ])
     expect(original.ok).toBe(true)
+  })
+
+  it('reports each sentence it compares, with the total', async () => {
+    const seen: [number, number][] = []
+    await similarityCheck(
+      ports,
+      [
+        {
+          title: 'Results',
+          text: 'We trained smaller models on less data and measured the loss. Short one. We then compared every model with the same eight held-out sets.',
+        },
+      ],
+      { onSentence: (done, total) => seen.push([done, total]) },
+    )
+    expect(seen).toEqual([
+      [0, 2],
+      [1, 2],
+    ])
+  })
+})
+
+describe('authors that are not people', () => {
+  it('leaves "Association for Computational Linguistics 2026" out of citations', () => {
+    const paper = {
+      ...fixtures.papers[0],
+      authors: ['Association for Computational Linguistics 2026', 'Jialun Cao', 'Qiming Zhu'],
+    } as Paper
+    expect(shortCite(paper)).toBe(`Cao et al. ${paper.year}`)
+    expect(toBibtex([paper])).toContain('author = {Jialun Cao and Qiming Zhu}')
   })
 })
 
@@ -235,6 +286,30 @@ describe('manuscript Markdown', () => {
     expect(md).toContain('# Introduction\n\nHello.')
     expect(md).not.toContain('# Abstract')
   })
+
+  it('leaves the AI-use statement out of the paper', () => {
+    const section = (title: string, text: string) => ({
+      id: title as never,
+      title,
+      order: 1,
+      version: 1,
+      doc: docFromBlocks([{ kind: 'text', text }]),
+      text,
+      claims: [],
+    })
+    const md = manuscriptMarkdown({
+      title: 'Paper',
+      sections: [
+        section('Introduction', 'Hello.'),
+        section('AI-use statement', 'The authors used AI models.'),
+      ],
+      citeKey: () => undefined,
+      anonymous: false,
+    })
+    expect(md).toContain('# Introduction')
+    expect(md).not.toContain('AI-use statement')
+    expect(md).not.toContain('AI models')
+  })
 })
 
 describe('statements', () => {
@@ -251,6 +326,42 @@ describe('statements', () => {
     expect(text).toMatch(/^We searched /)
     expect(text).toContain('from 2015 to 2024')
     expect(text).toContain('Screening included 2 papers and excluded 1')
+  })
+
+  it('never names a source that failed as searched', () => {
+    const ts = Date.UTC(2026, 0, 2)
+    const text = methodologyText({
+      searchLog: [
+        { source: 'openalex', query: 'rag', resultCount: 30, ts },
+        { source: 'dblp', query: 'rag', resultCount: 0, ts, error: 'dblp sent a web page' },
+        { source: 'core', query: 'rag', resultCount: 0, ts, error: 'HTTP 401' },
+      ],
+      papers: 30,
+      included: 0,
+      excluded: 0,
+      evidenceCells: 0,
+    })
+    expect(text).toContain('We searched OpenAlex on 2026-01-02 with 1 distinct queries')
+    expect(text).not.toMatch(/\bAI\b/)
+    expect(text).toContain('returned 30 records')
+    expect(text).toContain('DBLP and CORE could not be searched')
+  })
+
+  it('says when some searches of a source failed', () => {
+    const ts = Date.UTC(2026, 0, 2)
+    const text = methodologyText({
+      searchLog: [
+        { source: 'openalex', query: 'rag', resultCount: 30, ts },
+        { source: 'semanticscholar', query: 'rag', resultCount: 5, ts },
+        { source: 'semanticscholar', query: 'llm', resultCount: 0, ts, error: 'HTTP 429' },
+      ],
+      papers: 30,
+      included: 0,
+      excluded: 0,
+      evidenceCells: 0,
+    })
+    expect(text).toContain('We searched OpenAlex and Semantic Scholar')
+    expect(text).toContain('1 of the searches of Semantic Scholar failed')
   })
 
   it('names the models from the audit log and what the researcher approved', () => {
