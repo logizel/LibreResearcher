@@ -1,5 +1,5 @@
-import type { EvidenceCell, PaperId, ScreeningDecision } from '@libre/contracts'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import type { EvidenceCell, ScreeningDecision } from '@libre/contracts'
+import { asc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { lit_Evidence, lit_Screening } from './schema'
 
@@ -47,26 +47,6 @@ export function saveEvidence(db: BetterSQLite3Database, cells: EvidenceCell[]): 
       })
       .run()
   }
-}
-
-/**
- * Replace the unconfirmed cells of these papers with `cells`. Confirmed cells stay, unless a cell
- * of the same paper and column replaces them. One synchronous transaction, so no other job's
- * writes land in between.
- */
-export function replaceEvidence(
-  db: BetterSQLite3Database,
-  paperIds: readonly PaperId[],
-  cells: EvidenceCell[],
-): void {
-  db.transaction((tx) => {
-    if (paperIds.length > 0) {
-      tx.delete(lit_Evidence)
-        .where(and(inArray(lit_Evidence.paperId, [...paperIds]), eq(lit_Evidence.confirmed, false)))
-        .run()
-    }
-    saveEvidence(tx, cells)
-  })
 }
 
 /** The evidence table, in a stable order. `confirmedOnly` gives what other areas may read. */

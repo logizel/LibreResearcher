@@ -29,10 +29,6 @@ export interface EvidencePaper {
   paperId: PaperId
   title: string
   cells: EvidenceCell[]
-  /** Whether the paper's PDF was read: null or pending, not tried yet. */
-  pdfStatus: 'pending' | 'ok' | 'failed' | null
-  /** Why reading the PDF failed, without addresses. */
-  pdfError: string | null
 }
 
 export interface EvidenceTable {

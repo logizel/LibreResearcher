@@ -2,7 +2,7 @@ import type { Approval } from '@libre/contracts'
 import { type ApprovalAnswer, ApprovalCard, Button } from '@libre/ui'
 import { ChevronRight, Hand } from 'lucide-react'
 import { useState } from 'react'
-import { approvalTitle, isEvidenceApproval } from './logic'
+import { APPROVAL_TITLES } from './logic'
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -80,27 +80,6 @@ function ScreeningSummary({ payload }: { payload: unknown }) {
   )
 }
 
-/** The extracted evidence in words: how many cells from how many papers. */
-function EvidenceSummary({ payload }: { payload: unknown }) {
-  if (!isRecord(payload)) return null
-  const cells = list(payload.evidence).filter(isRecord)
-  const papers = new Set(cells.map((c) => c.paperId)).size
-  return (
-    <p className="m-0 text-sm">
-      The agent took {cells.length} {cells.length === 1 ? 'cell' : 'cells'} from {papers}{' '}
-      {papers === 1 ? 'paper' : 'papers'}, each citing a passage. Check them in the evidence table,
-      then approve.
-    </p>
-  )
-}
-
-/** Where an evidence-only screening approval is checked best. */
-const EVIDENCE_PLACE = {
-  path: '/literature/evidence',
-  label: 'Review the evidence table',
-  text: '',
-}
-
 /** Where an approval that needs more than yes or no is answered best. */
 const PLACE: Partial<Record<Approval['kind'], { path: string; label: string; text: string }>> = {
   screened_papers: {
@@ -141,26 +120,20 @@ export function ApprovalBlock({
   open: (path: string) => void
 }) {
   const [details, setDetails] = useState(false)
-  const evidenceOnly = isEvidenceApproval(approval)
-  const place = evidenceOnly ? EVIDENCE_PLACE : PLACE[approval.kind]
-  const title = approvalTitle(approval)
+  const place = PLACE[approval.kind]
   const simple = approval.kind === 'plan' || approval.kind === 'screened_papers'
 
   return (
     <li
-      aria-label={`Waiting for you: ${title}`}
+      aria-label={`Waiting for you: ${APPROVAL_TITLES[approval.kind]}`}
       className="flex animate-lr-fade-up flex-col gap-3 rounded-xl border border-warning/40 bg-warning/5 px-3.5 py-3"
     >
       <div className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wide text-warning-text">
         <Hand aria-hidden className="size-3.5" />
-        Needs your answer: {title}
+        Needs your answer: {APPROVAL_TITLES[approval.kind]}
       </div>
       {approval.kind === 'plan' && <PlanSummary payload={approval.payload} />}
-      {evidenceOnly ? (
-        <EvidenceSummary payload={approval.payload} />
-      ) : (
-        approval.kind === 'screened_papers' && <ScreeningSummary payload={approval.payload} />
-      )}
+      {approval.kind === 'screened_papers' && <ScreeningSummary payload={approval.payload} />}
       {place?.text && <p className="m-0 text-sm">{place.text}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {simple && (

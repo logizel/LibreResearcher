@@ -318,21 +318,6 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
       )
       ctx.dataChanged('papers')
       ctx.dataChanged('evidence')
-
-      // Screening reads abstracts, so most included papers have no cited cell yet. Read their PDFs
-      // and extract the evidence next. The key makes a re-run start the same job, not a second.
-      const cited = new Set<string>(final.evidence.map((cell) => cell.paperId))
-      const needEvidence = final.decisions
-        .filter((decision) => decision.decision === 'include' && !cited.has(decision.paperId))
-        .map((decision) => decision.paperId)
-      if (needEvidence.length > 0) {
-        ctx.enqueue('extract', {
-          module: 'literature',
-          type: 'literature.extract',
-          input: { paperIds: needEvidence },
-        })
-      }
-
       ctx.audit({
         actor: 'researcher',
         action: 'screening.approved',
