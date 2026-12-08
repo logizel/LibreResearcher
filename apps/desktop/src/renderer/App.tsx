@@ -1,5 +1,5 @@
 import type { JobId } from '@libre/contracts'
-import { AppShell, Button, TabStrip, Tooltip, TooltipProvider } from '@libre/ui'
+import { AppShell, Button, LoadingState, TabStrip, Tooltip, TooltipProvider } from '@libre/ui'
 import { PanelRight } from 'lucide-react'
 import { Suspense, useEffect, useState } from 'react'
 import { Route, Routes, useLocation, useNavigate } from 'react-router'
@@ -168,7 +168,7 @@ export function App() {
                   element={
                     <ScreenBoundary key={path}>
                       {/* An area may load a heavy screen only when it is opened, with React.lazy. */}
-                      <Suspense fallback={<p className="text-muted-foreground">Loading…</p>}>
+                      <Suspense fallback={<LoadingState label="Opening" timer={false} />}>
                         <Component />
                       </Suspense>
                     </ScreenBoundary>

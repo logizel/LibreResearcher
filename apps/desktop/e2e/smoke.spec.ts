@@ -106,7 +106,7 @@ test('every screen in the navigation opens without an error', async () => {
     await links.nth(i).click()
     await expect(links.nth(i)).toHaveAttribute('aria-current', 'page')
     await expect(page.locator('main')).not.toBeEmpty()
-    await expect(page.getByText('Loading…')).toHaveCount(0)
+    await expect(page.locator('[data-lr-loading]')).toHaveCount(0)
     await expect(page.getByText('This screen failed')).toHaveCount(0)
   }
   expect(pageErrors).toEqual([])

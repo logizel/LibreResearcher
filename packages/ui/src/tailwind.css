@@ -158,3 +158,32 @@
     animation: spin 1.6s linear infinite;
   }
 }
+
+/*
+ * One cell of the pixel loader (LoadingState.tsx) lighting up and fading back. It lives here, not
+ * in the Tailwind config, because each cell sets its own delay inline.
+ */
+@keyframes lr-pixel-on {
+  0%,
+  100% {
+    opacity: 0.15;
+  }
+  35% {
+    opacity: 1;
+  }
+}
+
+/* Reduced motion: loaders, shimmers and streamed words stand still. Timers still tick. */
+@media (prefers-reduced-motion: reduce) {
+  .lr-pixel,
+  .animate-lr-shimmer,
+  .animate-lr-blur-in,
+  .animate-lr-caret,
+  .animate-lr-fade-up {
+    animation: none !important;
+  }
+  .animate-lr-shimmer {
+    color: var(--muted-foreground) !important;
+    background: none !important;
+  }
+}

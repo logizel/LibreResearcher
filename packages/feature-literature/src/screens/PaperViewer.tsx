@@ -1,5 +1,5 @@
 import type { Passage } from '@libre/contracts'
-import { Badge, Card, useFeatureCall } from '@libre/ui'
+import { Badge, Card, LoadingState, useFeatureCall } from '@libre/ui'
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist'
 import * as pdfjs from 'pdfjs-dist'
 import { useEffect, useRef, useState } from 'react'
@@ -157,7 +157,12 @@ export function PaperViewer() {
         </Card>
       )}
 
-      {!data && <p className="text-text-muted">{loading ? 'Loading…' : 'No PDF.'}</p>}
+      {!data &&
+        (loading ? (
+          <LoadingState label="Opening the PDF" />
+        ) : (
+          <p className="text-text-muted">No PDF.</p>
+        ))}
 
       {doc && (
         <div className="flex flex-col gap-4">

@@ -8,6 +8,7 @@ import {
   Input,
   invoke,
   Label,
+  LoadingState,
   Select,
   Tabs,
   Textarea,
@@ -83,7 +84,7 @@ function VenueForm() {
     if (data && !form) setForm(data.profile)
   }, [data, form])
   if (error) return <Alert variant="error">{error}</Alert>
-  if (!form) return <p className="text-sm text-muted-foreground">Loading…</p>
+  if (!form) return <LoadingState label="Loading the submission checks" timer={false} />
 
   const set = <K extends keyof VenueProfile>(k: K, v: VenueProfile[K]) => {
     setNotice(null)

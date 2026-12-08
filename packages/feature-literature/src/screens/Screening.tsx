@@ -1,4 +1,14 @@
-import { Alert, Badge, Button, Card, featureCall, invoke, useFeatureCall, useJobs } from '@libre/ui'
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  featureCall,
+  invoke,
+  LoadingState,
+  useFeatureCall,
+  useJobs,
+} from '@libre/ui'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import type { PaperListAnswer, PaperListRow } from '../types'
@@ -106,7 +116,12 @@ export function Screening() {
         ))}
       </div>
 
-      {!data && <p className="text-text-muted">{loading ? 'Loading…' : 'No papers yet.'}</p>}
+      {!data &&
+        (loading ? (
+          <LoadingState label="Loading papers" timer={false} />
+        ) : (
+          <p className="text-text-muted">No papers yet.</p>
+        ))}
       {data && shown.length === 0 && <p className="text-text-muted">No papers in this view.</p>}
 
       {shown.map((row) => (

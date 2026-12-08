@@ -1,5 +1,5 @@
 import type { EvidenceCell } from '@libre/contracts'
-import { Badge, Card, useFeatureCall } from '@libre/ui'
+import { Badge, Card, LoadingState, useFeatureCall } from '@libre/ui'
 import { Link } from 'react-router'
 import type { EvidenceTable } from '../types'
 
@@ -33,7 +33,12 @@ export function Evidence() {
       </div>
 
       {error && <div className="text-danger">{error}</div>}
-      {!data && <p className="text-text-muted">{loading ? 'Loading…' : 'No evidence yet.'}</p>}
+      {!data &&
+        (loading ? (
+          <LoadingState label="Loading the evidence table" timer={false} />
+        ) : (
+          <p className="text-text-muted">No evidence yet.</p>
+        ))}
       {data && data.papers.length === 0 && (
         <p className="text-text-muted">No included papers yet. Screen papers first.</p>
       )}

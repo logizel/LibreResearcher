@@ -1,4 +1,4 @@
-import { Badge, Button, Input, Label } from '@libre/ui'
+import { Badge, Button, Input, Label, LoadingState } from '@libre/ui'
 import { Check } from 'lucide-react'
 import { useId, useState } from 'react'
 import {
@@ -220,11 +220,7 @@ export function ConnectModelForm({ onDone }: { onDone: () => Promise<void> }) {
             >
               Connect {preset.label}
             </Button>
-            {busy && (
-              <span role="status" className="text-sm text-muted-foreground">
-                Working…
-              </span>
-            )}
+            {busy && <LoadingState label="Testing the key" />}
           </div>
           {confirming && (
             <WeakStorageQuestion

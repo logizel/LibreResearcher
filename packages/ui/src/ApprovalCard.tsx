@@ -2,6 +2,7 @@ import type { Approval, ApprovalResponse } from '@libre/contracts'
 import { Check, Pencil, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from './Button'
+import { CodeBlock } from './CodeBlock'
 import { cn } from './cn'
 import { Textarea } from './Field'
 import { StatusDot } from './StatusDot'
@@ -86,9 +87,12 @@ export function ApprovalCard({
         </>
       ) : (
         <>
-          <pre className="m-0 max-h-72 overflow-auto rounded-lg border border-border bg-muted px-3 py-2 font-mono text-xs leading-relaxed">
-            {pretty(approval.payload)}
-          </pre>
+          <CodeBlock
+            code={pretty(approval.payload)}
+            language="json"
+            filename={`${approval.kind}.json`}
+            maxHeight="18rem"
+          />
           {pending && (
             <div className="flex flex-wrap gap-2">
               <Button
