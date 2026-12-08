@@ -117,6 +117,12 @@ export const chatJob: JobHandler<ChatInput> = {
     const hits = await ctx.ports.passages.searchPassages({ text: input.question, limit: 12 })
     const passages: Passage[] = hits.map((hit) => hit.passage)
     const shown = new Set<PassageId>(passages.map((p) => p.id))
+    const paperCount = new Set(passages.map((p) => p.paperId)).size
+    ctx.progress(
+      passages.length > 0
+        ? `Found ${passages.length} passages in ${paperCount} ${paperCount === 1 ? 'paper' : 'papers'}`
+        : 'No passage matches the question',
+    )
 
     let answer = 'No passage in this project answers that yet.'
     let cited: PassageId[] = []

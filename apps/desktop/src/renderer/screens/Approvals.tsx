@@ -22,7 +22,15 @@ function InboxItem({
   const View = approvalView(approval, jobs)
   const [raw, setRaw] = useState(false)
   const onRespond = (answer: Parameters<typeof respond>[1]) => respond(approval.id, answer)
-  if (!View) return <ApprovalCard approval={approval} onRespond={onRespond} />
+  if (!View) {
+    return (
+      <ApprovalCard
+        approval={approval}
+        onRespond={onRespond}
+        title={APPROVAL_TITLES[approval.kind]}
+      />
+    )
+  }
   return (
     <section
       aria-label={APPROVAL_TITLES[approval.kind]}
@@ -38,9 +46,15 @@ function InboxItem({
         onClick={() => setRaw(!raw)}
         className="self-start text-xs text-muted-foreground hover:text-foreground"
       >
-        {raw ? 'Hide the proposal as JSON' : 'Everything, or edit as JSON'}
+        {raw ? 'Hide the details' : 'Everything, or edit'}
       </button>
-      {raw && <ApprovalCard approval={approval} onRespond={onRespond} />}
+      {raw && (
+        <ApprovalCard
+          approval={approval}
+          onRespond={onRespond}
+          title={APPROVAL_TITLES[approval.kind]}
+        />
+      )}
     </section>
   )
 }

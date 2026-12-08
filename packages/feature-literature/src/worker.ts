@@ -1,5 +1,6 @@
 import type { FeatureModule } from '@libre/contracts'
 import { chatJob } from './jobs/chat'
+import { createEvidenceJob, type EvidenceDeps } from './jobs/evidence'
 import { importPapersJob } from './jobs/importPapers'
 import { planJob } from './jobs/plan'
 import { createProcessJob, type ProcessDeps } from './jobs/process'
@@ -17,6 +18,8 @@ export interface LiteratureModuleDeps {
   process?: ProcessDeps
   /** Tests pass a fixed ranker here; the app learns from the researcher's decisions. */
   screening?: ScreeningDeps
+  /** Tests pass a fake embedder here, for the abstracts of papers without a PDF. */
+  evidence?: EvidenceDeps
 }
 
 export function createLiteratureModule(deps: LiteratureModuleDeps = {}): FeatureModule {
@@ -28,6 +31,7 @@ export function createLiteratureModule(deps: LiteratureModuleDeps = {}): Feature
       createResearchJob(deps.research),
       createProcessJob(deps.process),
       createScreenJob(deps.screening),
+      createEvidenceJob(deps.evidence ?? { embedder: deps.process?.embedder }),
       importPapersJob,
       chatJob,
     ],

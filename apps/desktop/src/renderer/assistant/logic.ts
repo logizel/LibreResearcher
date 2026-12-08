@@ -68,6 +68,15 @@ export const COMMANDS: AssistantCommand[] = [
     },
   },
   {
+    id: 'extract',
+    label: 'Extract evidence',
+    description: 'Method, dataset, metric and result for each included paper',
+    action: {
+      kind: 'job',
+      build: () => ({ module: 'literature', type: 'literature.evidence', input: {} }),
+    },
+  },
+  {
     id: 'gaps',
     label: 'Find gaps',
     description: 'Open problems in the evidence, then a debate',
@@ -255,6 +264,7 @@ const JOB_TITLES: Record<string, string> = {
   'literature.plan': 'Planning the literature search',
   'literature.research': 'Searching scholarly sources',
   'literature.screen': 'Screening the papers',
+  'literature.evidence': 'Extracting evidence',
   'literature.process': 'Reading a PDF',
   'literature.importPapers': 'Importing papers',
   'ideas.findGaps': 'Looking for research gaps',
@@ -448,9 +458,9 @@ export function nextStep(s: ProjectState, jobs: Job[], pending: Approval[]): Nex
   }
   if (s.included !== null && s.included > 0 && s.evidence === 0) {
     return {
-      title: 'Confirm the evidence table',
+      title: 'Extract and confirm the evidence table',
       detail:
-        'Check the method, dataset, metric and result taken from each included paper. Gaps are found only in confirmed cells.',
+        'The evidence agent takes the method, dataset, metric and result from each included paper (its PDF, or its abstract). Confirm the cells you agree with: gaps are found only in confirmed cells.',
       action: { label: 'Open the evidence table', run: { open: '/literature/evidence' } },
     }
   }
@@ -564,7 +574,7 @@ export function researchFlow(s: ProjectState, jobs: Job[]): FlowStepInfo[] {
       label: 'Evidence',
       open: '/literature/evidence',
       done: n(s.evidence) > 0,
-      running: false,
+      running: live('literature.evidence'),
       detail: s.evidence ? plural(s.evidence, 'paper') : undefined,
     },
     {

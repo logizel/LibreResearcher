@@ -155,7 +155,9 @@ describe('nextStep', () => {
       nextStep({ ...base, ...s }, jobs, [])?.title
     expect(title({})).toBe('Plan the literature search')
     expect(title({ papers: 12 })).toBe('Screen the 12 papers')
-    expect(title({ papers: 12, screened: 12, included: 5 })).toBe('Confirm the evidence table')
+    expect(title({ papers: 12, screened: 12, included: 5 })).toBe(
+      'Extract and confirm the evidence table',
+    )
     expect(title({ papers: 12, screened: 12, included: 5, evidence: 5 })).toBe('Find research gaps')
     expect(title({ papers: 1, screened: 1, included: 1, evidence: 1, gaps: 3 })).toBe(
       'Choose the gap to work on',

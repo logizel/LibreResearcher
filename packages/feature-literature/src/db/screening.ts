@@ -1,7 +1,7 @@
-import type { EvidenceCell, ScreeningDecision } from '@libre/contracts'
-import { asc, eq } from 'drizzle-orm'
+import type { EvidenceCell, PaperId, ScreeningDecision } from '@libre/contracts'
+import { and, asc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import { lit_Evidence, lit_Screening } from './schema'
+import { lit_Evidence, lit_Passages, lit_Screening } from './schema'
 
 /** Save decisions, replacing an earlier row by the same side about the same paper. */
 export function saveScreeningDecisions(
@@ -64,4 +64,55 @@ export function listEvidence(db: BetterSQLite3Database, confirmedOnly = false): 
     passageId: row.passageId,
     confirmed: row.confirmed,
   }))
+}
+
+/** Remove the cells of a paper whose passage no longer exists, after its passages were replaced. */
+export function dropStaleEvidence(db: BetterSQLite3Database, paperId: PaperId): void {
+  const kept = new Set(
+    db
+      .select({ id: lit_Passages.id })
+      .from(lit_Passages)
+      .where(eq(lit_Passages.paperId, paperId))
+      .all()
+      .map((row) => row.id),
+  )
+  for (const cell of db
+    .select()
+    .from(lit_Evidence)
+    .where(eq(lit_Evidence.paperId, paperId))
+    .all()) {
+    if (kept.has(cell.passageId)) continue
+    db.delete(lit_Evidence)
+      .where(and(eq(lit_Evidence.paperId, paperId), eq(lit_Evidence.column, cell.column)))
+      .run()
+  }
+}
+
+/**
+ * The researcher confirms suggested cells: one cell, all cells of a paper, or every cell. Returns
+ * how many cells changed.
+ */
+export function confirmEvidence(
+  db: BetterSQLite3Database,
+  where: { paperId?: PaperId; column?: EvidenceCell['column'] } = {},
+): number {
+  const conditions = [eq(lit_Evidence.confirmed, false)]
+  if (where.paperId) conditions.push(eq(lit_Evidence.paperId, where.paperId))
+  if (where.column) conditions.push(eq(lit_Evidence.column, where.column))
+  return db
+    .update(lit_Evidence)
+    .set({ confirmed: true })
+    .where(and(...conditions))
+    .run().changes
+}
+
+/** The researcher removes a wrong cell. */
+export function removeEvidence(
+  db: BetterSQLite3Database,
+  paperId: PaperId,
+  column: EvidenceCell['column'],
+): void {
+  db.delete(lit_Evidence)
+    .where(and(eq(lit_Evidence.paperId, paperId), eq(lit_Evidence.column, column)))
+    .run()
 }

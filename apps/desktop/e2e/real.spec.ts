@@ -116,7 +116,10 @@ test('a real model takes a new project through literature to a checked claim', a
       return approvals.some((a) => a.kind === approvalKind && a.status === 'pending')
     })
     await page.locator('nav[aria-label="Main"] a[href="#/approvals"]').click()
-    await page.getByRole('button', { name: 'Approve', exact: true }).first().click()
+    await page
+      .getByRole('button', { name: /^Approve/ })
+      .first()
+      .click()
     await expect(page.getByText('Nothing is waiting for you.')).toBeVisible()
   }
 
