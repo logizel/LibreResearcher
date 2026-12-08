@@ -18,4 +18,6 @@ export interface IdeasOverview {
   chosenGapId: GapId | null
   /** The passages that gaps and arguments cite, by id. */
   passages: Record<string, { paperId: PaperId; page: number; text: string }>
+  /** The confirmed evidence table that gap finding reads: how many cells, from how many papers. */
+  evidence?: { cells: number; papers: number }
 }

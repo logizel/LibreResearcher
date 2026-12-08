@@ -148,3 +148,20 @@ export function useApprovals(): Approval[] {
     ],
   )
 }
+
+/**
+ * The progress messages of one job, oldest first, from the moment the screen opened. Feature
+ * screens use it to show what a running job is doing. Empty without a job id.
+ */
+export function useJobProgress(jobId: string | undefined): { message: string; data?: unknown }[] {
+  const [events, setEvents] = useState<{ message: string; data?: unknown }[]>([])
+  useEffect(() => {
+    setEvents([])
+    if (!jobId) return
+    return window.libre.on('jobs:progress', (event) => {
+      if (event.jobId !== jobId) return
+      setEvents((list) => [...list.slice(-199), { message: event.message, data: event.data }])
+    })
+  }, [jobId])
+  return events
+}

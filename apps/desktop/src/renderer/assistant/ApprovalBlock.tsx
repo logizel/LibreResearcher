@@ -5,88 +5,17 @@ import { useState } from 'react'
 import { approvalView } from '../approvalViews'
 import { APPROVAL_TITLES } from './logic'
 
-const isRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v)
-const strings = (v: unknown): string[] =>
-  Array.isArray(v) ? v.flatMap((x) => (typeof x === 'string' ? [x] : [])) : []
-const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : [])
-
-/** The plan in words: brief, sub-questions, criteria and how many queries. */
-function PlanSummary({ payload }: { payload: unknown }) {
-  if (!isRecord(payload)) return null
-  const brief = isRecord(payload.brief) ? payload.brief : {}
-  const subQuestions = list(payload.subQuestions).flatMap((q) =>
-    isRecord(q) && typeof q.text === 'string' ? [q.text] : [],
-  )
-  const queries = list(payload.queries).flatMap((q) =>
-    isRecord(q) && typeof q.text === 'string' ? [q.text] : [],
-  )
-  const include = strings(brief.inclusionCriteria)
-  const exclude = strings(brief.exclusionCriteria)
-  return (
-    <div className="flex flex-col gap-2 text-sm">
-      {typeof brief.summary === 'string' && <p className="m-0 leading-relaxed">{brief.summary}</p>}
-      {subQuestions.length > 0 && (
-        <div>
-          <div className="text-xs font-medium text-muted-foreground">Sub-questions</div>
-          <ol className="m-0 mt-1 list-decimal pl-5">
-            {subQuestions.map((q) => (
-              <li key={q}>{q}</li>
-            ))}
-          </ol>
-        </div>
-      )}
-      {(include.length > 0 || exclude.length > 0) && (
-        <div className="grid gap-2 sm:grid-cols-2">
-          {include.length > 0 && (
-            <div>
-              <div className="text-xs font-medium text-muted-foreground">Include</div>
-              <ul className="m-0 mt-1 list-disc pl-5 text-xs">
-                {include.map((c) => (
-                  <li key={c}>{c}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {exclude.length > 0 && (
-            <div>
-              <div className="text-xs font-medium text-muted-foreground">Exclude</div>
-              <ul className="m-0 mt-1 list-disc pl-5 text-xs">
-                {exclude.map((c) => (
-                  <li key={c}>{c}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </div>
-      )}
-      {queries.length > 0 && (
-        <p className="m-0 text-xs text-muted-foreground">
-          {queries.length} search queries, such as “{queries[0]}”.
-        </p>
-      )}
-    </div>
-  )
-}
-
-function ScreeningSummary({ payload }: { payload: unknown }) {
-  if (!isRecord(payload)) return null
-  const decisions = list(payload.decisions).filter(isRecord)
-  const included = decisions.filter((d) => d.decision === 'include').length
-  return (
-    <p className="m-0 text-sm">
-      The screening agent proposes to include {included} of {decisions.length} papers. Each has a
-      reason you can read and change in the screening table.
-    </p>
-  )
-}
-
 /** Where an approval that needs more than yes or no is answered best. */
 const PLACE: Partial<Record<Approval['kind'], { path: string; label: string; text: string }>> = {
   screened_papers: {
     path: '/literature/screening',
     label: 'Review the screening',
-    text: '',
+    text: 'The screening agent suggests which papers to include, each with a reason.',
+  },
+  plan: {
+    path: '/literature',
+    label: 'Open Literature',
+    text: 'The planner proposes how to search for papers.',
   },
   chosen_gap: {
     path: '/ideas',
@@ -125,9 +54,9 @@ export function ApprovalBlock({
 }) {
   const [details, setDetails] = useState(false)
   const View = approvalView(approval, jobs)
-  // An area's own view answers in place, so the link to its screen is not needed.
+  // An area's own view explains the proposal and answers it in place. Without one, a short line,
+  // the screen where it is answered best, and plain Approve and Reject.
   const place = View ? undefined : PLACE[approval.kind]
-  const simple = approval.kind === 'plan' || approval.kind === 'screened_papers'
 
   return (
     <li
@@ -138,26 +67,20 @@ export function ApprovalBlock({
         <Hand aria-hidden className="size-3.5" />
         Needs your answer: {APPROVAL_TITLES[approval.kind]}
       </div>
-      {approval.kind === 'plan' && <PlanSummary payload={approval.payload} />}
-      {approval.kind === 'screened_papers' && <ScreeningSummary payload={approval.payload} />}
       {place?.text && <p className="m-0 text-sm">{place.text}</p>}
       {View && <View approval={approval} onRespond={onRespond} open={open} />}
       <div className="flex flex-wrap items-center gap-2">
-        {simple && (
+        {!View && (
           <Button size="sm" variant="primary" onClick={() => onRespond({ decision: 'approved' })}>
-            {approval.kind === 'plan' ? 'Approve and search' : 'Approve'}
+            Approve
           </Button>
         )}
         {place && (
-          <Button
-            size="sm"
-            variant={simple ? 'default' : 'primary'}
-            onClick={() => open(place.path)}
-          >
+          <Button size="sm" onClick={() => open(place.path)}>
             {place.label}
           </Button>
         )}
-        {simple && (
+        {!View && (
           <Button
             size="sm"
             variant="ghost-muted"
@@ -180,7 +103,13 @@ export function ApprovalBlock({
           Everything, or edit
         </button>
       </div>
-      {details && <ApprovalCard approval={approval} onRespond={onRespond} />}
+      {details && (
+        <ApprovalCard
+          approval={approval}
+          onRespond={onRespond}
+          title={APPROVAL_TITLES[approval.kind]}
+        />
+      )}
     </li>
   )
 }

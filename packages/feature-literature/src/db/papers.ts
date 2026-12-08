@@ -6,7 +6,7 @@ import {
   paperDedupKey,
   type SourceId,
 } from '@libre/contracts'
-import { asc, desc, eq, isNotNull, isNull, or } from 'drizzle-orm'
+import { asc, desc, eq, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { SourcePaper } from '../sources/types'
 import { lit_Citations, lit_Papers } from './schema'
@@ -193,7 +193,12 @@ export function listPapersToProcess(db: BetterSQLite3Database, limit: number): S
       // A paper with no free PDF stays failed, so the next run moves on to new papers instead of
       // trying the same ones again. Adding its PDF by hand processes it by id.
       .where(or(isNull(lit_Papers.pdfStatus), eq(lit_Papers.pdfStatus, 'pending')))
-      .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
+      // Included papers first, as the evidence table needs their text; then undecided ones.
+      .orderBy(
+        sql`case when ${lit_Papers.included} = 1 then 0 when ${lit_Papers.included} is null then 1 else 2 end`,
+        desc(lit_Papers.relevance),
+        asc(lit_Papers.createdAt),
+      )
       .limit(limit)
       .all()
       .map((row) => ({ ...paperFromRow(row), sourceIds: row.sourceIds, ...pdfOf(row) }))

@@ -27,6 +27,11 @@ describe('ApprovalCard', () => {
   it('shows the kind and the proposed payload', () => {
     setup()
     expect(screen.getByText('generic')).toBeTruthy()
+    // In words first: the field and its value.
+    expect(screen.getByText('Label')).toBeTruthy()
+    expect(screen.getByText('a')).toBeTruthy()
+    expect(screen.queryByRole('figure')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show as JSON' }))
     expect(screen.getByRole('figure').textContent).toMatch(/"label": "a"/)
   })
 
@@ -82,9 +87,7 @@ describe('ApprovalCard', () => {
   it('an answered approval shows its status and offers no answer buttons', () => {
     setup({ status: 'rejected', response: { reason: 'no' }, respondedAt: 2 })
     expect(screen.getByText('rejected')).toBeTruthy()
-    // Only the payload's Copy button is left.
-    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Copy code',
-    ])
+    // Only the toggle that shows the payload as JSON is left.
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Show as JSON'])
   })
 })

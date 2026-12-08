@@ -1,5 +1,7 @@
 import type { FeatureUI } from '@libre/contracts'
 import { lazy } from 'react'
+import { PlanApproval } from './approvals/PlanApproval'
+import { ScreeningApproval } from './approvals/ScreeningApproval'
 import { Chat } from './screens/Chat'
 import { Evidence } from './screens/Evidence'
 import { Home } from './screens/Home'
@@ -26,4 +28,5 @@ export const literatureUI: FeatureUI = {
     { path: '/literature/chat', Component: Chat },
     { path: '/literature/paper/:id', Component: PaperViewer },
   ],
+  approvals: { plan: PlanApproval, screened_papers: ScreeningApproval },
 }

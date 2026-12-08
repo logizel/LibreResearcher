@@ -6,12 +6,18 @@ import {
   Card,
   EmptyState,
   featureCall,
+  Icon,
   invoke,
+  PageHeader,
+  ProgressBar,
+  readProgressData,
   useApprovals,
   useFeatureCall,
+  useJobProgress,
   useJobs,
 } from '@libre/ui'
 import { useState } from 'react'
+import { Link } from 'react-router'
 import type { IdeasOverview } from '../types'
 import { ArgumentMapView } from './ArgumentMapView'
 import { Evidence } from './Evidence'
@@ -38,7 +44,20 @@ export function Home() {
   const running = jobs.filter(
     (j) => j.module === 'ideas' && j.status !== 'waiting_approval' && ACTIVE.has(j.status),
   )
-  const failed = jobs.find((j) => j.module === 'ideas' && j.status === 'failed')
+  const ideasJobs = jobs.filter((j) => j.module === 'ideas')
+  const newest = ideasJobs.at(-1)
+  const events = useJobProgress(running[0]?.id)
+  const last = events.at(-1)
+  const progress = last ? readProgressData(last.data) : {}
+  const cells = data?.evidence?.cells
+  const noEvidence = cells === 0
+  // Only the newest job's failure matters, and "no confirmed cells" is said better by the card.
+  const failed =
+    newest?.status === 'failed' &&
+    newest.error &&
+    !(newest.error.includes('no confirmed cells') && cells !== undefined)
+      ? newest
+      : undefined
 
   const act = async (fn: () => Promise<unknown>) => {
     setActionError(null)
@@ -60,36 +79,89 @@ export function Home() {
   const debateFor = new Map((data?.debates ?? []).map((d) => [d.map.gapId, d]))
 
   return (
-    <section className="idea-home flex flex-col gap-4">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h1 className="text-xl font-semibold">Ideas</h1>
-          <p className="text-sm text-muted-foreground">
-            Gaps in the confirmed evidence table, argued for and against. You pick one.
-          </p>
-        </div>
-        <Button
-          variant="primary"
-          disabled={running.length > 0}
-          onClick={() => act(() => invoke('jobs:enqueue', sharedJob('ideas.findGaps', {})))}
-        >
-          {running.length > 0 ? 'Working…' : gaps.length ? 'Find gaps again' : 'Find gaps'}
-        </Button>
-      </header>
+    <section className="idea-home flex flex-col gap-6">
+      <PageHeader
+        title="Ideas"
+        description="Gaps in the confirmed evidence table, argued for and against by several agents. You pick the one to work on."
+        actions={
+          <Button
+            variant="primary"
+            disabled={running.length > 0 || noEvidence}
+            onClick={() => act(() => invoke('jobs:enqueue', sharedJob('ideas.findGaps', {})))}
+          >
+            <Icon.Lightbulb aria-hidden />
+            {running.length > 0 ? 'Working…' : gaps.length ? 'Find gaps again' : 'Find gaps'}
+          </Button>
+        }
+      />
+
+      {data?.evidence && !noEvidence && (
+        <p className="-mt-2 text-sm text-muted-foreground">
+          Reads {data.evidence.cells} confirmed evidence cells from {data.evidence.papers}{' '}
+          {data.evidence.papers === 1 ? 'paper' : 'papers'}.{' '}
+          <Link className="text-foreground underline underline-offset-4" to="/literature/evidence">
+            Open the evidence table
+          </Link>
+        </p>
+      )}
 
       {error && <Alert variant="error">{error}</Alert>}
       {actionError && <Alert variant="error">{actionError}</Alert>}
-      {failed?.error && running.length === 0 && (
+      {failed && running.length === 0 && (
         <Alert variant="error">The last ideas job failed: {failed.error}</Alert>
+      )}
+
+      {noEvidence && running.length === 0 && (
+        <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5 sm:flex-row sm:items-center">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-border bg-muted">
+            <Icon.Table2 className="size-[18px]" aria-hidden />
+          </span>
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <p className="m-0 font-medium">First, confirm the evidence table</p>
+            <p className="m-0 text-sm text-muted-foreground">
+              Gaps come from what the included papers used and found. The evidence table has no
+              confirmed cells yet: extract them from your papers and confirm the ones you agree
+              with.
+            </p>
+          </div>
+          <Link
+            to="/literature/evidence"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            Open the evidence table
+            <Icon.ArrowRight className="size-4" aria-hidden />
+          </Link>
+        </div>
+      )}
+
+      {running.length > 0 && (
+        <div className="flex flex-col gap-2 rounded-xl border border-primary/30 bg-primary/5 px-4 py-3">
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <Icon.Loader2 aria-hidden className="size-4 animate-spin text-primary" />
+            <span className="min-w-0 truncate">
+              {last?.message ?? 'The gap finder is reading the evidence table'}
+            </span>
+          </div>
+          {progress.done !== undefined && progress.total !== undefined && (
+            <ProgressBar done={progress.done} total={progress.total} label="Progress" />
+          )}
+        </div>
       )}
       {pending && (
         <Alert variant="info">The debate is done. Choose the gap to work on below.</Alert>
       )}
 
       {gaps.length === 0 ? (
-        <EmptyState title="No gaps yet">
-          Confirm the evidence table, then press Find gaps.
-        </EmptyState>
+        !noEvidence && (
+          <EmptyState
+            icon={<Icon.Lightbulb />}
+            title="No gaps yet"
+            className="rounded-xl border border-dashed border-border"
+          >
+            Press Find gaps. Several models look for empty cells, contradictions and future work
+            nobody did, then debate each gap.
+          </EmptyState>
+        )
       ) : (
         <ul className="flex flex-col gap-3" aria-label="Gaps">
           {gaps.map((gap) => {

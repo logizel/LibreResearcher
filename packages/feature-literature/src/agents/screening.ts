@@ -9,8 +9,13 @@ export const SCREENING_BATCH_CHARS = 24_000
 
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max)}…` : text)
 
-function paperBlock(paper: Paper, index: number, passages: Map<string, Passage[]>): string {
-  const listed = (passages.get(paper.id) ?? []).slice(0, MAX_PASSAGES)
+export function paperBlock(
+  paper: Paper,
+  index: number,
+  passages: Map<string, Passage[]>,
+  maxPassages = MAX_PASSAGES,
+): string {
+  const listed = (passages.get(paper.id) ?? []).slice(0, maxPassages)
   return [
     `Paper ${index + 1}`,
     `id: ${paper.id}`,
@@ -33,12 +38,13 @@ export function screeningBatches(
   ranked: Paper[],
   passages: Map<string, Passage[]>,
   maxChars = SCREENING_BATCH_CHARS,
+  maxPassages = MAX_PASSAGES,
 ): Paper[][] {
   const batches: Paper[][] = []
   let batch: Paper[] = []
   let size = 0
   for (const paper of ranked) {
-    const length = paperBlock(paper, batch.length, passages).length
+    const length = paperBlock(paper, batch.length, passages, maxPassages).length
     if (batch.length > 0 && size + length > maxChars) {
       batches.push(batch)
       batch = []

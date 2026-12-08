@@ -31,10 +31,15 @@ function renderAt(path: string) {
   )
 }
 
+const PAPER = { id: 'pap_1', title: 'Graphs', year: 2024, authors: ['Ada'], sources: ['openalex'] }
+
 describe('paper viewer', () => {
   it('shows the passage page and its highlight', async () => {
     window.libre = {
-      invoke: vi.fn(async (channel: string) => {
+      invoke: vi.fn(async (channel: string, arg?: unknown) => {
+        if (channel === 'feature:call' && (arg as { name: string }).name === 'paper.get') {
+          return { paper: PAPER, hasPdf: true }
+        }
         if (channel === 'feature:call') {
           return {
             data: new Uint8Array([37, 80, 68, 70]),
@@ -70,9 +75,9 @@ describe('paper viewer', () => {
 
   it('explains when no PDF is stored', async () => {
     window.libre = {
-      invoke: vi.fn(async (channel: string) => {
-        if (channel === 'feature:call') {
-          throw new Error('No PDF has been stored for this paper.')
+      invoke: vi.fn(async (channel: string, arg?: unknown) => {
+        if (channel === 'feature:call' && (arg as { name: string }).name === 'paper.get') {
+          return { paper: { ...PAPER, abstract: 'We study graphs.' }, hasPdf: false }
         }
         return undefined
       }) as unknown as LibreApi['invoke'],
@@ -82,5 +87,6 @@ describe('paper viewer', () => {
     renderAt('/literature/paper/pap_1')
 
     expect((await screen.findByRole('alert')).textContent).toMatch(/no pdf/i)
+    expect(screen.getByText('We study graphs.')).toBeTruthy()
   })
 })

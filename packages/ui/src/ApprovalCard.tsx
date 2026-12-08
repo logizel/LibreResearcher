@@ -1,10 +1,11 @@
 import type { Approval, ApprovalAnswer } from '@libre/contracts'
-import { Check, Pencil, X } from 'lucide-react'
+import { Check, ChevronRight, Pencil, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from './Button'
 import { CodeBlock } from './CodeBlock'
 import { cn } from './cn'
 import { Textarea } from './Field'
+import { humanize, PayloadView } from './PayloadView'
 import { StatusDot } from './StatusDot'
 
 /** What the researcher answered: an `ApprovalResponse` without its `id`. The caller adds the id. */
@@ -12,15 +13,22 @@ export type { ApprovalAnswer }
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2) ?? 'null'
 
-/** Shows what an agent proposes and lets the researcher approve, edit (as JSON) or reject it. */
+/**
+ * Shows what an agent proposes, in words, and lets the researcher approve, edit (as JSON) or
+ * reject it. The raw JSON is a click away.
+ */
 export function ApprovalCard({
   approval,
   onRespond,
+  title,
 }: {
   approval: Approval
   onRespond: (answer: ApprovalAnswer) => void
+  /** The heading, such as "the screening". Defaults to the approval's kind. */
+  title?: string
 }) {
   const [editing, setEditing] = useState(false)
+  const [raw, setRaw] = useState(false)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
 
@@ -54,7 +62,9 @@ export function ApprovalCard({
     >
       <header className="flex items-center gap-2">
         <StatusDot status={pending ? 'attention' : 'done'} />
-        <span className="text-sm font-semibold">{approval.kind}</span>
+        <span className="text-sm font-semibold first-letter:uppercase">
+          {title ?? approval.kind}
+        </span>
         {!pending && (
           <span className="ml-auto text-xs capitalize text-muted-foreground">
             {approval.status}
@@ -85,12 +95,24 @@ export function ApprovalCard({
         </>
       ) : (
         <>
-          <CodeBlock
-            code={pretty(approval.payload)}
-            language="json"
-            filename={`${approval.kind}.json`}
-            maxHeight="18rem"
-          />
+          <PayloadView value={approval.payload} className="max-h-80 overflow-y-auto pr-1" />
+          <button
+            type="button"
+            aria-expanded={raw}
+            onClick={() => setRaw(!raw)}
+            className="flex items-center gap-1 self-start text-xs text-muted-foreground hover:text-foreground"
+          >
+            <ChevronRight className={cn('size-3.5 transition-transform', raw && 'rotate-90')} />
+            {raw ? 'Hide the JSON' : 'Show as JSON'}
+          </button>
+          {raw && (
+            <CodeBlock
+              code={pretty(approval.payload)}
+              language="json"
+              filename={`${humanize(approval.kind).toLowerCase().replace(/ /g, '_')}.json`}
+              maxHeight="18rem"
+            />
+          )}
           {pending && (
             <div className="flex flex-wrap gap-2">
               <Button

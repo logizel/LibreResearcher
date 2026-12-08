@@ -13,6 +13,8 @@ import {
 } from '@libre/ui'
 import { ArrowUpRight, ChevronRight, Coffee, X } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
+import { approvalView } from '../approvalViews'
+import { APPROVAL_TITLES } from '../assistant/logic'
 import { ErrorNote } from '../ErrorNote'
 import { useAction } from '../useAction'
 import { useRespond } from '../useRespond'
@@ -200,7 +202,9 @@ export function ActivityPanel({
                     </span>
                     <span className="flex min-w-0 flex-1 flex-col">
                       <span className="truncate text-[13px] font-medium">
-                        Review: {approval.kind}
+                        <span className="first-letter:uppercase">
+                          Review {APPROVAL_TITLES[approval.kind]}
+                        </span>
                       </span>
                       <span className="truncate text-2xs text-muted-foreground">
                         {job ? `${jobTitle(job.type)} · ` : ''}
@@ -216,9 +220,11 @@ export function ActivityPanel({
                     />
                   </button>
                   {expanded && (
-                    <ApprovalCard
+                    <PanelApproval
                       approval={approval}
+                      jobs={jobs}
                       onRespond={(answer) => respond(approval.id, answer)}
+                      open={openScreen}
                     />
                   )}
                 </div>
@@ -236,5 +242,37 @@ export function ActivityPanel({
         {recent.length > 0 && <Group title="Recent">{recent.map(jobRow)}</Group>}
       </div>
     </>
+  )
+}
+
+/** An approval in the panel: the area's own view in words, with the raw proposal a click away. */
+function PanelApproval({
+  approval,
+  jobs,
+  onRespond,
+  open,
+}: {
+  approval: Approval
+  jobs: Job[]
+  onRespond: Parameters<typeof ApprovalCard>[0]['onRespond']
+  open: (path: string) => void
+}) {
+  const View = approvalView(approval, jobs)
+  const [raw, setRaw] = useState(false)
+  const title = APPROVAL_TITLES[approval.kind]
+  if (!View) return <ApprovalCard approval={approval} onRespond={onRespond} title={title} />
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-warning/40 bg-card p-3">
+      <View approval={approval} onRespond={onRespond} open={open} />
+      <button
+        type="button"
+        aria-expanded={raw}
+        onClick={() => setRaw(!raw)}
+        className="self-start text-xs text-muted-foreground hover:text-foreground"
+      >
+        {raw ? 'Hide the details' : 'Everything, or edit'}
+      </button>
+      {raw && <ApprovalCard approval={approval} onRespond={onRespond} title={title} />}
+    </div>
   )
 }

@@ -1,0 +1,27 @@
+// The icons feature packages may use. They come from lucide-react through this package, so a
+// feature package needs no icon dependency of its own.
+export {
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  CheckCheck,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  FileText,
+  Filter,
+  Lightbulb,
+  ListChecks,
+  Loader2,
+  Maximize2,
+  MessagesSquare,
+  RotateCw,
+  Search,
+  Sparkles,
+  Table2,
+  Trash2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react'

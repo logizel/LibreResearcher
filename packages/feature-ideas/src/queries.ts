@@ -18,7 +18,12 @@ const overview: QueryHandler<undefined> = {
       const p = await ctx.ports.passages.getPassage(id)
       if (p) passages[id] = { paperId: p.paperId, page: p.page, text: p.text.slice(0, 400) }
     }
+    const confirmed = await ctx.ports.evidence.getConfirmedTable()
     return {
+      evidence: {
+        cells: confirmed.length,
+        papers: new Set(confirmed.map((c) => c.paperId)).size,
+      },
       gaps: gaps.map(({ jobId: _j, ...g }) => g),
       debates,
       chosenGapId: chosenGapId(ctx.db),

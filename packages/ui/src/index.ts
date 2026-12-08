@@ -43,7 +43,14 @@ export { EmptyState } from './EmptyState'
 export { fieldClass, Input, Label, Select, Textarea } from './Field'
 export { FilterChips, type FilterOption } from './FilterChips'
 export { GlideMenu } from './GlideMenu'
-export { type FeatureCallState, useApprovals, useFeatureCall, useJobs } from './hooks'
+export {
+  type FeatureCallState,
+  useApprovals,
+  useFeatureCall,
+  useJobProgress,
+  useJobs,
+} from './hooks'
+export * as Icon from './icons'
 export { Kbd } from './Kbd'
 export {
   formatElapsed,
@@ -51,6 +58,8 @@ export {
   LoadingState,
   PixelLoader,
 } from './LoadingState'
+export { PageHeader, ProgressBar, StatTile } from './PageHeader'
+export { humanize, PayloadView } from './PayloadView'
 export {
   EntityChip,
   type PillTone,

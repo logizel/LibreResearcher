@@ -4,8 +4,9 @@ import { type JobHandler, type PaperId, PaperIdSchema, type ProgressData } from 
 import { eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { getStoredPaper, listPapersToProcess, type StoredPaper } from '../db/papers'
-import { replacePassages } from '../db/passages'
+import { ensureAbstractPassage, replacePassages } from '../db/passages'
 import { lit_Papers } from '../db/schema'
+import { dropStaleEvidence } from '../db/screening'
 import { type DoclingContext, extractWithDocling, installDocling } from '../processing/docling'
 import {
   type DownloadContext,
@@ -128,8 +129,21 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
           },
           paper,
         )
+        const embedder = deps.embedder ?? createTransformersEmbedder({ dataDir: ctx.dataDir })
         if (!result.path) {
           fail(paper.id, result.reason ?? 'No free PDF was found')
+          // Without a PDF the abstract is still citable, so the evidence table can use it.
+          try {
+            const stored = await ensureAbstractPassage(
+              { db: ctx.db, signal: ctx.signal },
+              paper,
+              embedder,
+            )
+            stats.passages += stored.length
+          } catch (e) {
+            ctx.signal.throwIfAborted()
+            ctx.progress(`Could not store the abstract of ${paper.title}: ${messageOf(e)}`)
+          }
           done.add(paper.id)
           ctx.checkpoint({ done: [...done] })
           continue
@@ -146,8 +160,10 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
             { db: ctx.db, signal: ctx.signal },
             paper.id,
             extracted,
-            deps.embedder ?? createTransformersEmbedder({ dataDir: ctx.dataDir }),
+            embedder,
           )
+          // Cells that cited the old passages, such as the abstract, now point at nothing.
+          dropStaleEvidence(ctx.db, paper.id)
           ctx.db
             .update(lit_Papers)
             .set({ pdfStatus: 'ok', pdfError: null, updatedAt: Date.now() })
