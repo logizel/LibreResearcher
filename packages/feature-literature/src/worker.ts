@@ -1,6 +1,5 @@
 import type { FeatureModule } from '@libre/contracts'
 import { chatJob } from './jobs/chat'
-import { createExtractJob } from './jobs/extract'
 import { importPapersJob } from './jobs/importPapers'
 import { planJob } from './jobs/plan'
 import { createProcessJob, type ProcessDeps } from './jobs/process'
@@ -14,8 +13,7 @@ import { literatureQueries } from './queries'
 export interface LiteratureModuleDeps {
   /** Tests pass fake source clients here; the app uses the real ones. */
   research?: ResearchDeps
-  /** Tests pass fake PDF tools and embedders here; the app uses the real ones. Evidence
-   * extraction reads PDFs with the same tools. */
+  /** Tests pass fake PDF tools and embedders here; the app uses the real ones. */
   process?: ProcessDeps
   /** Tests pass a fixed ranker here; the app learns from the researcher's decisions. */
   screening?: ScreeningDeps
@@ -30,7 +28,6 @@ export function createLiteratureModule(deps: LiteratureModuleDeps = {}): Feature
       createResearchJob(deps.research),
       createProcessJob(deps.process),
       createScreenJob(deps.screening),
-      createExtractJob(deps.process),
       importPapersJob,
       chatJob,
     ],

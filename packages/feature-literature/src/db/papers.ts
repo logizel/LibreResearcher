@@ -6,10 +6,10 @@ import {
   paperDedupKey,
   type SourceId,
 } from '@libre/contracts'
-import { and, asc, desc, eq, inArray, isNotNull, isNull, notExists, or } from 'drizzle-orm'
+import { asc, desc, eq, isNotNull, isNull, or } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { SourcePaper } from '../sources/types'
-import { lit_Citations, lit_Evidence, lit_Papers } from './schema'
+import { lit_Citations, lit_Papers } from './schema'
 
 /** A paper plus the ids each source uses for it and the state of its PDF. Never leaves the worker. */
 export type StoredPaper = Paper & {
@@ -198,34 +198,6 @@ export function listPapersToProcess(db: BetterSQLite3Database, limit: number): S
       .all()
       .map((row) => ({ ...paperFromRow(row), sourceIds: row.sourceIds, ...pdfOf(row) }))
   )
-}
-
-/**
- * Included papers that have no confirmed evidence cell yet, most relevant first. With `ids`, only
- * those papers, and still only when they are included and have no confirmed cell.
- */
-export function listPapersNeedingEvidence(
-  db: BetterSQLite3Database,
-  ids?: readonly PaperId[],
-): StoredPaper[] {
-  if (ids && ids.length === 0) return []
-  const confirmed = db
-    .select({ paperId: lit_Evidence.paperId })
-    .from(lit_Evidence)
-    .where(and(eq(lit_Evidence.paperId, lit_Papers.id), eq(lit_Evidence.confirmed, true)))
-  return db
-    .select()
-    .from(lit_Papers)
-    .where(
-      and(
-        eq(lit_Papers.included, true),
-        notExists(confirmed),
-        ids ? inArray(lit_Papers.id, [...ids]) : undefined,
-      ),
-    )
-    .orderBy(desc(lit_Papers.relevance), asc(lit_Papers.createdAt))
-    .all()
-    .map((row) => ({ ...paperFromRow(row), sourceIds: row.sourceIds, ...pdfOf(row) }))
 }
 
 /** A paper without the per-source ids, for other areas. */
