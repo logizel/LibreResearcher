@@ -51,6 +51,13 @@ describe('settings store', () => {
     expect(recent.filter((r) => r.dir === '/p5')).toHaveLength(1)
   })
 
+  it('treats a folder with a trailing slash as the same project', () => {
+    const store = createSettingsStore(tmpFile())
+    store.addRecent({ dir: '/home/me/bits/', name: 'bits' })
+    store.addRecent({ dir: '/home/me/bits', name: 'bits' })
+    expect(store.recent()).toEqual([{ dir: '/home/me/bits', name: 'bits' }])
+  })
+
   it('moves an unreadable file aside instead of overwriting it', () => {
     const file = tmpFile()
     fs.mkdirSync(path.dirname(file), { recursive: true })

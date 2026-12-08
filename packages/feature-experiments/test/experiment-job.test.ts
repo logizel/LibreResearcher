@@ -170,6 +170,19 @@ describe('experiments.start from a folder', () => {
     expect(rows[1]?.error).toMatch(/method\.py failed\. It exited with code 1\./)
   })
 
+  it('ends the job, keeping the runs, when the agent cannot propose another change', async () => {
+    const { runner, project } = start([proposal(0.7, 'better'), 'not an answer', 'still not'])
+    runner.enqueue('experiments', 'experiments.start', { gapId, sourceDir: setupFolder() })
+    await approveWithTwoRuns(runner)
+    const job = runner.list().find((j) => j.type === 'experiments.start')
+    expect(job?.status).toBe('succeeded')
+    const rows = project.sqlite.prepare('select seq, score from exp_runs order by seq').all()
+    expect(rows).toEqual([
+      { seq: 0, score: 0.5 },
+      { seq: 1, score: 0.7 },
+    ])
+  })
+
   it('stores nothing to run when the researcher rejects the setup', async () => {
     const { runner, project } = start([])
     runner.enqueue('experiments', 'experiments.start', { gapId, sourceDir: setupFolder() })

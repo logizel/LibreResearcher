@@ -1,5 +1,6 @@
 import type { ProjectCreateRequest } from '@libre/contracts'
-import { Button } from '@libre/ui'
+import { Button, buttonVariants } from '@libre/ui'
+import { ArrowRight, Check } from 'lucide-react'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { ErrorNote } from '../ErrorNote'
@@ -48,7 +49,9 @@ export function Welcome({
 
       <ol className="app-steps">
         <li className="app-card" aria-current={step === 'model' ? 'step' : undefined}>
-          <h2>1. Choose a model</h2>
+          <StepTitle n={1} done={step !== 'model'}>
+            Choose a model
+          </StepTitle>
           {step === 'model' ? (
             <ConnectModelForm onDone={onChanged} />
           ) : (
@@ -60,7 +63,9 @@ export function Welcome({
         </li>
 
         <li className="app-card" aria-current={step === 'project' ? 'step' : undefined}>
-          <h2>2. Start a project</h2>
+          <StepTitle n={2} done={step === 'done'}>
+            Start a project
+          </StepTitle>
           {step === 'project' && (
             <ProjectStep
               onDone={async (result) => {
@@ -75,7 +80,37 @@ export function Welcome({
           {step === 'done' && <ProjectDone outcome={outcome} />}
         </li>
       </ol>
+      {step === 'done' && (
+        <Link
+          to="/assistant"
+          className={buttonVariants({ variant: 'primary' })}
+          // The screen underlines its links; a button-styled link should not be.
+          style={{ textDecoration: 'none', alignSelf: 'flex-start' }}
+        >
+          Go to the Assistant
+          <ArrowRight aria-hidden />
+        </Link>
+      )}
     </section>
+  )
+}
+
+/** A step's heading: its number, or a check once it is done. */
+function StepTitle({ n, done, children }: { n: number; done: boolean; children: string }) {
+  return (
+    <h2 className="flex items-center gap-2.5" aria-label={`${n}. ${children}`}>
+      <span
+        aria-hidden
+        className={
+          done
+            ? 'grid size-6 place-items-center rounded-full bg-success/15 text-success'
+            : 'grid size-6 place-items-center rounded-full bg-muted text-xs font-semibold text-muted-foreground'
+        }
+      >
+        {done ? <Check className="size-3.5" /> : n}
+      </span>
+      {children}
+    </h2>
   )
 }
 
@@ -135,10 +170,11 @@ function ProjectDone({ outcome }: { outcome: ProjectOutcome | null }) {
       <div className="app-form">
         <p role="status">
           {outcome.name} is created, and the planner is working. When its plan is ready, it waits
-          for you in <Link to="/approvals">Approvals</Link>.
+          for you in the <Link to="/assistant">Assistant</Link> and the{' '}
+          <Link to="/approvals">Inbox</Link>.
         </p>
         <p className="app-muted">
-          Follow it in <Link to="/jobs">Jobs</Link>.
+          Follow it in <Link to="/jobs">Activity</Link>.
         </p>
       </div>
     )

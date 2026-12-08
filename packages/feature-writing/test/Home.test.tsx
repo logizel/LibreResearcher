@@ -234,7 +234,8 @@ describe('writing editor screen', () => {
     // Synced status from backend query (`supported`) overrides stale node attr (`unchecked`).
     const claimNode = document.querySelector(`[data-claim-id="${CLM_1}"]`)
     expect(claimNode?.getAttribute('data-claim-status')).toBe('supported')
-    expect(screen.getAllByText(new RegExp(fixtures.passages[1].id)).length).toBeGreaterThan(0)
+    // Chips name the paper and page, not the passage id.
+    expect(screen.getAllByText('Vaswani et al. 2017 · p. 8').length).toBeGreaterThan(0)
   })
 
   it('saves title edits through sections.save and increments version', async () => {

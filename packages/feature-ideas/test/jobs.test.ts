@@ -130,4 +130,40 @@ describe('ideas jobs', () => {
     ).rejects.toThrow(/Confirm it on the Evidence screen/)
     expect(runner.list()).toEqual([])
   })
+
+  it('says why when no gap finder could answer, such as a rate limit', async () => {
+    const { ideasModule } = await import('../src/worker')
+    const job = ideasModule.jobs.find((j) => j.type === 'ideas.findGaps')
+    const model = createFakeModel()
+    Object.assign(model, {
+      doGenerate: async () => {
+        throw new Error('Rate limit reached on tokens per day')
+      },
+    })
+    const cell = fixtures.evidence.find((c) => c.confirmed)
+    const passage = fixtures.passages.find((p) => p.id === cell?.passageId)
+    await expect(
+      job?.run(
+        {
+          ports: {
+            evidence: { getConfirmedTable: async () => [cell] },
+            papers: { getPaper: async () => null },
+            passages: { getPassage: async () => passage },
+          },
+          models: {
+            forAgent: () => [{ ref: { providerId: 'groq', modelId: 'm' }, model }],
+          },
+          signal: new AbortController().signal,
+          getCheckpoint: () => null,
+          progress: () => {},
+          audit: () => {},
+          step: () => {},
+          checkpoint: () => {},
+        } as never,
+        {},
+      ),
+    ).rejects.toThrow(
+      "The gap finder could not answer: The provider's daily limit for this model is used up.",
+    )
+  })
 })

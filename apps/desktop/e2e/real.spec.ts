@@ -186,7 +186,7 @@ test('a real model takes a new project through literature to a checked claim', a
 
     await timed('process', async () => {
       await papersScreen()
-      await page.getByRole('button', { name: 'Process PDFs' }).click()
+      await page.getByRole('button', { name: 'Read PDFs' }).click()
       await waitForJobs('literature.process', 60 * MINUTE)
       const passages = (await feature('test', 'lit.passages')) as { hidden: number }[]
       summary.passages = passages.length

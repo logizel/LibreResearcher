@@ -1,5 +1,6 @@
 import type { SecretId, SettingHelp } from '@libre/contracts'
-import { Button, invoke } from '@libre/ui'
+import { Badge, Button, Input, invoke, Label } from '@libre/ui'
+import { KeyRound, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { useAction } from '../useAction'
@@ -41,27 +42,40 @@ export function SecretRow({
     })
 
   return (
-    <fieldset className="app-card" aria-label={label}>
+    <fieldset
+      className="m-0 flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3.5 shadow-xs"
+      aria-label={label}
+    >
+      <legend className="sr-only">{label}</legend>
+      <header className="flex flex-wrap items-center gap-2">
+        <KeyRound aria-hidden className="size-4 text-muted-foreground" />
+        <span className="text-sm font-semibold">{label}</span>
+        <Badge variant={stored ? 'success' : 'muted'} className="ml-auto">
+          {stored ? 'Key stored' : 'No key'}
+        </Badge>
+      </header>
       <ErrorNote message={error} />
-      <div className="app-row">
-        <label>
-          {label}
-          <input
+      <div className="flex flex-wrap items-end gap-2">
+        <Label className="flex min-w-64 flex-1 flex-col gap-1 text-xs font-medium">
+          Key
+          <Input
+            aria-label={label}
             type="password"
             autoComplete="off"
             value={key}
+            placeholder={stored ? 'Stored. Paste a new key to replace it.' : 'Paste the key'}
             onChange={(e) => {
               setKey(e.target.value)
               setConfirming(false)
             }}
           />
-        </label>
-        <span className="app-muted">{stored ? 'Key stored' : 'No key'}</span>
-        <Button onClick={() => save(false)} disabled={key.trim() === ''}>
+        </Label>
+        <Button variant="primary" onClick={() => save(false)} disabled={key.trim() === ''}>
           Save key
         </Button>
         {stored && (
-          <Button variant="danger" onClick={remove}>
+          <Button variant="ghost-muted" onClick={remove}>
+            <Trash2 aria-hidden />
             Remove key
           </Button>
         )}

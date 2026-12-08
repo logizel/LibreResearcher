@@ -17,13 +17,53 @@ function issuesOf(e: unknown): Issue[] | null {
 }
 
 /**
+ * True when the provider itself refused the model's answer as bad JSON, as Groq does with a 400
+ * "Failed to validate JSON" (`json_validate_failed`). It is the same failure as a wrong shape,
+ * found on the server instead of here.
+ */
+export function isProviderShapeError(e: unknown): boolean {
+  let current: unknown = e
+  for (let depth = 0; depth < 5 && current; depth++) {
+    const c = current as { statusCode?: number; message?: string; responseBody?: string }
+    const text = `${c.message ?? ''} ${c.responseBody ?? ''}`
+    if (/failed to validate json|json_validate_failed/i.test(text)) return true
+    current =
+      (c as { lastError?: unknown; cause?: unknown }).lastError ?? (c as { cause?: unknown }).cause
+  }
+  return false
+}
+
+/** A provider's "request too large" (a token-per-minute or context limit), anywhere in the chain. */
+function tooLarge(e: unknown): boolean {
+  let current: unknown = e
+  for (let depth = 0; depth < 5 && current; depth++) {
+    const c = current as { message?: string; lastError?: unknown; cause?: unknown }
+    if (
+      /request too large|reduce max_tokens|context length|maximum context/i.test(c.message ?? '')
+    ) {
+      return true
+    }
+    current = c.lastError ?? c.cause
+  }
+  return false
+}
+
+/**
  * A plain message for an answer that did not have the shape a job asked for, naming what was
  * wrong, such as `arguments.0.claim: expected string, received undefined`. Never quotes the
  * model's text, so nothing from the prompt ends up in a stored error. Null for other errors.
  */
 export function describeModelError(e: unknown): string | null {
-  if (!NoObjectGeneratedError.isInstance(e)) return null
   const advice = 'Try again, or give this agent a stronger model in Settings.'
+  if (isProviderShapeError(e)) {
+    return `The model's answer was not valid JSON, so the provider refused it. ${advice}`
+  }
+  if (tooLarge(e)) {
+    return 'The request was larger than this model allows on your plan, such as a limit of tokens a minute. Give this agent a model with higher limits in Settings.'
+  }
+  const limit = rateLimitOf(e)
+  if (limit) return describeRateLimit(limit.message ?? '')
+  if (!NoObjectGeneratedError.isInstance(e)) return null
   if (!e.text?.trim()) return `The model sent an empty answer. ${advice}`
   const issues = issuesOf(e.cause)
   if (issues && issues.length > 0) {
@@ -41,8 +81,9 @@ export function describeModelError(e: unknown): string | null {
 }
 
 /**
- * Calls `fn` again when the model's answer had the wrong shape, up to `tries` times in all. Small
- * models do this now and then, and a second answer is usually fine. Other errors, and a cancelled
+ * Calls `fn` again when the model's answer had the wrong shape, up to `tries` times in all, also
+ * when the provider refused it as bad JSON. Small models do this now and then, and a second answer
+ * is usually fine. Other errors, and a cancelled
  * job, go straight through.
  */
 export async function retryOnBadShape<T>(
@@ -54,7 +95,8 @@ export async function retryOnBadShape<T>(
     try {
       return await fn()
     } catch (e) {
-      if (opts.signal?.aborted || !NoObjectGeneratedError.isInstance(e) || attempt >= tries) throw e
+      const badShape = NoObjectGeneratedError.isInstance(e) || isProviderShapeError(e)
+      if (opts.signal?.aborted || !badShape || attempt >= tries) throw e
     }
   }
 }
@@ -65,6 +107,21 @@ interface CallError {
   responseHeaders?: Record<string, string>
   lastError?: unknown
   cause?: unknown
+}
+
+/**
+ * A rate limit in plain words: which limit, and when it resets if the provider said so. The
+ * provider's own text is left out, since it names the account ("organization org_...").
+ */
+function describeRateLimit(message: string): string {
+  const daily = /per day|\bTPD\b|\bRPD\b|daily/i.test(message)
+  const when = /try again in ((?:\d+h)?(?:\d+m)?(?:\d+(?:\.\d+)?s)?)/i
+    .exec(message)?.[1]
+    ?.replace(/\.\d+s$/, 's')
+  const wait = when ? ` It resets in ${when}.` : ''
+  return daily
+    ? `The provider's daily limit for this model is used up.${wait} Try again then, or give this agent another model in Settings.`
+    : `The provider's rate limit for this model was reached.${wait} Try again, or give this agent a model with higher limits in Settings.`
 }
 
 /** The rate-limit error in an error's chain (status 429 or a "rate limit" message), if any. */

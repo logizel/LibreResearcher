@@ -31,7 +31,12 @@ export {
   VaultCorruptError,
   VaultUnavailableError,
 } from './keys/vault'
-export { describeModelError, retryOnBadShape, waitOnRateLimit } from './models/errors'
+export {
+  describeModelError,
+  isProviderShapeError,
+  retryOnBadShape,
+  waitOnRateLimit,
+} from './models/errors'
 export { createFakeModel } from './models/fake'
 export {
   createLocalModelThread,

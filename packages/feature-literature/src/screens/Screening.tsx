@@ -256,24 +256,38 @@ function ScreeningCard({
         </span>
       </div>
 
-      {(row.agent || row.researcher) && (
-        <div className="mt-3 grid gap-2 md:grid-cols-2">
-          {row.agent && (
-            <Suggestion
-              who="Agent suggests"
-              decision={row.agent.decision}
-              reason={row.agent.reason}
-              accent
-            />
-          )}
-          {row.researcher && (
-            <Suggestion
-              who="You chose"
-              decision={row.researcher.decision}
-              reason={row.researcher.reason}
-            />
-          )}
+      {row.agent &&
+      row.researcher &&
+      row.agent.decision === row.researcher.decision &&
+      row.agent.reason === row.researcher.reason ? (
+        <div className="mt-3">
+          <Suggestion
+            who="You agreed with the agent"
+            decision={row.researcher.decision}
+            reason={row.researcher.reason}
+            accent
+          />
         </div>
+      ) : (
+        (row.agent || row.researcher) && (
+          <div className="mt-3 grid gap-2 md:grid-cols-2">
+            {row.agent && (
+              <Suggestion
+                who="Agent suggests"
+                decision={row.agent.decision}
+                reason={row.agent.reason}
+                accent
+              />
+            )}
+            {row.researcher && (
+              <Suggestion
+                who="You chose"
+                decision={row.researcher.decision}
+                reason={row.researcher.reason}
+              />
+            )}
+          </div>
+        )
       )}
 
       <div className="mt-3 flex flex-wrap items-center justify-end gap-2">

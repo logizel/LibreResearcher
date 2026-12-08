@@ -33,11 +33,27 @@ const list = (items: string[]) =>
 /** "Search methodology", from the search log and the screening counts. */
 export function methodologyText(f: MethodologyFacts): string {
   if (f.searchLog.length === 0) return 'No literature search has been run in this project yet.'
-  const sources = [...new Set(f.searchLog.map((e) => SOURCE_LABELS[e.source]))]
-  const queries = new Set(f.searchLog.map((e) => e.query.toLowerCase()))
-  const records = f.searchLog.reduce((sum, e) => sum + e.resultCount, 0)
-  const first = day(Math.min(...f.searchLog.map((e) => e.ts)))
-  const last = day(Math.max(...f.searchLog.map((e) => e.ts)))
+  // A source that failed was not searched: it must not appear as searched, or as "0 records".
+  const answered = f.searchLog.filter((e) => !e.error)
+  if (answered.length === 0)
+    return 'Every literature search in this project failed, so none is reported.'
+  const sources = [...new Set(answered.map((e) => SOURCE_LABELS[e.source]))]
+  const failedOnly = [
+    ...new Set(
+      f.searchLog
+        .filter((e) => e.error && !answered.some((a) => a.source === e.source))
+        .map((e) => SOURCE_LABELS[e.source]),
+    ),
+  ]
+  // A source that answered some searches and failed others was searched only in part.
+  const failedSome = f.searchLog.filter(
+    (e) => e.error && answered.some((a) => a.source === e.source),
+  )
+  const partly = [...new Set(failedSome.map((e) => SOURCE_LABELS[e.source]))]
+  const queries = new Set(answered.map((e) => e.query.toLowerCase()))
+  const records = answered.reduce((sum, e) => sum + e.resultCount, 0)
+  const first = day(Math.min(...answered.map((e) => e.ts)))
+  const last = day(Math.max(...answered.map((e) => e.ts)))
   const years =
     f.yearFrom !== undefined && f.yearTo !== undefined
       ? `, limited to papers published from ${f.yearFrom} to ${f.yearTo}`
@@ -45,9 +61,19 @@ export function methodologyText(f: MethodologyFacts): string {
   const when = first === last ? `on ${first}` : `between ${first} and ${last}`
   return [
     `We searched ${list(sources)} ${when} with ${queries.size} distinct queries${years}.`,
+    ...(failedOnly.length > 0
+      ? [
+          `${list(failedOnly)} could not be searched at the time, so ${failedOnly.length === 1 ? 'it is' : 'they are'} not included.`,
+        ]
+      : []),
+    ...(partly.length > 0
+      ? [
+          `${failedSome.length} of the searches of ${list(partly)} failed (refused or rate limited) and are not counted.`,
+        ]
+      : []),
     `The searches returned ${records} records. After merging duplicates by DOI, arXiv or PubMed id, and then by title, year and first author, ${f.papers} papers remained.`,
     'We also followed the references and citing papers of the strongest results through Semantic Scholar and OpenAlex, without the year limit.',
-    `Screening included ${f.included} papers and excluded ${f.excluded}; an AI model suggested a decision with a reason for each paper, and the researcher made every final decision.`,
+    `Screening included ${f.included} papers and excluded ${f.excluded}.`,
     `The evidence table holds ${f.evidenceCells} confirmed cells (method, dataset, metric and result), each linked to the passage it comes from.`,
   ].join(' ')
 }

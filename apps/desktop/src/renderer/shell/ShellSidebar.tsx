@@ -11,6 +11,7 @@ import {
   StatusDot,
 } from '@libre/ui'
 import type { MouseEvent, ReactNode } from 'react'
+import { useLocation } from 'react-router'
 import { ProjectSwitcher } from './ProjectSwitcher'
 import { AreaIcon, appScreens, areaLabel, areaLinks, jobTitle } from './screens'
 import { ThemeMenu } from './ThemeMenu'
@@ -41,7 +42,12 @@ export function ShellSidebar({
   showJob,
   onProjectOpened,
 }: ShellSidebarProps) {
+  const { pathname } = useLocation()
   const live = jobs.filter((j) => LIVE.includes(j.status))
+  // Only the closest link is active: "/literature/chat" is "Ask the library", not also "Literature".
+  const activeArea = [...areaLinks]
+    .sort((a, b) => b.path.length - a.path.length)
+    .find((a) => pathname === a.path || pathname.startsWith(`${a.path}/`))?.path
   const waitingJobs = new Set(pending.map((a) => a.jobId))
 
   // A sidebar link opens its screen in a tab, instead of replacing the active tab.
@@ -89,14 +95,17 @@ export function ShellSidebar({
         </div>
 
         <SidebarSection title="Research">
-          {areaLinks.map((a) => {
-            const status = areaStatus(a.module)
+          {areaLinks.map((a, i) => {
+            // An area's status shows once, on its first link.
+            const first = areaLinks.findIndex((b) => b.module === a.module) === i
+            const status = first ? areaStatus(a.module) : null
             return (
               <SidebarLink
                 key={a.path}
                 to={a.path}
                 onClick={link(a.path)}
-                icon={<AreaIcon module={a.module} />}
+                active={activeArea === a.path}
+                icon={<AreaIcon module={a.module} path={a.path} />}
                 label={a.label}
                 trailing={status && <StatusDot status={status} className="mr-1" />}
               />
@@ -110,7 +119,7 @@ export function ShellSidebar({
               {project ? 'No agents running.' : 'Open a project to start agents.'}
             </p>
           ) : (
-            [...live].reverse().map((job) => (
+            agentRows(live).map(({ job, queued }) => (
               <SidebarButton
                 key={job.id}
                 active={selectedJob === job.id}
@@ -129,7 +138,11 @@ export function ShellSidebar({
                   </span>
                 }
                 label={jobTitle(job.type)}
-                detail={progress[job.id]?.at(-1)?.message ?? areaLabel(job.module)}
+                detail={
+                  queued > 1
+                    ? `${queued} waiting`
+                    : (progress[job.id]?.at(-1)?.message ?? areaLabel(job.module))
+                }
               />
             ))
           )}
@@ -141,4 +154,28 @@ export function ShellSidebar({
       </SidebarFooter>
     </nav>
   )
+}
+
+/**
+ * The rows of the Agents list, newest first. Jobs that wait in the queue share one row per type,
+ * such as "Checking a claim · 23 waiting", so a batch of checks does not fill the sidebar.
+ */
+export function agentRows(live: Job[]): { job: Job; queued: number }[] {
+  const rows: { job: Job; queued: number }[] = []
+  const queuedRow = new Map<string, { job: Job; queued: number }>()
+  for (const job of [...live].reverse()) {
+    if (job.status !== 'queued') {
+      rows.push({ job, queued: 0 })
+      continue
+    }
+    const row = queuedRow.get(job.type)
+    if (row) {
+      row.queued++
+      continue
+    }
+    const created = { job, queued: 1 }
+    queuedRow.set(job.type, created)
+    rows.push(created)
+  }
+  return rows
 }

@@ -37,6 +37,8 @@ export interface ProcessDeps {
 
 interface ProcessCheckpoint {
   done: string[]
+  /** The papers this run reads, chosen once, so a resumed run reads the same papers. */
+  paperIds?: string[]
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -66,11 +68,18 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
     async run(ctx, input) {
       const checkpoint = ctx.getCheckpoint<ProcessCheckpoint>() ?? { done: [] }
       const done = new Set(checkpoint.done)
-      const papers = input.paperIds
-        ? input.paperIds
-            .map((id) => getStoredPaper(ctx.db, id))
-            .filter((paper): paper is StoredPaper => paper !== null)
-        : listPapersToProcess(ctx.db, input.limit ?? 10)
+      // Without ids the run picks its papers once. A run that resumes (after a restart or an
+      // approval) reads the same papers, not the next ones the query would pick now.
+      const ids =
+        input.paperIds ??
+        checkpoint.paperIds ??
+        listPapersToProcess(ctx.db, input.limit ?? 10).map((paper) => paper.id)
+      const paperIds = ids as PaperId[]
+      const papers = paperIds
+        .map((id) => getStoredPaper(ctx.db, id))
+        .filter((paper): paper is StoredPaper => paper !== null)
+      const save = () => ctx.checkpoint({ done: [...done], paperIds })
+      if (!checkpoint.paperIds && !input.paperIds) save()
 
       const stats = { papers: 0, passages: 0, failed: 0 }
       const failures: { paperId: PaperId; reason: string }[] = []
@@ -145,7 +154,7 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
             ctx.progress(`Could not store the abstract of ${paper.title}: ${messageOf(e)}`)
           }
           done.add(paper.id)
-          ctx.checkpoint({ done: [...done] })
+          save()
           continue
         }
 
@@ -177,7 +186,7 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
         }
 
         done.add(paper.id)
-        ctx.checkpoint({ done: [...done] })
+        save()
         ctx.step()
       }
 

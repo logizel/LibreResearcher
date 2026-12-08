@@ -1,4 +1,11 @@
-import { appRoutes, type Claim, type JobStatus, type Passage, type Run } from '@libre/contracts'
+import {
+  appRoutes,
+  type Claim,
+  type JobStatus,
+  type Paper,
+  type Passage,
+  type Run,
+} from '@libre/contracts'
 import { Button } from '@libre/ui'
 import {
   type JSONContent,
@@ -11,6 +18,7 @@ import {
 } from '@tiptap/react'
 import { createContext, useContext } from 'react'
 import { Link, useInRouterContext } from 'react-router'
+import { passageLabel, runLabel } from '../cite'
 import { renderHighlightedClaimText } from '../screens/VerificationInspector'
 
 export interface WritingClaimInput {
@@ -24,6 +32,8 @@ export interface ClaimEditorContextValue {
   claimsById: ReadonlyMap<string, Claim>
   passagesById: ReadonlyMap<string, Passage>
   runsById: ReadonlyMap<string, Run>
+  /** The papers of the cited passages, to show "Najm et al. 2026 · p. 3" instead of an id. */
+  papersById?: ReadonlyMap<string, Paper>
   selectedClaimId?: string | null
   verifyingClaimIds?: ReadonlySet<string>
   jobStatusByClaimId?: ReadonlyMap<string, JobStatus>
@@ -42,7 +52,7 @@ function normalizeIdArray(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string' && item.length > 0)
 }
 
-function ClaimBlockNodeView({ node }: NodeViewProps) {
+function ClaimBlockNodeView({ node, deleteNode, editor }: NodeViewProps) {
   const {
     claimsById,
     passagesById,
@@ -52,6 +62,7 @@ function ClaimBlockNodeView({ node }: NodeViewProps) {
     jobStatusByClaimId,
     onSelectClaim,
     onVerifyClaim,
+    papersById,
   } = useContext(ClaimEditorContext)
   const inRouter = useInRouterContext()
   const claimId = typeof node.attrs.claimId === 'string' ? node.attrs.claimId : null
@@ -97,6 +108,13 @@ function ClaimBlockNodeView({ node }: NodeViewProps) {
               {isVerifying ? 'Verifying…' : 'Verify'}
             </Button>
           )}
+          {editor.isEditable && (
+            // A claim its sources do not support is best dropped: Save then keeps the section
+            // without it, and an earlier version still has it.
+            <Button variant="ghost" aria-label="Remove claim" onClick={() => deleteNode()}>
+              Remove
+            </Button>
+          )}
         </div>
       </div>
       <p className="wr-claim-block__text">
@@ -114,11 +132,11 @@ function ClaimBlockNodeView({ node }: NodeViewProps) {
                 to={href}
                 title={passage.text}
               >
-                {pid} (p.{passage.page})
+                {passageLabel(passage, papersById?.get(passage.paperId))}
               </Link>
             ) : (
               <span key={pid} className="wr-ref-chip" title={passage.text}>
-                {pid} (p.{passage.page})
+                {passageLabel(passage, papersById?.get(passage.paperId))}
               </span>
             )
           }
@@ -131,8 +149,8 @@ function ClaimBlockNodeView({ node }: NodeViewProps) {
         {runIds.map((rid) => {
           const run = runsById.get(rid)
           return (
-            <span key={rid} className="wr-ref-chip wr-ref-chip--run">
-              {run ? `${rid} (${run.kept ? 'kept' : 'discarded'})` : rid}
+            <span key={rid} className="wr-ref-chip wr-ref-chip--run" title={rid}>
+              {run ? runLabel(run, [...runsById.values()]) : rid}
             </span>
           )
         })}

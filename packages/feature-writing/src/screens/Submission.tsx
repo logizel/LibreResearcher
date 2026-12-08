@@ -9,6 +9,7 @@ import {
   invoke,
   Label,
   LoadingState,
+  PageHeader,
   Select,
   Tabs,
   Textarea,
@@ -18,6 +19,7 @@ import {
 } from '@libre/ui'
 import { useEffect, useState } from 'react'
 import { CITATION_STYLES, type CitationStyle, VENUE_PRESETS, type VenueProfile } from '../venues'
+import { lastFailed } from './lastFailed'
 import { WritingTabs } from './WritingTabs'
 import './writing.css'
 
@@ -230,7 +232,7 @@ function FinalChecksPanel() {
   )
   const jobs = useJobs()
   const running = jobs.some((j) => j.type === 'writing.finalChecks' && ACTIVE.has(j.status))
-  const failed = jobs.find((j) => j.type === 'writing.finalChecks' && j.status === 'failed')
+  const failed = lastFailed(jobs, 'writing.finalChecks')
   const { error: actError, act } = useAct()
 
   return (
@@ -239,7 +241,8 @@ function FinalChecksPanel() {
         Before export, every claim must be supported, every cited DOI must lead to the same paper,
         no sentence may copy a collected paper, and the venue&apos;s rules must be met. Running the
         checks also writes the search methodology and the AI-use statement from the project&apos;s
-        records.
+        records. The AI-use statement is not part of the exported paper: copy it from the editor
+        into the venue&apos;s submission form if the venue asks for one.
       </p>
       <div>
         <Button
@@ -256,8 +259,10 @@ function FinalChecksPanel() {
         <Alert variant="error">The last check run failed: {failed.error}</Alert>
       )}
       {!data ? (
-        <EmptyState title="Not checked yet">
-          Run the final checks when the draft is done.
+        <EmptyState title={running ? 'Checking the paper' : 'Not checked yet'}>
+          {running
+            ? 'The results show here when every check is done.'
+            : 'Run the final checks when the draft is done.'}
         </EmptyState>
       ) : (
         <>
@@ -270,7 +275,7 @@ function FinalChecksPanel() {
             {data.results.map((r) => (
               <li key={r.check}>
                 <Card>
-                  <div className="flex flex-col gap-1 p-3">
+                  <div className="flex flex-col gap-1">
                     <div className={`wr-check-row ${r.ok ? '' : 'wr-check-row--fail'}`}>
                       <Badge variant={r.ok ? 'success' : 'danger'}>
                         {r.ok ? 'Passed' : 'Failed'}
@@ -318,7 +323,7 @@ function ExportPanel() {
   const pending = approvals.find((a) => a.status === 'pending' && a.kind === 'submission')
   const payload = pending?.payload as { statement?: string; title?: string } | undefined
   const running = jobs.some((j) => j.type === 'writing.export' && ACTIVE.has(j.status))
-  const failed = jobs.find((j) => j.type === 'writing.export' && j.status === 'failed')
+  const failed = lastFailed(jobs, 'writing.export')
   const [formats, setFormats] = useState<Set<'docx' | 'latex' | 'pdf'>>(new Set(['docx', 'pdf']))
   const [agreed, setAgreed] = useState(false)
   const { error, act } = useAct()
@@ -366,7 +371,7 @@ function ExportPanel() {
 
       {pending && (
         <Card className="border-primary">
-          <div className="flex flex-col gap-2 p-4">
+          <div className="flex flex-col gap-2">
             <h2 className="text-sm font-semibold">{payload?.title ?? 'Sign off the submission'}</h2>
             <label className="flex items-start gap-2 text-sm">
               <input
@@ -414,7 +419,7 @@ function ExportPanel() {
           {(exports.data ?? []).map((x) => (
             <li key={x.id}>
               <Card>
-                <div className="flex flex-col gap-1 p-3 text-sm">
+                <div className="flex flex-col gap-1 text-sm">
                   <div className="flex items-center gap-2">
                     <strong>{FORMAT_LABEL[x.format]}</strong>
                     <span className="text-xs text-muted-foreground">
@@ -453,9 +458,9 @@ function ExportPanel() {
 function ZoteroPanel() {
   const jobs = useJobs()
   const running = jobs.some((j) => j.type === 'writing.zotero' && ACTIVE.has(j.status))
-  const last = jobs.find(
-    (j) => j.type === 'writing.zotero' && (j.status === 'failed' || j.status === 'succeeded'),
-  )
+  const last = [...jobs]
+    .reverse()
+    .find((j) => j.type === 'writing.zotero' && (j.status === 'failed' || j.status === 'succeeded'))
   const { error, act } = useAct()
   return (
     <div className="flex flex-col gap-3">
@@ -509,12 +514,11 @@ export function Submission() {
   return (
     <section className="wr-submission flex flex-col gap-4">
       <WritingTabs />
-      <header>
-        <h1 className="text-xl font-semibold">Submission</h1>
-        <p className="text-sm text-muted-foreground">
-          Final checks, the venue&apos;s rules, export to Word, LaTeX and PDF, and Zotero.
-        </p>
-      </header>
+      <PageHeader
+        eyebrow="Manuscript"
+        title="Submission"
+        description="Final checks, the venue's rules, export to Word, LaTeX and PDF, and Zotero."
+      />
       <Tabs items={TABS} activeId={tab} onChange={setTab} />
       {tab === 'checks' && <FinalChecksPanel />}
       {tab === 'export' && <ExportPanel />}

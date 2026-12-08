@@ -37,9 +37,15 @@ export function Home() {
   const jobs = useJobs()
   const approvals = useApprovals()
   const [actionError, setActionError] = useState<string | null>(null)
-  const pending = approvals.find((a) => a.kind === 'chosen_gap' && a.status === 'pending')
+  // "Find gaps again" while a choice waits leaves two: the newest one is answered.
+  const waiting = approvals
+    .filter((a) => a.kind === 'chosen_gap' && a.status === 'pending')
+    .sort((a, b) => b.createdAt - a.createdAt)
+  const pending = waiting[0]
   const pendingIds = new Set(
-    ((pending?.payload as { gaps?: { id: GapId }[] } | undefined)?.gaps ?? []).map((g) => g.id),
+    waiting.flatMap(
+      (a) => (a.payload as { gaps?: { id: GapId }[] } | undefined)?.gaps?.map((g) => g.id) ?? [],
+    ),
   )
   const running = jobs.filter(
     (j) => j.module === 'ideas' && j.status !== 'waiting_approval' && ACTIVE.has(j.status),
@@ -69,11 +75,21 @@ export function Home() {
   }
 
   const choose = (gapId: GapId) =>
-    act(() =>
-      pending && pendingIds.has(gapId)
-        ? invoke('approvals:respond', { id: pending.id, decision: 'approved', value: { gapId } })
-        : featureCall('ideas', 'gaps.choose', { gapId }),
-    )
+    act(async () => {
+      if (!pending || !pendingIds.has(gapId)) {
+        await featureCall('ideas', 'gaps.choose', { gapId })
+        return
+      }
+      await invoke('approvals:respond', { id: pending.id, decision: 'approved', value: { gapId } })
+      // The older choices are answered too, so none waits in the Inbox for ever.
+      for (const older of waiting.slice(1)) {
+        await invoke('approvals:respond', {
+          id: older.id,
+          decision: 'rejected',
+          reason: 'A gap was chosen from a newer search for gaps.',
+        })
+      }
+    })
 
   const gaps = data?.gaps ?? []
   const debateFor = new Map((data?.debates ?? []).map((d) => [d.map.gapId, d]))
@@ -81,6 +97,7 @@ export function Home() {
   return (
     <section className="idea-home flex flex-col gap-6">
       <PageHeader
+        eyebrow="Ideas"
         title="Ideas"
         description="Gaps in the confirmed evidence table, argued for and against by several agents. You pick the one to work on."
         actions={
@@ -152,7 +169,8 @@ export function Home() {
       )}
 
       {gaps.length === 0 ? (
-        !noEvidence && (
+        !noEvidence &&
+        running.length === 0 && (
           <EmptyState
             icon={<Icon.Lightbulb />}
             title="No gaps yet"
@@ -175,7 +193,8 @@ export function Home() {
                       <Badge variant="muted">{KIND_LABEL[gap.kind]}</Badge>
                       {gap.score !== null && (
                         <span className="text-xs text-muted-foreground">
-                          Peer review {gap.score.toFixed(1)} of 5 ({gap.reviews.length} reviews)
+                          Peer review {gap.score.toFixed(1)} of 5 ({gap.reviews.length} review
+                          {gap.reviews.length === 1 ? '' : 's'})
                         </span>
                       )}
                       {chosen && <Badge>Chosen</Badge>}

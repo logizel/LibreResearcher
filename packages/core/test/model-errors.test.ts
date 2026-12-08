@@ -1,7 +1,12 @@
-import { generateText, Output } from 'ai'
+import { APICallError, generateText, Output } from 'ai'
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { describeModelError, waitOnRateLimit } from '../src/models/errors'
+import {
+  describeModelError,
+  isProviderShapeError,
+  retryOnBadShape,
+  waitOnRateLimit,
+} from '../src/models/errors'
 import { createFakeModel } from '../src/models/fake'
 
 const schema = z.object({ items: z.array(z.object({ claim: z.string() })) })
@@ -76,5 +81,62 @@ describe('waitOnRateLimit', () => {
       ),
     ).rejects.toThrow('rate limit')
     expect(calls).toBe(3)
+  })
+})
+
+describe('a provider that refuses bad JSON itself', () => {
+  const refused = () =>
+    new APICallError({
+      message: "Failed to validate JSON. Please adjust your prompt. See 'failed_generation'.",
+      url: 'https://api.groq.com/openai/v1/chat/completions',
+      requestBodyValues: {},
+      statusCode: 400,
+      responseBody: '{"error":{"code":"json_validate_failed"}}',
+    })
+
+  it('is treated like a wrong shape: explained, and tried again', async () => {
+    expect(isProviderShapeError(refused())).toBe(true)
+    expect(isProviderShapeError(new Error('network down'))).toBe(false)
+    expect(describeModelError(refused())).toMatch(/not valid JSON, so the provider refused it/)
+    let calls = 0
+    const answer = await retryOnBadShape(async () => {
+      calls++
+      if (calls === 1) throw refused()
+      return 'ok'
+    })
+    expect(answer).toBe('ok')
+    expect(calls).toBe(2)
+  })
+})
+
+describe('a request larger than the plan allows', () => {
+  it('says so in plain words', () => {
+    const e = new Error(
+      'Failed after 3 attempts. Last error: Request too large for model `qwen` on output tokens per minute (OTPM): Limit 1000, Requested 1158.',
+    )
+    expect(describeModelError(e)).toMatch(/larger than this model allows on your plan/)
+  })
+})
+
+describe('describeModelError on rate limits', () => {
+  it('names a daily limit and when it resets, without the account', () => {
+    const e = Object.assign(
+      new Error(
+        'Rate limit reached for model `openai/gpt-oss-20b` in organization `org_123` on tokens per day (TPD): Limit 200000, Used 195829, Requested 5786. Please try again in 11m37.68s.',
+      ),
+      { statusCode: 429 },
+    )
+    const retry = Object.assign(new Error('Failed after 3 attempts. Last error: x'), {
+      lastError: e,
+    })
+    const text = describeModelError(retry)
+    expect(text).toContain('daily limit')
+    expect(text).toContain('11m37s')
+    expect(text).not.toContain('org_123')
+  })
+
+  it('calls other rate limits a rate limit', () => {
+    const e = Object.assign(new Error('Too many requests'), { statusCode: 429 })
+    expect(describeModelError(e)).toContain('rate limit for this model was reached')
   })
 })

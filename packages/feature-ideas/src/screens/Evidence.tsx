@@ -23,7 +23,8 @@ export function Evidence({
                 to={appRoutes.paper(p.paperId, id)}
                 title={p.text}
               >
-                page {p.page}
+                {p.cite ? `${p.cite} · ` : ''}
+                {p.page === 0 ? 'abstract' : `p. ${p.page}`}
               </Link>
             ) : (
               <span className="text-xs text-muted-foreground">{id}</span>

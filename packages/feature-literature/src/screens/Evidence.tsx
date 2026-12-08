@@ -184,12 +184,12 @@ export function Evidence() {
         <div className="overflow-x-auto rounded-xl border border-border bg-card">
           <table className="w-full min-w-[860px] table-fixed border-collapse text-sm">
             <colgroup>
-              <col className="w-[28%]" />
+              <col className="w-[23%]" />
               <col />
               <col />
               <col />
               <col />
-              <col className="w-24" />
+              <col className="w-20" />
             </colgroup>
             <thead>
               <tr className="border-b border-border bg-muted/40 text-left text-xs font-medium text-muted-foreground">
@@ -334,9 +334,10 @@ function EvidenceValue({
       >
         <Link
           to={`/literature/paper/${cell.paperId}?passage=${cell.passageId}`}
-          className="break-words leading-snug text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
+          className="break-words text-[13px] leading-snug text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
         >
-          {cell.value}
+          {/* Models often write non-breaking hyphens, which stop long words from wrapping. */}
+          {cell.value.replace(/\u2011/g, '-')}
         </Link>
       </Tooltip>
       {!cell.confirmed && (

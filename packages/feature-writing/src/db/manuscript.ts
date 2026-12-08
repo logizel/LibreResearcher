@@ -1,5 +1,12 @@
 import { createHash } from 'node:crypto'
-import type { Claim, PaperId, PassageId, Ports } from '@libre/contracts'
+import {
+  type Claim,
+  type Paper,
+  type PaperId,
+  type PassageId,
+  type Ports,
+  paperTitleKey,
+} from '@libre/contracts'
 import { coreProject } from '@libre/core'
 import { asc, desc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
@@ -124,10 +131,35 @@ export async function citedPapers(
       }
     }
   }
-  const papers = []
+  const loaded: Paper[] = []
   for (const id of order) {
     const paper = await ports.papers.getPaper(id)
-    if (paper) papers.push(paper)
+    if (paper) loaded.push(paper)
   }
+  // The library can hold one work twice, found by two sources. The references list it once: the
+  // record with a DOI, if there is one, stands for both.
+  const keysOf = (p: Paper) =>
+    [p.doi ? `doi:${p.doi.toLowerCase()}` : null, paperTitleKey(p)].filter(
+      (k): k is string => k !== null,
+    )
+  const ranked = [...loaded].sort((a, b) => Number(Boolean(b.doi)) - Number(Boolean(a.doi)))
+  const owner = new Map<string, Paper>()
+  const sameAs = new Map<PaperId, PaperId>()
+  for (const p of ranked) {
+    const first = keysOf(p)
+      .map((k) => owner.get(k))
+      .find(Boolean)
+    const kept = first ?? p
+    sameAs.set(p.id, kept.id)
+    for (const k of keysOf(p)) if (!owner.has(k)) owner.set(k, kept)
+  }
+  for (const [passage, paper] of paperOfPassage) {
+    paperOfPassage.set(passage, sameAs.get(paper) ?? paper)
+  }
+  // In the order of first citation, a merged work where either record was first cited.
+  const byId = new Map(loaded.map((p) => [p.id, p]))
+  const papers = [...new Set(loaded.map((p) => sameAs.get(p.id) ?? p.id))].flatMap(
+    (id) => byId.get(id) ?? [],
+  )
   return { papers, paperOfPassage }
 }

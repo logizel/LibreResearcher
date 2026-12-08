@@ -1,4 +1,4 @@
-import { GapSchema, PassageIdSchema } from '@libre/contracts'
+import { GapSchema } from '@libre/contracts'
 import { z } from 'zod'
 
 /** What one gap-finder model proposes. Ids and proposers are added by the job, not the model. */
@@ -8,7 +8,9 @@ export const ProposedGapsSchema = z.object({
       z.object({
         kind: GapSchema.shape.kind,
         description: z.string().min(1),
-        evidence: z.array(PassageIdSchema),
+        // Loose on purpose: one id copied slightly wrong must not throw away every gap. The job
+        // keeps only ids of passages it showed.
+        evidence: z.array(z.string()),
       }),
     )
     .max(8),
@@ -43,8 +45,9 @@ export const DebaterSchema = z.object({
 export type Debater = z.infer<typeof DebaterSchema>
 
 const evidenceRules = [
-  'Use only the evidence table and the passages below. Cite passages by their id, such as',
-  'pas_..., exactly as written. Never invent an id. Never use outside knowledge.',
+  'Use only the evidence table and the passages below. Cite a passage by the id in square',
+  'brackets after its cell or before its text, such as E3 or pas_…, exactly as written and without the',
+  'brackets. Never invent an id. Never use outside knowledge.',
 ]
 
 export function gapFinderPrompt(context: string, request: string | undefined): string {
@@ -60,7 +63,7 @@ export function gapFinderPrompt(context: string, request: string | undefined): s
     context,
     '',
     'Answer with one JSON object:',
-    '{ "gaps": [{ "kind": "empty_cell", "description": "...", "evidence": ["pas_..."] }] }',
+    '{ "gaps": [{ "kind": "empty_cell", "description": "...", "evidence": ["E1", "E4"] }] }',
   ].join('\n')
 }
 

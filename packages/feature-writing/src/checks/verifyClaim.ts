@@ -1,4 +1,14 @@
-import type { CheckResult, Claim, ClaimId, ModelRegistry, Ports } from '@libre/contracts'
+import type {
+  CheckResult,
+  Claim,
+  ClaimId,
+  ModelRegistry,
+  PaperId,
+  Passage,
+  PassageId,
+  Ports,
+  Run,
+} from '@libre/contracts'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { type ClaimCheckerRunResult, runClaimChecker } from './claimChecker'
 import {
@@ -32,6 +42,31 @@ export interface FullClaimVerificationResult extends ClaimEvaluationResult {
 }
 
 /**
+ * An experiment run as a source the two checker models can read: what changed and what it scored.
+ * A claim about the project's own results cites runs, not papers, and is checked against them.
+ */
+export function runAsPassage(run: Run): Passage {
+  const metrics = Object.entries(run.metrics)
+    .map(([k, v]) => `${k} = ${v}`)
+    .join(', ')
+  const change = run.methodDiff.trim().slice(0, 2000) || 'none; this is the baseline.'
+  return {
+    id: run.id as unknown as PassageId,
+    paperId: 'experiment' as PaperId,
+    section: 'Experiment run of this project',
+    text: [
+      `An experiment run of this project. The researcher ${run.kept ? 'kept' : 'discarded'} its change.`,
+      `Metrics: ${metrics || 'none'}.`,
+      `Change to the method: ${change}`,
+    ].join('\n'),
+    page: 0,
+    bbox: null,
+    kind: 'text',
+    hiddenTextFlag: false,
+  }
+}
+
+/**
  * Evaluates a claim through deterministic checks and (when citations resolve and accessible
  * passages exist) the two-family AI claim checker, without touching the database.
  */
@@ -61,8 +96,12 @@ export async function evaluateClaim(
 
   const deterministicContentOk = quoteResult.ok && numbersResult.ok
 
-  // Run-only claims (no accessible literature passages) cannot claim AI literature support.
-  if (deterministic.evidence.passages.length === 0) {
+  // What the two models read: the cited passages, and the cited runs written out as text.
+  const sources = [
+    ...deterministic.evidence.passages,
+    ...deterministic.evidence.runs.map(runAsPassage),
+  ]
+  if (sources.length === 0) {
     const noPassagesResult: CheckResult = {
       claimId: claim.id,
       check: 'claim',
@@ -89,7 +128,7 @@ export async function evaluateClaim(
 
   const ai = await runClaimChecker({
     claim,
-    passages: deterministic.evidence.passages,
+    passages: sources,
     models: opts.models,
     signal: opts.signal,
     step: opts.step,

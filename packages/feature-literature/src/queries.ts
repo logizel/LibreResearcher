@@ -92,6 +92,7 @@ const papersList: QueryHandler<Record<string, never>> = {
         subQuestionId: row.subQuestionId ?? undefined,
         resultCount: row.resultCount,
         ts: row.ts,
+        ...(row.error ? { error: row.error } : {}),
       }))
 
     return {

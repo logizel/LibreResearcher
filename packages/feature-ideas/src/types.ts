@@ -17,7 +17,7 @@ export interface IdeasOverview {
   debates: { map: ArgumentMap; priorWork: string[] }[]
   chosenGapId: GapId | null
   /** The passages that gaps and arguments cite, by id. */
-  passages: Record<string, { paperId: PaperId; page: number; text: string }>
+  passages: Record<string, { paperId: PaperId; page: number; text: string; cite?: string }>
   /** The confirmed evidence table that gap finding reads: how many cells, from how many papers. */
   evidence?: { cells: number; papers: number }
 }

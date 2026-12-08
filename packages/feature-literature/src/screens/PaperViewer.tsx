@@ -236,6 +236,33 @@ function PdfView({ paperId, passageId }: { paperId: string; passageId?: string }
   }, [data])
 
   const passage = data?.passage
+  // The page most in view, so the badge follows the reader's scrolling.
+  const pagesRef = useRef<HTMLDivElement>(null)
+  const [visiblePage, setVisiblePage] = useState<number | null>(null)
+  useEffect(() => {
+    const root = pagesRef.current
+    if (!doc || !root || typeof IntersectionObserver === 'undefined') return
+    const ratios = new Map<number, number>()
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) {
+          ratios.set(Number((e.target as HTMLElement).dataset.page), e.intersectionRatio)
+        }
+        let best: number | null = null
+        let bestRatio = 0
+        for (const [page, ratio] of ratios) {
+          if (ratio > bestRatio) {
+            best = page
+            bestRatio = ratio
+          }
+        }
+        if (best !== null) setVisiblePage(best)
+      },
+      { threshold: [0, 0.1, 0.25, 0.5, 0.75, 1] },
+    )
+    for (const el of root.querySelectorAll('[data-page]')) observer.observe(el)
+    return () => observer.disconnect()
+  }, [doc])
 
   return (
     <div className="flex flex-col gap-4">
@@ -253,7 +280,7 @@ function PdfView({ paperId, passageId }: { paperId: string; passageId?: string }
         <div className="flex flex-col gap-3">
           <div className="sticky top-0 z-10 -mx-1 flex flex-wrap items-center gap-3 rounded-lg border border-border bg-background/90 px-3 py-1.5 backdrop-blur">
             <Badge variant="muted">
-              Page {passage?.page ?? 1} of {doc.numPages}
+              Page {visiblePage ?? passage?.page ?? 1} of {doc.numPages}
             </Badge>
             {passage && (
               <span className="flex min-w-0 flex-1 items-center gap-2 truncate text-xs text-muted-foreground">
@@ -306,7 +333,7 @@ function PdfView({ paperId, passageId }: { paperId: string; passageId?: string }
             </fieldset>
           </div>
           <div className="overflow-x-auto rounded-xl bg-muted/50 p-4 sm:p-6">
-            <div className="flex flex-col gap-6">
+            <div ref={pagesRef} className="flex flex-col gap-6">
               {Array.from({ length: doc.numPages }, (_, index) => (
                 <PdfPage
                   // biome-ignore lint/suspicious/noArrayIndexKey: pages are numbered, page number is identity

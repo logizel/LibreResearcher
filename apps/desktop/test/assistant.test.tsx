@@ -155,6 +155,10 @@ describe('nextStep', () => {
       nextStep({ ...base, ...s }, jobs, [])?.title
     expect(title({})).toBe('Plan the literature search')
     expect(title({ papers: 12 })).toBe('Screen the 12 papers')
+    expect(title({ papers: 715 })).toBe('Screen the 100 most relevant of 715 papers')
+    expect(title({ papers: 12, screened: 12, included: 5, includedUnread: 5 })).toBe(
+      'Read the PDFs of the 5 included papers',
+    )
     expect(title({ papers: 12, screened: 12, included: 5 })).toBe(
       'Extract and confirm the evidence table',
     )
@@ -181,6 +185,9 @@ describe('nextStep', () => {
     expect(nextStep(base, [], [approval({})])?.title).toBe('An agent is waiting for you')
     expect(nextStep(base, [job({ status: 'running' })], [])?.title).toBe('The agents are working')
     expect(nextStep(base, [job({})], [])?.title).toBe('No papers yet')
+    // The searches the plan starts are its children: while they run, there is no "nothing found".
+    const searching = [job({}), job({ status: 'running', parentJobId: job({}).id })]
+    expect(nextStep(base, searching, [])?.title).toBe('The agents are working')
     const unknown = { ...base, papers: null, screened: null, included: null, evidence: null }
     expect(nextStep({ ...unknown, gaps: null, sections: null, reviews: null }, [], [])).toBeNull()
   })

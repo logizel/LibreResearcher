@@ -3,17 +3,20 @@ import {
   Activity,
   BookOpen,
   Circle,
+  FileCheck2,
   FlaskConical,
   FolderOpen,
   Inbox,
   Lightbulb,
   MessageSquare,
+  MessagesSquare,
   PenLine,
   Settings,
   Sparkles,
 } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { uiModules } from '../../modules.ui'
+import { jobLabel } from '../assistant/logic'
 
 /** One area's screen in the sidebar. */
 export interface AreaLink {
@@ -29,8 +32,22 @@ const areaIcons: Partial<Record<string, typeof BookOpen>> = {
   experiments: FlaskConical,
 }
 
-export function AreaIcon({ module, className }: { module: string; className?: string }) {
-  const Icon = areaIcons[module] ?? Circle
+/** Screens that are not an area's home get their own icon, so two links never look alike. */
+const pathIcons: Partial<Record<string, typeof BookOpen>> = {
+  '/literature/chat': MessagesSquare,
+  '/writing/submission': FileCheck2,
+}
+
+export function AreaIcon({
+  module,
+  path,
+  className,
+}: {
+  module: string
+  path?: string
+  className?: string
+}) {
+  const Icon = (path ? pathIcons[path] : undefined) ?? areaIcons[module] ?? Circle
   return <Icon aria-hidden className={className} />
 }
 
@@ -64,13 +81,12 @@ export function describePath(path: string): { title: string; icon: ReactNode } {
   const rest = pathname.slice(area.path.length).split('/').filter(Boolean)
   // "/literature/papers" is "Papers"; "/literature/paper/12" is "Paper".
   const title = rest[0] ? capital(decodeURIComponent(rest[0]).replace(/[-_]/g, ' ')) : area.label
-  return { title, icon: <AreaIcon module={area.module} /> }
+  return { title, icon: <AreaIcon module={area.module} path={area.path} /> }
 }
 
-/** A job's name for people: "literature.research" is "Research". */
+/** A job's name for people: "literature.process" is "Reading the PDFs". */
 export function jobTitle(type: string): string {
-  const rest = type.split('.').slice(1).join(' ')
-  return capital((rest || type).replace(/[-_]/g, ' '))
+  return jobLabel(type)
 }
 
 /** The label of a job's area, such as "Literature". */

@@ -49,6 +49,7 @@ export function createPorts(base: BaseContext, deps: PortDeps = {}): Partial<Por
             subQuestionId: row.subQuestionId ?? undefined,
             resultCount: row.resultCount,
             ts: row.ts,
+            ...(row.error ? { error: row.error } : {}),
           }))
       },
     },

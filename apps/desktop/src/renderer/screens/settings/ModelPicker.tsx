@@ -1,7 +1,7 @@
 import type { ProviderConfig } from '@libre/contracts'
-import { Input, Select } from '@libre/ui'
+import { Combobox, Select } from '@libre/ui'
 import { RefreshCw } from 'lucide-react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Slot } from '../../modelChoice'
 
 export type ModelList =
@@ -36,6 +36,15 @@ export function useModelLists() {
   return { lists, load, forget }
 }
 
+/** A small "free" mark on models a gateway offers at no cost, such as "llama-3.3-70b:free". */
+export function freeBadge(model: string) {
+  return /(:|\/|-)free$/i.test(model) ? (
+    <span className="shrink-0 rounded bg-success/10 px-1.5 py-px text-2xs font-medium text-success">
+      free
+    </span>
+  ) : null
+}
+
 /** A provider, then one of its models. The model can be typed when the list is not available. */
 export function ModelPicker({
   label,
@@ -54,7 +63,6 @@ export function ModelPicker({
   load: (providerId: string, again?: boolean) => void
   allowNone?: boolean
 }) {
-  const listId = useId()
   const providerId = value?.providerId ?? ''
   const list = providerId ? lists[providerId] : undefined
 
@@ -80,22 +88,16 @@ export function ModelPicker({
             </option>
           ))}
         </Select>
-        <Input
+        <Combobox
           aria-label={`${label} model`}
           className="min-w-48 flex-1"
-          list={listId}
-          placeholder={providerId ? 'Pick or type a model' : 'Choose a provider first'}
+          options={list?.status === 'ok' ? list.models : []}
+          placeholder={providerId ? 'Search or type a model' : 'Choose a provider first'}
           disabled={providerId === ''}
           value={value?.modelId ?? ''}
-          onChange={(e) => value && onChange({ ...value, modelId: e.target.value })}
+          onChange={(modelId) => value && onChange({ ...value, modelId })}
+          renderOption={freeBadge}
         />
-        {list?.status === 'ok' && (
-          <datalist id={listId}>
-            {list.models.map((m) => (
-              <option key={m} value={m} />
-            ))}
-          </datalist>
-        )}
         {providerId && (
           <button
             type="button"
@@ -114,7 +116,7 @@ export function ModelPicker({
         <span className="text-xs text-muted-foreground">
           {list.models.length === 0
             ? `${providerId} listed no chat models. Type the model name.`
-            : `${list.models.length} models from ${providerId}. Click the field to pick one.`}
+            : `${list.models.length} models from ${providerId}. Click the field and type to search.`}
         </span>
       )}
       {list?.status === 'error' && (

@@ -149,14 +149,52 @@ export function useApprovals(): Approval[] {
   )
 }
 
+type ProgressItem = { message: string; data?: unknown }
+
+/** The newest progress messages of each job since the app started, so a screen opened mid-job
+ * still shows where the job is. Filled by `trackJobProgress`. */
+const progressCache = new Map<string, ProgressItem[]>()
+let tracking = false
+
 /**
- * The progress messages of one job, oldest first, from the moment the screen opened. Feature
- * screens use it to show what a running job is doing. Empty without a job id.
+ * Starts keeping every job's newest progress messages. The app calls it once at startup; calling it
+ * again does nothing. Without it, `useJobProgress` shows only messages sent after a screen opened.
  */
-export function useJobProgress(jobId: string | undefined): { message: string; data?: unknown }[] {
-  const [events, setEvents] = useState<{ message: string; data?: unknown }[]>([])
+export function trackJobProgress(): void {
+  if (tracking || typeof window === 'undefined' || !window.libre) return
+  tracking = true
+  // After a reload, start from what main kept, so screens show the current step at once.
+  window.libre
+    .invoke('jobs:progressLog')
+    .then((log) => {
+      for (const [jobId, events] of Object.entries(log)) {
+        if (progressCache.has(jobId)) continue
+        progressCache.set(
+          jobId,
+          events.map((e) => ({ message: e.message, data: e.data })),
+        )
+      }
+    })
+    .catch(() => {})
+  window.libre.on('jobs:progress', (event) => {
+    const list = progressCache.get(event.jobId) ?? []
+    list.push({ message: event.message, data: event.data })
+    if (list.length > 200) list.splice(0, list.length - 200)
+    progressCache.set(event.jobId, list)
+  })
+}
+
+/**
+ * The progress messages of one job, oldest first: those kept since the app started (see
+ * `trackJobProgress`), then each new one. Feature screens use it to show what a running job is
+ * doing. Empty without a job id.
+ */
+export function useJobProgress(jobId: string | undefined): ProgressItem[] {
+  const [events, setEvents] = useState<ProgressItem[]>(() =>
+    jobId ? [...(progressCache.get(jobId) ?? [])] : [],
+  )
   useEffect(() => {
-    setEvents([])
+    setEvents(jobId ? [...(progressCache.get(jobId) ?? [])] : [])
     if (!jobId) return
     return window.libre.on('jobs:progress', (event) => {
       if (event.jobId !== jobId) return

@@ -1,362 +1,571 @@
+import type { Job, SearchLogEntry } from '@libre/contracts'
+import { SOURCE_LABELS } from '@libre/contracts'
 import {
   Alert,
-  Badge,
   Button,
-  Card,
-  CardBody,
-  CardHeader,
+  cn,
+  EmptyState,
   FilterChips,
   featureCall,
+  Icon,
+  Input,
   invoke,
   LoadingState,
-  ProgressLog,
+  PageHeader,
+  ProgressBar,
+  readProgressData,
+  StatTile,
   useFeatureCall,
+  useJobProgress,
   useJobs,
 } from '@libre/ui'
-import { useEffect, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import type { PaperListAnswer } from '../types'
+import type { PaperListAnswer, PaperListRow } from '../types'
 
-const FINISHED = new Set(['succeeded', 'failed', 'cancelled'])
+const LIVE = new Set<Job['status']>(['queued', 'running'])
+const PAGE = 40
 
-interface ProgressLine {
-  jobId: string
-  message: string
+type Filter = 'all' | 'undecided' | 'included' | 'excluded' | 'pdf' | 'nopdf'
+type Sort = 'relevance' | 'newest' | 'title'
+
+const FILTERS: { key: Filter; label: string; tone?: 'success' | 'warning' | 'muted' | 'danger' }[] =
+  [
+    { key: 'all', label: 'All' },
+    { key: 'undecided', label: 'Undecided', tone: 'warning' },
+    { key: 'included', label: 'Included', tone: 'success' },
+    { key: 'excluded', label: 'Excluded', tone: 'muted' },
+    { key: 'pdf', label: 'PDF read' },
+    { key: 'nopdf', label: 'No PDF', tone: 'danger' },
+  ]
+
+function matches(row: PaperListRow, filter: Filter): boolean {
+  switch (filter) {
+    case 'undecided':
+      return row.included === null
+    case 'included':
+      return row.included === true
+    case 'excluded':
+      return row.included === false
+    case 'pdf':
+      return row.pdfStatus === 'ok'
+    case 'nopdf':
+      return row.pdfStatus === 'failed'
+    default:
+      return true
+  }
 }
 
-/** Live progress messages of the literature jobs, newest last. */
-function useLiteratureProgress(): ProgressLine[] {
-  const [lines, setLines] = useState<ProgressLine[]>([])
-  useEffect(
-    () =>
-      window.libre.on('jobs:progress', ({ jobId, message }) =>
-        setLines((old) => [...old.slice(-12), { jobId, message }]),
-      ),
-    [],
-  )
-  return lines
+/** What a running literature job is called on this screen. */
+const JOB_LABELS: Record<string, string> = {
+  'literature.plan': 'Planning the search',
+  'literature.research': 'Searching the paper sources',
+  'literature.process': 'Reading PDFs',
+  'literature.screen': 'Screening papers',
+  'literature.evidence': 'Extracting evidence',
+  'literature.importPapers': 'Importing papers',
 }
 
-function messageOf(e: unknown): string {
-  return e instanceof Error ? e.message : String(e)
-}
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
-/** Filter chips — status chips that reorganize live data (Beautiful UI Filter Table pattern). */
-type PaperFilter = 'all' | 'undecided' | 'included' | 'excluded'
-
-const FILTERS: PaperFilter[] = ['all', 'undecided', 'included', 'excluded']
-
-const FILTER_TONES = {
-  all: undefined,
-  undecided: 'warning',
-  included: 'success',
-  excluded: 'muted',
-} as const
-
-const FILTER_LABELS: Record<PaperFilter, string> = {
-  all: 'All',
-  undecided: 'Undecided',
-  included: 'Included',
-  excluded: 'Excluded',
-}
-
-/** The paper list. Shows sources, PDF state, and decisions. Starts jobs. */
+/** Every paper the searches found: find one, read its PDF, and include or exclude it. */
 export function Papers() {
   const { data, error, loading } = useFeatureCall<PaperListAnswer>(
     'literature',
     'papers.list',
     {},
-    { topics: ['papers'] },
+    { topics: ['papers', 'screening'] },
   )
   const jobs = useJobs()
-  const progress = useLiteratureProgress()
-  const [filter, setFilter] = useState<PaperFilter>('all')
+  const running = jobs.filter((j) => j.type.startsWith('literature.') && LIVE.has(j.status))
+  const [filter, setFilter] = useState<Filter>('all')
+  const [sort, setSort] = useState<Sort>('relevance')
+  const [query, setQuery] = useState('')
+  const [shown, setShown] = useState(PAGE)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
 
-  const active = jobs.filter(
-    (job) => job.type.startsWith('literature.') && !FINISHED.has(job.status),
-  )
-
-  const papers = data?.papers ?? []
-  const stats = {
-    total: papers.length,
-    included: papers.filter((r) => r.included === true).length,
-    excluded: papers.filter((r) => r.included === false).length,
-    pdfOk: papers.filter((r) => r.pdfStatus === 'ok').length,
-  }
-
-  async function run(action: () => Promise<unknown>): Promise<void> {
+  async function run(key: string, action: () => Promise<unknown>): Promise<void> {
     setActionError(null)
-    setBusy(true)
+    setBusy(key)
     try {
       await action()
     } catch (e) {
       setActionError(messageOf(e))
     } finally {
-      setBusy(false)
+      setBusy(null)
     }
   }
 
   const enqueue = (type: string, input: unknown) =>
-    run(() => invoke('jobs:enqueue', { module: 'literature', type, input }))
+    run(type, () => invoke('jobs:enqueue', { module: 'literature', type, input }))
 
-  const planSearch = async () => {
-    const project = await invoke('project:current')
-    if (!project) {
-      setActionError('Open a project first.')
-      return
-    }
-    await enqueue('literature.plan', {
-      topic: project.topic,
-      venue: project.venue,
-      yearFrom: project.yearFrom,
-      yearTo: project.yearTo,
+  const planSearch = () =>
+    run('literature.plan', async () => {
+      const project = await invoke('project:current')
+      if (!project) throw new Error('Open a project first.')
+      await invoke('jobs:enqueue', {
+        module: 'literature',
+        type: 'literature.plan',
+        input: {
+          topic: project.topic,
+          venue: project.venue,
+          yearFrom: project.yearFrom,
+          yearTo: project.yearTo,
+        },
+      })
     })
-  }
 
   const decide = (paperId: string, decision: 'include' | 'exclude') =>
-    run(() => featureCall('literature', 'papers.decide', { paperId, decision }))
+    run(paperId, () => featureCall('literature', 'papers.decide', { paperId, decision }))
 
-  const shown = papers.filter((row) => {
-    if (filter === 'undecided') return row.included === null
-    if (filter === 'included') return row.included === true
-    if (filter === 'excluded') return row.included === false
-    return true
-  })
+  const rows = data?.papers ?? []
+  const counts = useMemo(() => {
+    const c = {} as Record<Filter, number>
+    for (const f of FILTERS) c[f.key] = rows.filter((row) => matches(row, f.key)).length
+    return c
+  }, [rows])
+
+  const needle = query.trim().toLowerCase()
+  const filtered = useMemo(() => {
+    const list = rows.filter(
+      (row) =>
+        matches(row, filter) &&
+        (!needle ||
+          row.paper.title.toLowerCase().includes(needle) ||
+          row.paper.authors.some((a) => a.toLowerCase().includes(needle))),
+    )
+    if (sort === 'newest') return [...list].sort((a, b) => b.paper.year - a.paper.year)
+    if (sort === 'title')
+      return [...list].sort((a, b) => a.paper.title.localeCompare(b.paper.title))
+    return list
+  }, [rows, filter, needle, sort])
+
+  // Papers whose PDF the next run reads: included first, then undecided (see listPapersToProcess).
+  const toRead = rows.filter((r) => r.pdfStatus === null || r.pdfStatus === 'pending').length
+  const included = counts.included ?? 0
 
   return (
-    <section className="space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-text">Papers</h1>
-          <p className="text-text-muted">Search, collect, and decide which papers to keep.</p>
-        </div>
+    <section className="lit-papers flex flex-col gap-6">
+      <PageHeader
+        eyebrow="Literature"
+        title="Papers"
+        description="Every paper the searches found. Read its PDF, and decide which ones your review keeps."
+        actions={
+          <>
+            <Button
+              variant="ghost-muted"
+              disabled={busy !== null}
+              onClick={planSearch}
+              title="The planner drafts a new brief and new searches for the project's topic"
+            >
+              <Icon.Search aria-hidden />
+              Plan search
+            </Button>
+            <Button
+              disabled={busy !== null || toRead === 0}
+              onClick={() =>
+                enqueue('literature.process', { limit: Math.min(100, Math.max(10, included)) })
+              }
+              title="Downloads free PDFs, included papers first, and splits them into citable passages"
+            >
+              <Icon.FileText aria-hidden />
+              Read PDFs
+            </Button>
+            <Button
+              variant="primary"
+              disabled={busy !== null || counts.undecided === 0}
+              onClick={() => enqueue('literature.screen', {})}
+            >
+              <Icon.ListChecks aria-hidden />
+              Screen papers
+            </Button>
+          </>
+        }
+      />
 
-        <div className="flex flex-wrap gap-2">
-          <Button
-            disabled={busy}
-            variant="primary"
-            onClick={planSearch}
-            className="flex items-center gap-2"
-          >
-            Plan search
-          </Button>
-          <Button
-            disabled={busy}
-            onClick={() => enqueue('literature.process', {})}
-            className="flex items-center gap-2"
-          >
-            Process PDFs
-          </Button>
-          <Button
-            disabled={busy}
-            onClick={() => enqueue('literature.screen', {})}
-            className="flex items-center gap-2"
-          >
-            Screen papers
-          </Button>
-        </div>
-      </div>
-
-      {stats.total > 0 && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <StatCard label="Papers" value={stats.total} />
-          <StatCard label="Included" value={stats.included} variant="primary" />
-          <StatCard label="Excluded" value={stats.excluded} variant="danger" />
-          <StatCard label="PDFs ready" value={stats.pdfOk} />
+      {rows.length > 0 && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <StatTile label="Papers" value={rows.length.toLocaleString()} hint="from every search" />
+          <StatTile
+            label="Included"
+            value={included.toLocaleString()}
+            tone="success"
+            hint={`${counts.undecided.toLocaleString()} still undecided`}
+          />
+          <StatTile
+            label="Excluded"
+            value={counts.excluded.toLocaleString()}
+            tone="muted"
+            hint="kept in the search log"
+          />
+          <StatTile
+            label="PDFs read"
+            value={counts.pdf.toLocaleString()}
+            hint={
+              counts.nopdf > 0 ? `${counts.nopdf} without a free PDF` : 'free, legal copies only'
+            }
+          />
         </div>
       )}
 
       {(error ?? actionError) && <Alert variant="error">{error ?? actionError}</Alert>}
 
-      {active.length > 0 && (
-        <Card className="border-primary/50">
-          <div className="flex items-center gap-2 p-3 border-b border-border">
-            <span className="w-2 h-2 rounded-full bg-primary animate-pulse" />
-            <span className="font-medium text-text">
-              Running: {active.map((j) => j.type).join(', ')}
-            </span>
-          </div>
-          <div className="p-3">
-            <ProgressLog events={progress} />
-          </div>
-        </Card>
+      {running.map((job) => (
+        <RunningJob key={job.id} job={job} />
+      ))}
+
+      {data && data.searchLog.length > 0 && <SearchLogSummary log={data.searchLog} />}
+
+      {!data && loading && <LoadingState label="Loading papers" timer={false} />}
+      {data && rows.length === 0 && (
+        <EmptyState
+          icon={<Icon.FileText />}
+          title="No papers yet"
+          className="rounded-xl border border-dashed border-border"
+        >
+          Tell the Assistant your topic, or press Plan search. The papers the searches find appear
+          here.
+        </EmptyState>
       )}
 
-      {!data &&
-        (loading ? (
-          <LoadingState label="Loading papers" timer={false} />
-        ) : (
-          <p className="text-text-muted">No papers yet.</p>
-        ))}
-      {data && data.papers.length === 0 && (
-        <p className="text-text-muted">No papers yet. Plan a search first.</p>
-      )}
-
-      {data && data.searchLog.length > 0 && (
-        <Card>
-          <CardHeader>
-            <h2 className="text-lg font-semibold text-text">Search log</h2>
-          </CardHeader>
-          <CardBody>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm border-collapse">
-                <thead>
-                  <tr className="text-text-muted border-b border-border">
-                    <th className="text-left pb-2">Source</th>
-                    <th className="text-left pb-2">Query</th>
-                    <th className="text-left pb-2">Results</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.searchLog.map((entry, i) => (
-                    // Search log rows are append-only and have no id.
-                    // biome-ignore lint/suspicious/noArrayIndexKey: append-only log
-                    <tr key={i} className="border-b border-border last:border-0">
-                      <td className="py-3">{entry.source}</td>
-                      <td className="py-3">{entry.query}</td>
-                      <td className="py-3">{entry.resultCount} results</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+      {rows.length > 0 && (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <FilterChips
+              label="Show papers"
+              value={filter}
+              onChange={(f) => {
+                setFilter(f)
+                setShown(PAGE)
+              }}
+              options={FILTERS.filter((f) => f.key === 'all' || counts[f.key] > 0).map((f) => ({
+                ...f,
+                count: counts[f.key],
+              }))}
+            />
+            <div className="flex w-full items-center gap-2 sm:w-auto">
+              <div className="relative min-w-0 flex-1 sm:w-64 sm:flex-none">
+                <Icon.Search
+                  aria-hidden
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <Input
+                  aria-label="Find a paper by title or author"
+                  placeholder="Find by title or author"
+                  className="pl-8"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value)
+                    setShown(PAGE)
+                  }}
+                />
+              </div>
+              <select
+                aria-label="Sort papers"
+                value={sort}
+                onChange={(e) => setSort(e.target.value as Sort)}
+                className="h-9 rounded-md border border-input bg-transparent px-2 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 dark:bg-input/30"
+              >
+                <option value="relevance">Most relevant</option>
+                <option value="newest">Newest</option>
+                <option value="title">Title</option>
+              </select>
             </div>
-          </CardBody>
-        </Card>
+          </div>
+
+          {filtered.length === 0 ? (
+            <p className="m-0 py-6 text-center text-sm text-muted-foreground">
+              No paper matches. Clear the search or pick another filter.
+            </p>
+          ) : (
+            <ul
+              aria-label="Papers"
+              className="m-0 flex list-none flex-col divide-y divide-border overflow-hidden rounded-xl border border-border bg-card p-0"
+            >
+              {filtered.slice(0, shown).map((row) => (
+                <PaperRow
+                  key={row.paper.id}
+                  row={row}
+                  decide={decide}
+                  busy={busy === row.paper.id}
+                />
+              ))}
+            </ul>
+          )}
+          {filtered.length > shown && (
+            <div className="flex items-center justify-center gap-3">
+              <span className="text-xs tabular-nums text-muted-foreground">
+                {shown} of {filtered.length.toLocaleString()}
+              </span>
+              <Button variant="ghost-muted" size="sm" onClick={() => setShown(shown + PAGE)}>
+                Show {Math.min(PAGE, filtered.length - shown)} more
+              </Button>
+            </div>
+          )}
+        </div>
       )}
-
-      <FilterChips
-        label="Show papers"
-        className="flex flex-wrap gap-2 mb-4"
-        value={filter}
-        onChange={setFilter}
-        options={FILTERS.map((key) => ({
-          key,
-          label: FILTER_LABELS[key],
-          tone: FILTER_TONES[key],
-          count: papers.filter((row) =>
-            key === 'all'
-              ? true
-              : key === 'undecided'
-                ? row.included === null
-                : row.included === (key === 'included'),
-          ).length,
-        }))}
-      />
-
-      {shown.length === 0 && data && <p className="text-text-muted">No papers in this view.</p>}
-
-      <div className="space-y-3">
-        {shown.map((row) => (
-          <PaperRow key={row.paper.id} row={row} decide={decide} busy={busy} />
-        ))}
-      </div>
     </section>
   )
 }
 
-function StatCard({
-  label,
-  value,
-  variant,
-}: {
-  label: string
-  value: number
-  variant?: 'primary' | 'danger'
-}) {
+/** A running literature job: what it does now, and how far it is. */
+function RunningJob({ job }: { job: Job }) {
+  const events = useJobProgress(job.id)
+  const last = events.at(-1)
+  const progress = last ? readProgressData(last.data) : {}
+  const counted = progress.done !== undefined && progress.total !== undefined
   return (
-    <Card>
-      <div className="p-4">
-        <div className="text-text-muted text-sm">{label}</div>
-        <div
-          className={`text-2xl font-bold mt-1 ${variant === 'primary' ? 'text-primary' : variant === 'danger' ? 'text-danger' : 'text-text'}`}
-        >
-          {value}
-        </div>
+    <div
+      role="status"
+      aria-label={JOB_LABELS[job.type] ?? 'A literature job is running'}
+      className="flex flex-col gap-2 rounded-xl border border-border bg-muted/40 px-4 py-3"
+    >
+      <div className="flex items-center gap-2 text-sm">
+        <Icon.Loader2 aria-hidden className="size-4 shrink-0 animate-spin text-muted-foreground" />
+        <span className="shrink-0 font-medium">{JOB_LABELS[job.type] ?? job.type}</span>
+        <span className="min-w-0 truncate text-muted-foreground">
+          {last?.message ?? (job.status === 'queued' ? 'Waiting for a free slot' : 'Starting')}
+        </span>
+        {counted && (
+          <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground">
+            {progress.done} of {progress.total}
+          </span>
+        )}
       </div>
-    </Card>
+      {counted && (
+        <ProgressBar
+          done={progress.done ?? 0}
+          total={progress.total ?? 0}
+          label={`${JOB_LABELS[job.type] ?? job.type} progress`}
+        />
+      )}
+    </div>
   )
 }
 
+/** The search log, summed up per source, with every query a click away. */
+function SearchLogSummary({ log }: { log: SearchLogEntry[] }) {
+  const [open, setOpen] = useState(false)
+  const bySource = new Map<
+    string,
+    { label: string; searches: number; results: number; failed: number; error?: string }
+  >()
+  for (const e of log) {
+    const s = bySource.get(e.source) ?? {
+      label: SOURCE_LABELS[e.source] ?? e.source,
+      searches: 0,
+      results: 0,
+      failed: 0,
+    }
+    s.searches++
+    s.results += e.resultCount
+    if (e.error) {
+      s.failed++
+      s.error = e.error
+    }
+    bySource.set(e.source, s)
+  }
+  const sources = [...bySource.values()].sort((a, b) => b.results - a.results)
+  const queries = new Set(log.map((e) => e.query.toLowerCase())).size
+  const failing = sources.filter((s) => s.failed === s.searches)
+
+  return (
+    <section
+      aria-label="Search log"
+      className="flex flex-col gap-3 rounded-xl border border-border bg-card px-4 py-3"
+    >
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center gap-2 text-left"
+      >
+        <Icon.ChevronRight
+          aria-hidden
+          className={cn('size-4 text-muted-foreground transition-transform', open && 'rotate-90')}
+        />
+        <span className="text-sm font-medium">Search log</span>
+        <span className="min-w-0 truncate text-xs text-muted-foreground">
+          {queries} {queries === 1 ? 'query' : 'queries'} across {sources.length} sources
+          {failing.length > 0 &&
+            ` · ${failing.map((s) => s.label).join(', ')} could not be searched`}
+        </span>
+      </button>
+      <div className="flex flex-wrap gap-2">
+        {sources.map((s) => (
+          <span
+            key={s.label}
+            title={s.error}
+            className={cn(
+              'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs',
+              s.failed === s.searches
+                ? 'border-destructive/30 bg-destructive/5 text-destructive'
+                : 'border-border bg-muted/40 text-foreground',
+            )}
+          >
+            <span className="font-medium">{s.label}</span>
+            <span className="tabular-nums text-muted-foreground">
+              {s.failed === s.searches ? 'failed' : `${s.results.toLocaleString()} results`}
+            </span>
+          </span>
+        ))}
+      </div>
+      {open && (
+        <div className="max-h-80 overflow-auto rounded-lg border border-border">
+          <table className="w-full border-collapse text-sm">
+            <thead className="sticky top-0 bg-muted text-xs text-muted-foreground">
+              <tr>
+                <th className="px-3 py-2 text-left font-medium">Source</th>
+                <th className="px-3 py-2 text-left font-medium">Query</th>
+                <th className="px-3 py-2 text-right font-medium">Results</th>
+              </tr>
+            </thead>
+            <tbody>
+              {log.map((e, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: append-only log without ids
+                <tr key={i} className="border-t border-border">
+                  <td className="whitespace-nowrap px-3 py-1.5">{SOURCE_LABELS[e.source]}</td>
+                  <td className="px-3 py-1.5 text-muted-foreground">{e.query}</td>
+                  <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">
+                    {e.error ? (
+                      <span className="text-destructive" title={e.error}>
+                        failed
+                      </span>
+                    ) : (
+                      `${e.resultCount} results`
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  )
+}
+
+const PDF_STATE = {
+  ok: { text: 'PDF read', className: 'text-success' },
+  failed: { text: 'No PDF', className: 'text-muted-foreground' },
+  pending: { text: 'PDF waiting', className: 'text-muted-foreground' },
+} as const
+
+/** One paper in the list: what it is, where it was found, its PDF, and the decision. */
 function PaperRow({
   row,
   decide,
   busy,
 }: {
-  row: NonNullable<PaperListAnswer['papers']>[number]
+  row: PaperListRow
   decide: (id: string, decision: 'include' | 'exclude') => void
   busy: boolean
 }) {
-  const stateColor =
-    row.included === null
-      ? 'bg-surface border-border text-text-muted'
-      : row.included
-        ? 'bg-green/10 border-green/20 text-green'
-        : 'bg-danger/10 border-danger/20 text-danger'
-
-  const pdfColor =
-    row.pdfStatus === 'ok'
-      ? 'bg-green/10 border-green/20 text-green'
-      : row.pdfStatus === 'failed'
-        ? 'bg-danger/10 border-danger/20 text-danger'
-        : 'bg-surface border-border text-text-muted'
+  const [expanded, setExpanded] = useState(false)
+  const { paper } = row
+  const authors =
+    paper.authors.length > 0
+      ? `${paper.authors.slice(0, 3).join(', ')}${paper.authors.length > 3 ? ' et al.' : ''}`
+      : null
+  const meta = [authors, paper.year > 0 ? paper.year : null, paper.venue].filter(Boolean)
+  const pdf = row.pdfStatus ? PDF_STATE[row.pdfStatus] : null
+  const suggestion = row.researcher ?? row.agent
 
   return (
-    <Card className="border-border hover:border-primary/50 transition-colors">
-      <div className="p-4">
+    <li className="group flex gap-4 px-4 py-3 transition-colors hover:bg-muted/30">
+      <div className="min-w-0 flex-1">
         <Link
-          to={`/literature/paper/${row.paper.id}`}
-          aria-label={row.paper.title}
-          className="block"
+          to={`/literature/paper/${paper.id}`}
+          className="line-clamp-2 font-medium leading-snug text-foreground decoration-muted-foreground/50 underline-offset-4 hover:underline"
         >
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-            <div className="flex flex-col gap-1">
-              <h3 className="font-semibold text-text hover:text-primary transition-colors">
-                {row.paper.title}
-              </h3>
-              <div className="flex items-center gap-2 text-xs text-text-muted">
-                <span>{row.paper.year}</span>
-                {row.paper.venue && <span>· {row.paper.venue}</span>}
-              </div>
-              {row.pdfStatus === 'failed' && row.pdfError && (
-                <p className="text-xs text-danger">{row.pdfError}</p>
-              )}
-              <div className="flex items-center gap-2 text-xs text-text-muted mt-1">
-                {row.paper.sources.map((s) => (
-                  <Badge key={s} variant="muted">
-                    {s}
-                  </Badge>
-                ))}
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <Badge className={stateColor}>
-                {row.included === null ? 'Undecided' : row.included ? 'Included' : 'Excluded'}
-              </Badge>
-              <Badge className={pdfColor}>{row.pdfStatus ?? 'No PDF'}</Badge>
-            </div>
-          </div>
+          {paper.title}
         </Link>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button
-            disabled={busy}
-            size="sm"
-            variant={row.included === true ? 'primary' : 'default'}
-            onClick={() => decide(row.paper.id, 'include')}
+        {meta.length > 0 && (
+          <p className="m-0 mt-0.5 truncate text-xs text-muted-foreground">{meta.join(' · ')}</p>
+        )}
+        {paper.abstract && (
+          <button
+            type="button"
+            onClick={() => setExpanded(!expanded)}
+            aria-expanded={expanded}
+            className={cn(
+              'mt-1.5 block w-full text-left text-[13px] leading-relaxed text-foreground/75',
+              !expanded && 'line-clamp-2',
+            )}
           >
-            Include {row.paper.title}
-          </Button>
-          <Button
-            disabled={busy}
-            size="sm"
-            variant={row.included === false ? 'danger' : 'default'}
-            onClick={() => decide(row.paper.id, 'exclude')}
-          >
-            Exclude {row.paper.title}
-          </Button>
+            {paper.abstract}
+          </button>
+        )}
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-2xs">
+          {paper.sources.map((s) => (
+            <span
+              key={s}
+              className="rounded border border-border bg-muted/50 px-1.5 py-px text-muted-foreground"
+            >
+              {SOURCE_LABELS[s] ?? s}
+            </span>
+          ))}
+          {paper.doi && (
+            <span className="truncate font-mono text-muted-foreground/80">doi:{paper.doi}</span>
+          )}
+          {pdf && (
+            <span
+              className={cn('ml-1 font-medium', pdf.className)}
+              title={row.pdfStatus === 'failed' ? (row.pdfError ?? undefined) : undefined}
+            >
+              {pdf.text}
+            </span>
+          )}
         </div>
+        {suggestion && row.included === null && (
+          <p className="m-0 mt-2 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">
+              Agent suggests {suggestion.decision}:
+            </span>{' '}
+            {suggestion.reason}
+          </p>
+        )}
       </div>
-    </Card>
+      <div className="flex shrink-0 flex-col items-end gap-2">
+        <fieldset
+          aria-label={`Decision for ${paper.title}`}
+          className="m-0 inline-flex overflow-hidden rounded-lg border border-border p-0"
+        >
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`Include ${paper.title}`}
+            aria-pressed={row.included === true}
+            onClick={() => decide(paper.id, 'include')}
+            className={cn(
+              'inline-flex h-7 items-center gap-1 px-2.5 text-xs font-medium transition-colors disabled:opacity-50',
+              row.included === true
+                ? 'bg-success text-white'
+                : 'text-muted-foreground hover:bg-success/10 hover:text-success',
+            )}
+          >
+            <Icon.Check aria-hidden className="size-3.5" />
+            Include
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={`Exclude ${paper.title}`}
+            aria-pressed={row.included === false}
+            onClick={() => decide(paper.id, 'exclude')}
+            className={cn(
+              'inline-flex h-7 items-center gap-1 border-l border-border px-2.5 text-xs font-medium transition-colors disabled:opacity-50',
+              row.included === false
+                ? 'bg-foreground text-background'
+                : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+            )}
+          >
+            <Icon.X aria-hidden className="size-3.5" />
+            Exclude
+          </button>
+        </fieldset>
+      </div>
+    </li>
   )
 }

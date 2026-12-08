@@ -21,11 +21,17 @@ export function ApprovalCard({
   approval,
   onRespond,
   title,
+  decide = true,
 }: {
   approval: Approval
   onRespond: (answer: ApprovalAnswer) => void
   /** The heading, such as "the screening". Defaults to the approval's kind. */
   title?: string
+  /**
+   * False when the approval is already answered elsewhere on the screen (an area's own view): the
+   * card then offers only the raw data and editing it, not a second Approve and Reject.
+   */
+  decide?: boolean
 }) {
   const [editing, setEditing] = useState(false)
   const [raw, setRaw] = useState(false)
@@ -115,27 +121,31 @@ export function ApprovalCard({
           )}
           {pending && (
             <div className="flex flex-wrap gap-2">
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => onRespond({ decision: 'approved' })}
-              >
-                <Check aria-hidden />
-                Approve
-              </Button>
+              {decide && (
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => onRespond({ decision: 'approved' })}
+                >
+                  <Check aria-hidden />
+                  Approve
+                </Button>
+              )}
               <Button size="sm" onClick={startEditing}>
                 <Pencil aria-hidden />
-                Edit
+                {decide ? 'Edit' : 'Edit as JSON'}
               </Button>
-              <Button
-                variant="ghost-muted"
-                size="sm"
-                className="hover:text-destructive"
-                onClick={() => onRespond({ decision: 'rejected' })}
-              >
-                <X aria-hidden />
-                Reject
-              </Button>
+              {decide && (
+                <Button
+                  variant="ghost-muted"
+                  size="sm"
+                  className="hover:text-destructive"
+                  onClick={() => onRespond({ decision: 'rejected' })}
+                >
+                  <X aria-hidden />
+                  Reject
+                </Button>
+              )}
             </div>
           )}
         </>

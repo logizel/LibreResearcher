@@ -221,6 +221,47 @@ describe('checkNumbersMatch', () => {
     expect(check.sanitizedText).toBe(claim.text)
   })
 
+  it('accepts a run metric rounded correctly, and the numbers in a metric name', () => {
+    const run: Run = { ...fixtures.runs[0], metrics: { mrr: 0.4790459, recall_at_10: 0.8168067 } }
+    const claim = makeClaim({
+      text: 'MRR reaches 0.479 (47.9%), and recall@10 reaches 0.82 or 81.68%.',
+      passageIds: [],
+      runIds: [run.id],
+    })
+    const check = checkNumbersMatch(claim, [], [run])
+    expect(check.untraced).toEqual([])
+  })
+
+  it('leaves the years of citations alone, but not other numbers in brackets', () => {
+    const claim = makeClaim({
+      text: 'RAG helps (Wang et al. 2026; NYAGAR 2025), as Salim et al. 2024 show (in 2023 runs).',
+      passageIds: [],
+    })
+    expect(checkNumbersMatch(claim, [], []).untraced).toEqual(['2023'])
+  })
+
+  it('reads "2.9x" as one number', () => {
+    const passage: Passage = {
+      ...fixtures.passages[0],
+      text: 'It runs 2.9× faster than 32B models.',
+    }
+    const claim = makeClaim({
+      text: 'It gives a 2.9x speedup over 32B models.',
+      passageIds: [passage.id],
+    })
+    expect(checkNumbersMatch(claim, [passage], []).untraced).toEqual([])
+    const wrong = makeClaim({ text: 'It gives a 3.9x speedup.', passageIds: [passage.id] })
+    expect(checkNumbersMatch(wrong, [passage], []).sanitizedText).toBe(
+      `It gives a ${VERIFY_VALUE_PLACEHOLDER} speedup.`,
+    )
+  })
+
+  it('rejects a wrong rounding and one with fewer than two significant digits', () => {
+    const run: Run = { ...fixtures.runs[0], metrics: { mrr: 0.4790459 } }
+    const claim = makeClaim({ text: 'MRR is 0.478, about 0.5.', passageIds: [], runIds: [run.id] })
+    expect(checkNumbersMatch(claim, [], [run]).untraced).toEqual(['0.478', '0.5'])
+  })
+
   it('fails on untraced number 99.5 and replaces only untraced numbers with [VALUE: verify]', () => {
     const passage = fixtures.passages[1]
     const claim = makeClaim({

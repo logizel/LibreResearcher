@@ -79,7 +79,14 @@ export async function runFinalChecks(
 
   ctx.progress?.('Comparing the text with the collected papers', { done: 3, total: 5 })
   const written = sections.filter((s) => !GENERATED_SECTIONS.some((g) => sameTitle(g, s.title)))
-  const similarity = await similarityCheck(ctx.ports, written, { signal: ctx.signal })
+  const similarity = await similarityCheck(ctx.ports, written, {
+    signal: ctx.signal,
+    onSentence: (done, total) =>
+      ctx.progress?.(`Comparing sentence ${done + 1} of ${total} with the collected papers`, {
+        done,
+        total,
+      }),
+  })
 
   ctx.progress?.('Checking the venue rules', { done: 4, total: 5 })
   const venue = venueCheck(profile, sections)

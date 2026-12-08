@@ -302,6 +302,7 @@ interface ChatList {
 interface PaperRow {
   paper: { id: string; title: string; year: number; authors: string[] }
   included: boolean | null
+  pdfStatus?: 'pending' | 'ok' | 'failed' | null
   agent?: unknown
   researcher?: unknown
 }
@@ -371,6 +372,12 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
     papers: count(papers.data, (d) => d.papers.length),
     screened: count(papers.data, (d) => d.papers.filter((p) => p.agent || p.researcher).length),
     included: count(papers.data, (d) => d.papers.filter((p) => p.included === true).length),
+    includedUnread: count(
+      papers.data,
+      (d) =>
+        d.papers.filter((p) => p.included === true && (p.pdfStatus ?? 'pending') === 'pending')
+          .length,
+    ),
     evidence: count(evidence.data, (d) => d.papers.filter((p) => p.cells.length > 0).length),
     gaps: count(ideas.data, (d) => d.gaps.length),
     chosenGapId: ideas.data?.chosenGapId ?? null,

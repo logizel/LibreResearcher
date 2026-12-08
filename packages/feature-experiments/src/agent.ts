@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Gap } from '@libre/contracts'
-import { retryOnBadShape } from '@libre/core'
+import { describeModelError, retryOnBadShape } from '@libre/core'
 import { generateText, type LanguageModel, Output } from 'ai'
 import { z } from 'zod'
 import { RequirementSchema } from './protocol'
@@ -106,7 +106,11 @@ export async function draftSetup(
         abortSignal: signal,
       }),
     { signal },
-  )
+  ).catch((e: unknown) => {
+    // Say what went wrong in plain words, not the provider's raw message.
+    const plain = signal.aborted ? null : describeModelError(e)
+    throw plain ? new Error(plain) : e
+  })
   if (!output) throw new Error('The experiment agent returned no setup.')
   return readDraft(output)
 }
@@ -191,7 +195,11 @@ export async function proposeMethod(
         abortSignal: signal,
       }),
     { signal },
-  )
+  ).catch((e: unknown) => {
+    // Say what went wrong in plain words, not the provider's raw message.
+    const plain = signal.aborted ? null : describeModelError(e)
+    throw plain ? new Error(plain) : e
+  })
   if (!output) throw new Error('The experiment agent returned no change.')
   return output
 }

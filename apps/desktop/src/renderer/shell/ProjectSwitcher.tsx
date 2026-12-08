@@ -7,7 +7,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@libre/ui'
-import { ChevronsUpDown, FolderOpen, FolderPlus, List } from 'lucide-react'
+import { Check, ChevronsUpDown, FolderOpen, FolderPlus, List } from 'lucide-react'
 import { useState } from 'react'
 
 /** The open project's name at the top of the sidebar; a menu to switch to another. */
@@ -69,12 +69,22 @@ export function ProjectSwitcher({
         {recent.length > 0 && (
           <>
             <DropdownMenuLabel>Recent projects</DropdownMenuLabel>
-            {recent.slice(0, 8).map((r) => (
-              <DropdownMenuItem key={r.dir} onSelect={() => void open(r.dir)} title={r.dir}>
-                <FolderOpen />
-                <span className="truncate">{r.name}</span>
-              </DropdownMenuItem>
-            ))}
+            {recent.slice(0, 8).map((r, i) => {
+              // The open project is always first in the recent list.
+              const current = i === 0 && project?.name === r.name
+              return (
+                <DropdownMenuItem
+                  key={r.dir}
+                  onSelect={() => (current ? undefined : void open(r.dir))}
+                  title={r.dir}
+                  aria-current={current ? 'true' : undefined}
+                >
+                  <FolderOpen />
+                  <span className="min-w-0 flex-1 truncate">{r.name}</span>
+                  {current && <Check aria-label="Open now" className="ml-auto text-success" />}
+                </DropdownMenuItem>
+              )
+            })}
             <DropdownMenuSeparator />
           </>
         )}

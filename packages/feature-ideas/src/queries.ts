@@ -1,5 +1,6 @@
 import { GapIdSchema, type PassageId, type QueryHandler } from '@libre/contracts'
 import { z } from 'zod'
+import { shortCite } from './cite'
 import { chooseGap, chosenGapId, listDebates, listStoredGaps } from './db/store'
 import type { IdeasOverview } from './types'
 
@@ -13,10 +14,22 @@ const overview: QueryHandler<undefined> = {
       ...debates.flatMap((d) => d.map.arguments.flatMap((a) => a.supports)),
     ])
     const passages: IdeasOverview['passages'] = {}
+    const cites = new Map<string, string | undefined>()
     for (const id of ids) {
       if (ctx.signal.aborted) break
       const p = await ctx.ports.passages.getPassage(id)
-      if (p) passages[id] = { paperId: p.paperId, page: p.page, text: p.text.slice(0, 400) }
+      if (!p) continue
+      if (!cites.has(p.paperId)) {
+        const paper = await ctx.ports.papers.getPaper(p.paperId)
+        cites.set(p.paperId, paper ? shortCite(paper) : undefined)
+      }
+      const cite = cites.get(p.paperId)
+      passages[id] = {
+        paperId: p.paperId,
+        page: p.page,
+        text: p.text.slice(0, 400),
+        ...(cite ? { cite } : {}),
+      }
     }
     const confirmed = await ctx.ports.evidence.getConfirmedTable()
     return {

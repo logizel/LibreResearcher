@@ -119,7 +119,7 @@ Requests (`IpcInvoke`):
 | Group | Channels |
 |---|---|
 | Projects | `project:create`, `project:open`, `project:pickDir`, `project:recent`, `project:current` |
-| Jobs | `jobs:enqueue`, `jobs:list`, `jobs:cancel` |
+| Jobs | `jobs:enqueue`, `jobs:list`, `jobs:cancel`, `jobs:progressLog` (the newest progress of each job, for a window that loads again) |
 | Approvals | `approvals:list`, `approvals:respond` |
 | Audit | `audit:list` |
 | A module's queries | `feature:call { module, name, input }` |

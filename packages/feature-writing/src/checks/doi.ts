@@ -41,7 +41,16 @@ export function titlesMatch(a: string, b: string): boolean {
   if (!x || !y) return false
   if (x === y) return true
   const [short, long] = x.length < y.length ? [x, y] : [y, x]
-  return short.length >= 20 && long.startsWith(short)
+  if (short.length >= 20 && long.startsWith(short)) return true
+  // A paper renamed for publication: "… Knowledge-Intensive Task" on arXiv became "…
+  // Knowledge-Intensive Question Answering Task". Every word of the shorter title appears in the
+  // longer one, in order, with at most three words added.
+  const few = short.split(' ')
+  const many = long.split(' ')
+  if (few.length < 5 || many.length - few.length > 3) return false
+  let i = 0
+  for (const w of many) if (w === few[i]) i++
+  return i === few.length
 }
 
 /** Years may differ by one: preprint, online-first and print dates. */

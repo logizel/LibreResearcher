@@ -31,6 +31,8 @@ export interface ProjectState {
   /** Papers the screening agent or the researcher decided on. */
   screened: number | null
   included: number | null
+  /** Included papers whose PDF was not read yet (no try so far). Null: not known. */
+  includedUnread?: number | null
   /** Papers with confirmed evidence cells. */
   evidence: number | null
   gaps: number | null
@@ -55,6 +57,19 @@ export const COMMANDS: AssistantCommand[] = [
         module: 'literature',
         type: 'literature.plan',
         input: { topic: arg || s.topic, venue: s.venue, yearFrom: s.yearFrom, yearTo: s.yearTo },
+      }),
+    },
+  },
+  {
+    id: 'read',
+    label: 'Read PDFs',
+    description: 'Download the free PDFs, included papers first, and split them into passages',
+    action: {
+      kind: 'job',
+      build: (_arg, s) => ({
+        module: 'literature',
+        type: 'literature.process',
+        input: { limit: Math.min(100, Math.max(10, s.includedUnread ?? 0)) },
       }),
     },
   },
@@ -265,7 +280,7 @@ const JOB_TITLES: Record<string, string> = {
   'literature.research': 'Searching scholarly sources',
   'literature.screen': 'Screening the papers',
   'literature.evidence': 'Extracting evidence',
-  'literature.process': 'Reading a PDF',
+  'literature.process': 'Reading the PDFs',
   'literature.importPapers': 'Importing papers',
   'ideas.findGaps': 'Looking for research gaps',
   'ideas.debate': 'Debating the ideas',
@@ -418,6 +433,9 @@ export interface NextStep {
 
 const LIVE: Job['status'][] = ['queued', 'running', 'waiting_approval']
 
+/** The literature screening job screens this many papers per run (`SCREEN_PER_RUN`). */
+const SCREEN_PER_RUN = 100
+
 export function nextStep(s: ProjectState, jobs: Job[], pending: Approval[]): NextStep | null {
   if (pending.length > 0) {
     return {
@@ -425,7 +443,9 @@ export function nextStep(s: ProjectState, jobs: Job[], pending: Approval[]): Nex
       detail: `Answer ${APPROVAL_TITLES[pending[0]?.kind ?? 'generic']} above. The agent continues as soon as you do.`,
     }
   }
-  const running = jobs.filter((j) => LIVE.includes(j.status) && !j.parentJobId)
+  // Helper jobs count too: the searches the plan starts are its children, and while they run the
+  // project has no papers yet, which is not "the search found nothing".
+  const running = jobs.filter((j) => LIVE.includes(j.status))
   if (running.length > 0) {
     return {
       title: 'The agents are working',
@@ -450,10 +470,21 @@ export function nextStep(s: ProjectState, jobs: Job[], pending: Approval[]): Nex
   }
   if (s.papers !== null && s.papers > 0 && s.screened === 0) {
     return {
-      title: `Screen the ${s.papers} papers`,
+      title:
+        s.papers > SCREEN_PER_RUN
+          ? `Screen the ${SCREEN_PER_RUN} most relevant of ${s.papers} papers`
+          : `Screen the ${s.papers} papers`,
       detail:
         'The screening agent proposes include or exclude for each paper, with a reason. You approve the list.',
       action: { label: 'Screen papers', run: { command: 'screen' } },
+    }
+  }
+  if (s.included && s.evidence === 0 && s.includedUnread && !ran('literature.process')) {
+    return {
+      title: `Read the PDFs of the ${s.includedUnread} included papers`,
+      detail:
+        'The app downloads the free, legal PDFs and splits them into passages that claims can cite. A paper without a free PDF keeps its abstract.',
+      action: { label: 'Read PDFs', run: { command: 'read' } },
     }
   }
   if (s.included !== null && s.included > 0 && s.evidence === 0) {
@@ -461,7 +492,7 @@ export function nextStep(s: ProjectState, jobs: Job[], pending: Approval[]): Nex
       title: 'Extract and confirm the evidence table',
       detail:
         'The evidence agent takes the method, dataset, metric and result from each included paper (its PDF, or its abstract). Confirm the cells you agree with: gaps are found only in confirmed cells.',
-      action: { label: 'Open the evidence table', run: { open: '/literature/evidence' } },
+      action: { label: 'Extract evidence', run: { command: 'extract' } },
     }
   }
   if (s.evidence !== null && s.evidence > 0 && s.gaps === 0) {

@@ -73,9 +73,13 @@ export const countWords = (text: string) =>
   (text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu) ?? []).length
 
 /** Sentences of a text, for the similarity check. */
+/** A sentence ends at ".", "!" or "?" and a space, but not after "et al.", "e.g.", "Fig." and such. */
+const SENTENCE_END =
+  /(?<=[.!?])(?<!\b(?:al|e\.g|i\.e|vs|cf|approx|Fig|fig|Figs|Eq|eq|Sec|sec|Tab|No|Dr|Mr|Ms)\.)\s+|\n+/
+
 export function sentences(text: string): string[] {
   return text
-    .split(/(?<=[.!?])\s+|\n+/)
+    .split(SENTENCE_END)
     .map((s) => s.trim())
     .filter(Boolean)
 }

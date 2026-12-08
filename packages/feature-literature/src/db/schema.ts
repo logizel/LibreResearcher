@@ -78,6 +78,8 @@ export const lit_SearchLog = sqliteTable(
     resultCount: integer('result_count').notNull(),
     ts: integer('ts').notNull(),
     jobId: text('job_id'),
+    /** Why the source failed, without URLs or keys. Null when the search worked. */
+    error: text('error'),
   },
   (t) => [index('lit_search_log_job_idx').on(t.jobId)],
 )

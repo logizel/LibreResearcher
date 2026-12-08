@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { LibreApi } from '@libre/contracts'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Papers } from '../src/screens/Papers'
@@ -61,8 +61,8 @@ describe('papers screen', () => {
 
     expect(await screen.findByRole('heading', { name: 'Papers' })).toBeTruthy()
     expect(await screen.findByRole('link', { name: 'Graph methods' })).toBeTruthy()
-    expect(screen.getAllByText(/openalex/).length).toBeGreaterThan(0)
-    expect(screen.getByText('ok')).toBeTruthy()
+    expect(screen.getAllByText(/OpenAlex/).length).toBeGreaterThan(0)
+    expect(within(screen.getByRole('list', { name: 'Papers' })).getByText('PDF read')).toBeTruthy()
     expect(screen.getByText('12 results')).toBeTruthy()
   })
 

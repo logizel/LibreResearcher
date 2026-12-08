@@ -76,7 +76,7 @@ The big dashed box is the researcher's computer, and everything inside it runs l
 8. **Draft.** The drafting agent writes section by section, with every claim tied to a passage and every number tied to a run.
 9. **Check.** Every claim goes through the checks. Failures are highlighted in the editor for the researcher to fix.
 10. **Review.** The mock reviewers critique the draft against the venue's criteria and send weak spots back to earlier steps.
-11. **Final checks and export.** Similarity, venue rules, DOI checks and the AI-use statement run, then Pandoc exports the paper.
+11. **Final checks and export.** Similarity, venue rules, DOI checks and the AI-use statement run, then Pandoc exports the paper. The exported paper leaves the AI-use statement out, and its search methodology does not mention AI; the researcher copies the statement from the app into the venue's form when the venue asks for one.
 
 ---
 
@@ -233,7 +233,7 @@ The checks are the quality gate between the agents and the manuscript. Anything 
 
 Run on every claim, and again after every edit:
 
-- **Claim checker.** Every cited ID must exist. Then two API models from different families each judge whether the passage supports the claim. Both must agree; otherwise the claim is flagged "unsure."
+- **Claim checker.** Every cited ID must exist. Then two API models from different families each judge whether the passage supports the claim. Both must agree; otherwise the claim is flagged "unsure." A claim about the project's own results cites experiment runs; the two models then read each run written out as text (its metrics and its change to the method), as `runAsPassage` in `checks/verifyClaim.ts` does.
 - **Quote match.** Quoted text must match the source exactly, character for character.
 - **Numbers match.** Every number must trace to a logged run or to a passage containing it. Otherwise it becomes a placeholder like `[VALUE: verify]`.
 

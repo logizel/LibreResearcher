@@ -15,6 +15,7 @@ const invoke: Record<IpcInvokeChannel, true> = {
   'approvals:list': true,
   'approvals:respond': true,
   'audit:list': true,
+  'jobs:progressLog': true,
   'feature:call': true,
   'keys:set': true,
   'keys:test': true,
