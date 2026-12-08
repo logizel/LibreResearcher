@@ -90,12 +90,20 @@ const config = {
           to: { opacity: '1', transform: 'translateY(0)' },
         },
         'lr-shimmer': { from: { backgroundPosition: '150%' }, to: { backgroundPosition: '-50%' } },
+        // A streamed word coming out of a blur.
+        'lr-blur-in': {
+          from: { opacity: '0', filter: 'blur(4px)' },
+          to: { opacity: '1', filter: 'blur(0)' },
+        },
+        'lr-caret': { '0%, 100%': { opacity: '1' }, '50%': { opacity: '0.2' } },
       },
       animation: {
         'lr-fade-in': 'lr-fade-in 120ms ease-out',
         'lr-pop-in': 'lr-pop-in 120ms ease-out',
         'lr-fade-up': 'lr-fade-up 400ms cubic-bezier(0.23, 1, 0.32, 1) both',
         'lr-shimmer': 'lr-shimmer 1.4s linear infinite',
+        'lr-blur-in': 'lr-blur-in 320ms ease-out both',
+        'lr-caret': 'lr-caret 900ms ease-in-out infinite',
       },
     },
   },

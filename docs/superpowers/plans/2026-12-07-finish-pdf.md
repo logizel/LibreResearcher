@@ -1,7 +1,6 @@
 # Finish everything in LibreResearcher.pdf
 
-Branch `finish-pdf`. The user lifted the P1/P2/P3 split for this work ("forget about all P1 P2
-P3"). Contract changes stay additive (new optional members only).
+Branch `finish-pdf`. Contract changes stay additive (new optional members only).
 
 ## Order
 

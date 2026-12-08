@@ -38,7 +38,7 @@ export const literatureModule: FeatureModule = {
 ## Call it from a screen
 
 ```tsx
-import { Button, featureCall, useFeatureCall } from '@libre/ui'
+import { Button, featureCall, LoadingState, useFeatureCall } from '@libre/ui'
 
 export function Papers() {
   const { data, error, loading } = useFeatureCall<{ id: string; title: string }[]>(
@@ -48,7 +48,7 @@ export function Papers() {
     { topics: ['papers'] },
   )
   if (error) return <p role="alert">{error}</p>
-  if (!data) return <p>{loading ? 'Loading…' : 'Nothing yet.'}</p>
+  if (!data) return loading ? <LoadingState label="Loading items" timer={false} /> : <p>Nothing yet.</p>
   return (
     <ul className="lit-papers">
       {data.map((p) => (
@@ -70,6 +70,16 @@ export function Papers() {
 | `featureCall<T>(module, name, input?)` | Calls a query once, for example when a button is clicked. Binary input is fine |
 | `useJobs()`, `useApprovals()` | Live lists of the open project's jobs and approvals |
 | `invoke(channel, ...)` | Any other request, such as `invoke('jobs:enqueue', { module, type, input })` |
+
+For waiting and agent work, use these instead of plain text, so every screen looks and moves the same:
+
+| Component in `@libre/ui` | Use it for |
+|---|---|
+| `<LoadingState label="Loading papers" timer={false} />` | A query that has not answered yet. Keep the timer for work that takes seconds, and pass `since={job.createdAt}` to count from a job's start |
+| `<PixelLoader />` | The same loader without a label, for small spaces such as an icon |
+| `<ThinkingTrace working label="Screening" doneLabel="Screened 40 papers" steps={messages} />` | An agent's steps, open while it works |
+| `<StreamingText text={answer} animate citations={[{ n: 1, id: passageId, onOpen }]} />` | Model text. Ids in the text become numbered source chips; `animate` streams it in once |
+| `<CodeBlock code={text} language="json" filename="setup.json" />` | JSON, code, logs (`language="text"`) and unified diffs (`language="diff"`), with Copy |
 
 Call only your **own** module's queries. They are private to your area and can change any time. To read another area's data, use a port inside your own query.
 
@@ -117,7 +127,7 @@ const doc = await pdfjs.getDocument({
 
 - The build copies PDF.js's helper files to `pdfjs/` beside the page. You do not have to do anything for that.
 - The page's security rules block WebAssembly in the page. Checked on 2026-12-02: PDF.js still draws text and JPEG 2000 images with the rules as they are, so they were not loosened. JBIG2 images were not tried.
-- PDF.js needs a browser page as soon as it is imported. Load such a screen only when it is opened: `const Viewer = lazy(() => import('./screens/Viewer'))`. The app shows "Loading…" meanwhile.
+- PDF.js needs a browser page as soon as it is imported. Load such a screen only when it is opened: `const Viewer = lazy(() => import('./screens/Viewer'))`. The app shows a loader meanwhile.
 - A small file imported with `?url` becomes part of the code, and the page may not `fetch` that. Write `?url&no-inline` for files you fetch yourself.
 
 ## Source keys and settings
@@ -142,7 +152,7 @@ One stylesheet rule can break another area's screen. Start every class name with
 | writing | `wr-` |
 | experiments | `exp-` |
 | the app itself | `app-` |
-| `@libre/ui` | `lr-` (its colors and spacing, such as `var(--lr-space-3)`, are for everyone) |
+| `@libre/ui` | `lr-` (its colors and spacing, such as `var(--lr-space-3)`, are for every area) |
 
 Never style plain elements (`table { ... }`). Write `.lit-papers table { ... }`.
 

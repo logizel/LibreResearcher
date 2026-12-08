@@ -27,7 +27,7 @@ describe('ApprovalCard', () => {
   it('shows the kind and the proposed payload', () => {
     setup()
     expect(screen.getByText('generic')).toBeTruthy()
-    expect(screen.getByText(/"label": "a"/)).toBeTruthy()
+    expect(screen.getByRole('figure').textContent).toMatch(/"label": "a"/)
   })
 
   it('Approve sends an approved decision', () => {
@@ -79,9 +79,12 @@ describe('ApprovalCard', () => {
     expect(onRespond).not.toHaveBeenCalled()
   })
 
-  it('an answered approval shows its status and offers no buttons', () => {
+  it('an answered approval shows its status and offers no answer buttons', () => {
     setup({ status: 'rejected', response: { reason: 'no' }, respondedAt: 2 })
     expect(screen.getByText('rejected')).toBeTruthy()
-    expect(screen.queryByRole('button')).toBeNull()
+    // Only the payload's Copy button is left.
+    expect(screen.getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Copy code',
+    ])
   })
 })

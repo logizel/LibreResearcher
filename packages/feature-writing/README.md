@@ -1,7 +1,5 @@
 # @libre/feature-writing
 
-**Owner:** P3. **Scope and tasks:** [`docs/plan/p3-ideas-writing.md`](../../docs/plan/p3-ideas-writing.md)
-
 The editor, drafting and the claim checker. Provides no ports. `src/checks/loadPassages.ts` shows how to read passages through the port (`createFakePorts()` in tests) without any literature code.
 
 ## Layout (copy this pattern)

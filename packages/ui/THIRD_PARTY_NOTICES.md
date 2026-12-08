@@ -36,8 +36,11 @@ SOFTWARE.
 The chat building blocks in `Chat.tsx` and `PromptBar.tsx` (prompt bar with `/` commands and `@`
 sources, messages, task rows with a thinking trace, suggestion card, shimmer) and the `lr-fade-up`
 and `lr-shimmer` animations follow Beautiful UI, https://www.beautifului.dev/, source at
-https://github.com/TurboKach/ai-native-react-components. They are rewritten with props and this
-package's tokens; no demo data is used.
+https://github.com/TurboKach/ai-native-react-components. So do `LoadingState.tsx` (the pixel-grid
+loader with its timer and the `lr-pixel-on` animation), `ThinkingTrace.tsx`, `StreamingText.tsx`
+(with the `lr-blur-in` and `lr-caret` animations) and `CodeBlock.tsx`, taken from the registry at
+https://www.beautifului.dev/r/registry.json. They are rewritten with props and this package's
+tokens; no demo data is used.
 
 MIT License
 

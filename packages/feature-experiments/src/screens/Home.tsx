@@ -1,4 +1,14 @@
-import { Alert, Badge, Button, fieldClass, invoke, useFeatureCall, useJobs } from '@libre/ui'
+import {
+  Alert,
+  Badge,
+  Button,
+  CodeBlock,
+  fieldClass,
+  invoke,
+  LoadingState,
+  useFeatureCall,
+  useJobs,
+} from '@libre/ui'
 import { useState } from 'react'
 import {
   DOCKER_DESKTOP_URL,
@@ -37,9 +47,13 @@ function useAction() {
 function Commands({ lines }: { lines: string[] }) {
   if (lines.length === 0) return null
   return (
-    <pre className="exp-commands rounded bg-surface p-2 text-xs overflow-x-auto">
-      {lines.join('\n')}
-    </pre>
+    <CodeBlock
+      className="exp-commands"
+      code={lines.join('\n')}
+      language="text"
+      filename="Terminal"
+      numbers={false}
+    />
   )
 }
 
@@ -181,7 +195,7 @@ function StartCard({ dockerReady }: { dockerReady: boolean }) {
       </p>
     )
   }
-  if (!gaps.data) return <p>Loading…</p>
+  if (!gaps.data) return <LoadingState label="Loading gaps" timer={false} />
   if (gaps.data.gaps.length === 0) return <p className="text-sm">Choose a gap in Ideas first.</p>
 
   return (
@@ -236,12 +250,14 @@ function RunLog({ runId }: { runId: string }) {
     { topics: ['runs'] },
   )
   if (log.error) return <p role="alert">{log.error}</p>
-  if (!log.data) return <p>Loading…</p>
+  if (!log.data) return <LoadingState label="Loading the log" timer={false} />
   return (
-    <pre className="exp-log max-h-80 overflow-auto rounded bg-surface p-2 text-xs">
-      {log.data.truncated ? '[Only the end of the log is shown.]\n' : ''}
-      {log.data.text || 'The log is empty.'}
-    </pre>
+    <div className="exp-log space-y-1">
+      {log.data.truncated && (
+        <p className="text-xs text-text-muted">Only the end of the log is shown.</p>
+      )}
+      <CodeBlock code={log.data.text || 'The log is empty.'} language="text" filename="run.log" />
+    </div>
   )
 }
 
@@ -254,7 +270,7 @@ function Runs({ setup }: { setup: SetupSummary }) {
   )
   const [open, setOpen] = useState<string | null>(null)
   if (runs.error) return <p role="alert">{runs.error}</p>
-  if (!runs.data) return <p>Loading…</p>
+  if (!runs.data) return <LoadingState label="Loading runs" timer={false} />
   if (runs.data.length === 0) return <p className="text-sm text-text-muted">No runs yet.</p>
   return (
     <table className="exp-runs w-full text-sm">
@@ -283,9 +299,12 @@ function Runs({ setup }: { setup: SetupSummary }) {
               {open === run.id && (
                 <div className="space-y-2">
                   {run.methodDiff && (
-                    <pre className="exp-diff overflow-auto rounded bg-surface p-2 text-xs">
-                      {run.methodDiff}
-                    </pre>
+                    <CodeBlock
+                      className="exp-diff"
+                      code={run.methodDiff}
+                      language="diff"
+                      filename="method.py"
+                    />
                   )}
                   <RunLog runId={run.id} />
                 </div>

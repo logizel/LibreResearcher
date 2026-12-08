@@ -7,6 +7,7 @@ import {
   CardHeader,
   featureCall,
   invoke,
+  LoadingState,
   ProgressLog,
   useFeatureCall,
   useJobs,
@@ -175,7 +176,12 @@ export function Papers() {
         </Card>
       )}
 
-      {!data && <p className="text-text-muted">{loading ? 'Loading…' : 'No papers yet.'}</p>}
+      {!data &&
+        (loading ? (
+          <LoadingState label="Loading papers" timer={false} />
+        ) : (
+          <p className="text-text-muted">No papers yet.</p>
+        ))}
       {data && data.papers.length === 0 && (
         <p className="text-text-muted">No papers yet. Plan a search first.</p>
       )}

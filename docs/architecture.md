@@ -4,10 +4,10 @@ This is a text copy of the project's requirements document, [`LibreResearcher.pd
 
 Two kinds of notes are added:
 
-- **Built by** lines say which package owns each section. See [team/ownership.md](team/ownership.md).
+- **Code** lines say which package holds each section.
 - **As built** notes say where the code today differs from the PDF, or how far it has got. The PDF text is left as it was.
 
-**How far has the project got?** Only the walking skeleton exists. The window opens, the background worker runs, each feature package has a demo job (enqueue, progress, approval, audit entry), and CI and release workflows are in place. The agents, checks, tools and everything else in the PDF are still to be built. The plan for each person is in [plan/](plan/roadmap.md).
+**How far has the project got?** Only the walking skeleton exists. The window opens, the background worker runs, each feature package has a demo job (enqueue, progress, approval, audit entry), and CI and release workflows are in place. The agents, checks, tools and everything else in the PDF are still to be built. The milestones are in [plan/roadmap.md](plan/roadmap.md).
 
 ---
 
@@ -82,7 +82,7 @@ The big dashed box is the researcher's computer, and everything inside it runs l
 
 ## 1. Desktop app (Electron)
 
-*Built by: P1 for the shell and screens (`apps/desktop`, `packages/ui`). P3 for the manuscript editor (`packages/feature-writing`). P2 for the PDF viewer (`packages/feature-literature`).*
+*Code: the shell and screens in `apps/desktop` and `packages/ui`, the manuscript editor in `packages/feature-writing`, the PDF viewer in `packages/feature-literature`.*
 
 This is the only thing the researcher installs and the only part they interact with.
 
@@ -111,7 +111,7 @@ This is the only thing the researcher installs and the only part they interact w
 
 ## 2. Export
 
-*Built by: P3 (`packages/feature-writing`).*
+*Code: `packages/feature-writing`.*
 
 Export turns the finished, checked manuscript into the files a venue accepts. It runs only after the submission checks pass and the researcher signs off.
 
@@ -132,7 +132,7 @@ Export turns the finished, checked manuscript into the files a venue accepts. It
 
 ## 3. Model providers (your API keys)
 
-*Built by: P1 (`packages/core` model registry, `apps/desktop` settings screen).*
+*Code: the model registry in `packages/core`, the settings screen in `apps/desktop`.*
 
 This is the only place prompts leave the computer. The researcher brings their own keys.
 
@@ -154,7 +154,7 @@ The settings screen says plainly that prompts, including unpublished ideas, go t
 
 ## 4. Background worker
 
-*Built by: P1 (`packages/core`, `apps/desktop/src/worker`).*
+*Code: `packages/core`, `apps/desktop/src/worker`.*
 
 The background worker runs every long job outside the visible window, so the app never freezes. It's an Electron background process, not a server.
 
@@ -177,7 +177,7 @@ Before every model call, the worker also assembles the agent's context from the 
 
 ## 5. Experiments (set up on first run)
 
-*Built by: P1 (`packages/feature-experiments`).*
+*Code: `packages/feature-experiments`.*
 
 This is where the experiment agent's code actually runs. Nothing is installed until the researcher first presses Run experiment.
 
@@ -198,7 +198,7 @@ Two limits: Docker can't use the GPU on macOS, and large experiments may need a 
 
 ## 6. Agents
 
-*Built by: P2 for agents 1, 2 and 3. P3 for agents 4, 5, 7 and 8. P1 for agent 6.*
+*Code: agents 1, 2 and 3 in `packages/feature-literature`; agents 4 and 5 in `packages/feature-ideas`; agents 7 and 8 in `packages/feature-writing`; agent 6 in `packages/feature-experiments`.*
 
 The agents do the work that needs judgment. Each one is a prompt plus a Zod output shape, not a separate program. They never talk to each other directly: each reads its inputs from the database and writes structured results back.
 
@@ -227,7 +227,7 @@ Contracts has an input and output schema for each one (`agents.ts`), and an agen
 
 ## 7. Checks
 
-*Built by: P3 (`packages/feature-writing`), except where the section says otherwise.*
+*Code: `packages/feature-writing`, except where the section says otherwise.*
 
 The checks are the quality gate between the agents and the manuscript. Anything that fails is highlighted in the editor for the researcher to fix or delete.
 
@@ -254,7 +254,7 @@ Run before export:
 
 ## 8. Built-in tools (plain functions)
 
-*Built by: P2 for paper search, citation chase and library search. P3 for verify.*
+*Code: paper search, citation chase and library search in `packages/feature-literature`; verify in `packages/feature-writing`.*
 
 These are the agents' only way to reach data. They're ordinary TypeScript functions the agents call through the Vercel AI SDK, with no MCP and no separate server. All the safety rules live inside them.
 
@@ -267,7 +267,7 @@ These are the agents' only way to reach data. They're ordinary TypeScript functi
 
 ## 9. Scholarly sources
 
-*Built by: P2 (`packages/feature-literature`).*
+*Code: `packages/feature-literature`.*
 
 These are the eight free scholarly APIs, searched in parallel.
 
@@ -294,7 +294,7 @@ How fetching works, in five stages:
 
 ## 10. On-device processing
 
-*Built by: P2 (`packages/feature-literature`). P1 supplies the Python bootstrap that Docling needs.*
+*Code: `packages/feature-literature`. The Python bootstrap that Docling needs is in `packages/core`.*
 
 This turns downloaded papers into citable passages on the laptop. No paper text is sent to an AI provider for this step.
 
@@ -317,7 +317,7 @@ This turns downloaded papers into citable passages on the laptop. No paper text 
 
 ## 11. Local storage (the shared memory)
 
-*Built by: P1 (`packages/core`). Each package owns its own tables.*
+*Code: `packages/core`. Each package keeps its own tables.*
 
 This holds the whole project, and it's also the agents' shared memory. Models remember nothing between calls, so agents share what they know only through this database.
 
@@ -337,7 +337,7 @@ This holds the whole project, and it's also the agents' shared memory. Models re
 
 ## 12. GitHub (open source)
 
-*Built by: P1 (`.github/`, `apps/desktop/electron-builder.yml`).*
+*Code: `.github/`, `apps/desktop/electron-builder.yml`.*
 
 GitHub hosts the open-source project and delivers the app, and it's free for public repositories.
 

@@ -1,8 +1,8 @@
 # Contracts
 
-`packages/contracts` is the one package all three of us own. It holds every shared data shape, the interfaces between areas, and fake data for testing. Import it as `@libre/contracts`. Fakes come from `@libre/contracts/testing`.
+`packages/contracts` is the package every area builds on. It holds every shared data shape, the interfaces between areas, and fake data for testing. Import it as `@libre/contracts`. Fakes come from `@libre/contracts/testing`.
 
-**Changing it:** additive only, and a PR that needs both other owners' approval. See [workflow.md](workflow.md#changing-a-contract).
+**Changing it:** prefer adding to renaming or removing. See [workflow.md](workflow.md#changing-a-contract).
 
 Source files are in [`packages/contracts/src/`](../../packages/contracts/src/index.ts). When this page and the code disagree, the code is right. Please fix this page.
 
@@ -12,22 +12,22 @@ A **port** is how one area reads another area's data without importing its code.
 
 | Port | Methods | Provided by | Used by | Status today |
 |---|---|---|---|---|
-| `PassagesPort` | `getPassage(id)`, `searchPassages({ text, limit?, paperIds? })`, optional `listPassages({ paperIds?, limit? })` | P2 (literature) | P3 (claim checks, drafting, ideas) | real |
-| `PapersPort` | `getPaper(id)`, `listPapers({ included? })`, optional `getBrief()` and `listSearchLog()` | P2 | P3 (references, DOI check, statements) | real |
-| `EvidencePort` | `getConfirmedTable()` | P2 | P3 (gap finder, drafting) | real |
-| `SearchPort` | `searchPapers({ text, yearFrom?, yearTo?, limit? })` | P2 | P3 (novelty checker in the idea debate) | real |
-| `EmbedPort` | `embed(texts)` | P2 | P3 (similarity check) | real |
-| `IdeasPort` | `getChosenGap()`, `listGaps()` | P3 (ideas) | P3 (writing), P1 (experiments) | real |
-| `RunsPort` | `getRun(id)`, `listRuns()` | P1 (experiments) | P3 (numbers check, drafting) | real |
+| `PassagesPort` | `getPassage(id)`, `searchPassages({ text, limit?, paperIds? })`, optional `listPassages({ paperIds?, limit? })` | literature | writing (claim checks, drafting), ideas | real |
+| `PapersPort` | `getPaper(id)`, `listPapers({ included? })`, optional `getBrief()` and `listSearchLog()` | literature | writing (references, DOI check, statements) | real |
+| `EvidencePort` | `getConfirmedTable()` | literature | ideas (gap finder), writing (drafting) | real |
+| `SearchPort` | `searchPapers({ text, yearFrom?, yearTo?, limit? })` | literature | ideas (novelty checker in the idea debate) | real |
+| `EmbedPort` | `embed(texts)` | literature | writing (similarity check) | real |
+| `IdeasPort` | `getChosenGap()`, `listGaps()` | ideas | writing, experiments | real |
+| `RunsPort` | `getRun(id)`, `listRuns()` | experiments | writing (numbers check, drafting) | real |
 
 Details that matter:
 
 - `searchPassages` gives `[]` for blank text, and keeps `limit` to 8–15 (12 if left out). To read every passage of some papers, use `listPassages` (optional, so check it exists: `ports.passages.listPassages?.(...)`).
 
-- Passages flagged `hiddenTextFlag` are **never** returned by a `PassagesPort`. `getPassage` gives `null` for them. This is how flagged text stays hidden from agents. If a screen needs to show hidden text to the researcher, P2 adds a separate accessor.
+- Passages flagged `hiddenTextFlag` are **never** returned by a `PassagesPort`. `getPassage` gives `null` for them. This is how flagged text stays hidden from agents. If a screen needs to show hidden text to the researcher, the literature area adds a separate accessor.
 - A module provides ports by returning them from `providePorts(ctx)` in its `FeatureModule`. `ctx` has `db`, `models`, `projectDir`, `dataDir`, `settings` and `secret(id)`. Two modules providing the same port is an error when the project opens.
 - A port that **nobody** provides rejects every call with `PortUnavailableError`.
-- With `LR_FAKE_PORTS=1`, **every** port is a fake. The modules' own ports are not even built. See [workflow.md](workflow.md#working-without-api-keys-or-a-teammates-code).
+- With `LR_FAKE_PORTS=1`, **every** port is a fake. The modules' own ports are not even built. See [workflow.md](workflow.md#working-without-api-keys).
 - In tests, use `createFakePorts()` from `@libre/contracts/testing`. Pass overrides for single ports: `createFakePorts({ runs: myRuns })`.
 
 ## Fake data (`@libre/contracts/testing`)
@@ -97,18 +97,18 @@ What worker code can use:
 
 ## Jobs that one area starts in another
 
-Their names and inputs are in [`jobs.ts`](../../packages/contracts/src/jobs.ts). The owner uses exactly this `type` for the handler, and the schema from `sharedJobs[...]` itself, not a copy: `input: sharedJobs['literature.plan'].input`. The job runner refuses to start otherwise, and a desktop test fails in CI first.
+Their names and inputs are in [`jobs.ts`](../../packages/contracts/src/jobs.ts). The area that runs the job uses exactly this `type` for the handler, and the schema from `sharedJobs[...]` itself, not a copy: `input: sharedJobs['literature.plan'].input`. The job runner refuses to start otherwise, and a desktop test fails in CI first.
 
-| Type | Owner | Input | Started by |
+| Type | Runs in | Input | Started by |
 |---|---|---|---|
-| `literature.plan` | P2 | `PlannerInput` | onboarding (P1) |
-| `literature.research` | P2 | `ResearchInput` | mock reviewers (P3) |
-| `experiments.experiment` | P1 | `{ gapId, request? }` | mock reviewers (P3) |
-| `writing.draft` | P3 | `{ gapId, request? }` | other areas, once there is a chosen gap |
-| `literature.importPapers` | P2 | `{ papers, origin }` (paper records without id and sources, 1–1000) | Zotero import (P3) |
-| `ideas.findGaps` | P3 | `{ request? }` | the Ideas screen, other areas |
+| `literature.plan` | literature | `PlannerInput` | onboarding (desktop) |
+| `literature.research` | literature | `ResearchInput` | mock reviewers (writing) |
+| `experiments.experiment` | experiments | `{ gapId, request? }` | mock reviewers (writing) |
+| `writing.draft` | writing | `{ gapId, request? }` | other areas, once there is a chosen gap |
+| `literature.importPapers` | literature | `{ papers, origin }` (paper records without id and sources, 1–1000) | Zotero import (writing) |
+| `ideas.findGaps` | ideas | `{ request? }` | the Ideas screen, other areas |
 
-`sharedJob('writing.draft', { gapId })` makes the request. A wrong name or input does not compile. Until the owner has built the handler, the new job is stored and then fails with "not available yet". The one who asked is not affected.
+`sharedJob('writing.draft', { gapId })` makes the request. A wrong name or input does not compile. Until the area has built the handler, the new job is stored and then fails with "not available yet". The one who asked is not affected.
 
 ## Messages between the window and the app (IPC)
 

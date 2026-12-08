@@ -1,7 +1,9 @@
-import { ArrowUp, Check, ChevronRight, Loader2, Sparkles, X } from 'lucide-react'
+import { ArrowUp, Check, ChevronRight, Sparkles, X } from 'lucide-react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { Button } from './Button'
 import { cn } from './cn'
+import { PixelLoader } from './LoadingState'
+import { StreamingText } from './StreamingText'
 
 // Chat building blocks for agent work. The shapes, motion and spacing follow Beautiful UI
 // (github.com/TurboKach/ai-native-react-components, MIT; see THIRD_PARTY_NOTICES.md), rewritten
@@ -11,7 +13,7 @@ import { cn } from './cn'
 export function Shimmer({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <span
-      className={cn('animate-lr-shimmer bg-clip-text text-transparent', className)}
+      className={cn('inline-block animate-lr-shimmer bg-clip-text text-transparent', className)}
       style={{
         backgroundImage:
           'linear-gradient(90deg, var(--muted-foreground) 35%, var(--foreground) 50%, var(--muted-foreground) 65%)',
@@ -47,23 +49,34 @@ export function UserMessage({ children, time }: { children: ReactNode; time?: st
 export interface MessageSource {
   /** The number shown in the text, such as 1 for "[1]". */
   n: number
+  /** The id the answer may name in its text, such as a passage id. It shows as chip `n`. */
+  id?: string
   title: string
   detail?: string
   quote?: string
   onOpen?: () => void
 }
 
-/** An answer: text, then the sources it rests on, as small cards. */
+/**
+ * An answer: text, then the sources it rests on, as small cards. When the text is a string, ids
+ * and "[n]" in it become numbered source chips, and `stream` makes it stream in word by word.
+ */
 export function AssistantMessage({
   children,
   sources = [],
   label = 'Assistant',
   actions,
+  stream = false,
+  copy = false,
 }: {
   children: ReactNode
   sources?: MessageSource[]
   label?: string
   actions?: ReactNode
+  /** Stream the text in. Use it for an answer that just arrived, not for history. */
+  stream?: boolean
+  /** Offer a Copy action under the text. */
+  copy?: boolean
 }) {
   return (
     <li className="flex animate-lr-fade-up flex-col gap-2 pr-10">
@@ -71,7 +84,18 @@ export function AssistantMessage({
         <Sparkles aria-hidden className="size-3.5 text-primary" />
         {label}
       </div>
-      <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">{children}</div>
+      {typeof children === 'string' ? (
+        <StreamingText
+          text={children}
+          animate={stream}
+          copy={copy}
+          citations={sources.map((s) => ({ n: s.n, id: s.id, title: s.title, onOpen: s.onOpen }))}
+        />
+      ) : (
+        <div className="whitespace-pre-wrap text-sm leading-relaxed text-foreground">
+          {children}
+        </div>
+      )}
       {sources.length > 0 && (
         <ul aria-label="Sources" className="grid gap-1.5 sm:grid-cols-2">
           {sources.map((s) => (
@@ -108,10 +132,11 @@ function TaskIcon({ state }: { state: TaskState }) {
   if (state === 'running' || state === 'queued') {
     return (
       <span className="relative inline-flex size-5 shrink-0 items-center justify-center">
-        <Loader2
-          aria-label={state === 'queued' ? 'Waiting to start' : 'Working'}
-          className={cn('size-4 text-muted-foreground', state === 'running' && 'animate-spin')}
-        />
+        {state === 'running' ? (
+          <PixelLoader label="Working" />
+        ) : (
+          <PixelLoader label="Waiting to start" variant="orbit" className="opacity-60" />
+        )}
       </span>
     )
   }
@@ -235,7 +260,9 @@ export function AgentTask({
             {pill.text}
           </span>
         )}
-        <span className="shrink-0 text-2xs tabular-nums text-muted-foreground">{time}</span>
+        <span className="shrink-0 font-mono text-2xs tabular-nums text-muted-foreground">
+          {time}
+        </span>
         {(steps.length > 0 || error) && (
           <ChevronRight
             aria-hidden
@@ -255,15 +282,37 @@ export function AgentTask({
         </div>
       )}
       {error && state === 'failed' && <p className="ml-[30px] text-xs text-destructive">{error}</p>}
-      {open && steps.length > 0 && (
-        <ol className="relative ml-2.5 flex flex-col gap-1 border-l border-border py-1 pl-4">
-          {steps.map((s, i) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: steps only grow at the end
-            <li key={i} className="animate-lr-fade-up text-xs text-muted-foreground">
-              {s}
-            </li>
-          ))}
-        </ol>
+      {steps.length > 0 && (
+        // Grid rows animate the height from 0 to the list's own, like the thinking trace.
+        <div
+          aria-hidden={!open}
+          className="grid transition-[grid-template-rows,opacity] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)]"
+          style={{ gridTemplateRows: open ? '1fr' : '0fr', opacity: open ? 1 : 0 }}
+        >
+          <div className="overflow-hidden">
+            <ol className="relative m-0 ml-2.5 flex list-none flex-col gap-0.5 border-l border-border p-0 py-1 pl-4">
+              {steps.map((s, i) => {
+                const current = live && i === steps.length - 1
+                return (
+                  <li
+                    // biome-ignore lint/suspicious/noArrayIndexKey: steps only grow at the end
+                    key={i}
+                    className="flex min-h-5 items-center gap-2 text-xs text-muted-foreground"
+                  >
+                    {current ? (
+                      <PixelLoader variant="dots" className="scale-75" />
+                    ) : (
+                      <Check aria-hidden className="size-3 shrink-0" strokeWidth={2.5} />
+                    )}
+                    <span className={cn('min-w-0 break-words', current && 'text-foreground')}>
+                      {s}
+                    </span>
+                  </li>
+                )
+              })}
+            </ol>
+          </div>
+        </div>
       )}
       {actions && <div className="ml-[30px] flex flex-wrap gap-1.5">{actions}</div>}
     </li>

@@ -1,8 +1,6 @@
 # @libre/feature-experiments
 
-**Owner:** P1. **Scope and tasks:** [`docs/plan/p1-platform.md`](../../docs/plan/p1-platform.md)
-
-The experiment sandbox. Provides the runs port. It is a fake for now, marked `TODO(P1)`.
+The experiment sandbox. Provides the runs port.
 
 ## Layout (copy this pattern)
 

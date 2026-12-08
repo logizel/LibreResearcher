@@ -8,7 +8,7 @@ import type {
   SectionId,
   SectionVersion,
 } from '@libre/contracts'
-import { Button, featureCall, invoke, useFeatureCall, useJobs } from '@libre/ui'
+import { Button, featureCall, invoke, LoadingState, useFeatureCall, useJobs } from '@libre/ui'
 import type { JSONContent } from '@tiptap/react'
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { extractClaimsFromDoc } from '../editor/extensions'
@@ -273,7 +273,7 @@ function SectionDetailPane({
   if (!detail) {
     return (
       <div className="wr-panel">
-        <p className="wr-muted">Loading section…</p>
+        <LoadingState label="Loading section" timer={false} />
       </div>
     )
   }
@@ -649,7 +649,7 @@ export function WritingWorkspace() {
           </form>
 
           {sectionsQuery.loading && sections.length === 0 ? (
-            <p className="wr-muted">Loading sections…</p>
+            <LoadingState label="Loading sections" timer={false} />
           ) : sections.length === 0 ? (
             <p className="wr-muted">No sections yet. Add one or load the sample section.</p>
           ) : (
