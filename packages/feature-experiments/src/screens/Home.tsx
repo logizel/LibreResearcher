@@ -6,10 +6,12 @@ import {
   fieldClass,
   invoke,
   LoadingState,
+  useApprovals,
   useFeatureCall,
   useJobs,
 } from '@libre/ui'
 import { useState } from 'react'
+import { SetupReview } from '../approvals/SetupReview'
 import {
   DOCKER_DESKTOP_URL,
   DOCKER_LICENSE_URL,
@@ -387,6 +389,37 @@ function SetupCard({ setup, dockerReady }: { setup: SetupSummary; dockerReady: b
   )
 }
 
+/** Setups the experiment agent proposed, waiting for the researcher's approval. */
+function PendingSetups() {
+  const approvals = useApprovals()
+  const { error, run } = useAction()
+  const pending = approvals.filter((a) => a.kind === 'experiment_setup' && a.status === 'pending')
+  if (pending.length === 0) return null
+  return (
+    <section aria-label="Setups waiting for you" className="space-y-3">
+      <h2 className="text-base font-semibold">Waiting for your approval</h2>
+      {pending.map((approval) => (
+        <article
+          key={approval.id}
+          className="rounded-xl border border-warning/40 bg-warning/5 p-3.5"
+        >
+          <SetupReview
+            approval={approval}
+            onRespond={(answer) =>
+              run(() => invoke('approvals:respond', { ...answer, id: approval.id }))
+            }
+          />
+        </article>
+      ))}
+      {error && (
+        <p role="alert" className="text-danger text-sm">
+          {error}
+        </p>
+      )}
+    </section>
+  )
+}
+
 /** The experiments area: Docker, starting an experiment, and the log of every run. */
 export function Home() {
   const [check, setCheck] = useState(0)
@@ -432,6 +465,7 @@ export function Home() {
           shows what each is doing.
         </p>
       )}
+      <PendingSetups />
       <StartCard dockerReady={dockerReady} />
       <section className="space-y-3" aria-label="Experiment log">
         <h2 className="text-base font-semibold">Experiment log</h2>

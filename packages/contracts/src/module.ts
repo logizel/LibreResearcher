@@ -3,7 +3,8 @@ import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import type { ComponentType } from 'react'
 import { z } from 'zod'
 import type { JobId } from './ids'
-import type { AgentId, ApprovalKind, AuditEntry, ModelRef } from './platform'
+import type { ApprovalResponse } from './ipc'
+import type { AgentId, Approval, ApprovalKind, AuditEntry, ModelRef } from './platform'
 import type { Ports } from './ports'
 import type { AppSettings, SecretId } from './sources'
 
@@ -139,6 +140,21 @@ export interface FeatureModule {
   providePorts?: (ctx: PortsContext) => Partial<Ports>
 }
 
+type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
+
+/** The researcher's answer to an approval: an `ApprovalResponse` without its `id`. */
+export type ApprovalAnswer = DistributiveOmit<ApprovalResponse, 'id'>
+
+/** What an approval view gets. See `FeatureUI.approvals`. */
+export interface ApprovalViewProps {
+  /** A pending approval of one of the module's own jobs. */
+  approval: Approval
+  /** Sends the answer. The app adds the id and ignores a second click. */
+  onRespond: (answer: ApprovalAnswer) => void
+  /** Opens a screen in a tab, such as `/ideas`. */
+  open?: (path: string) => void
+}
+
 /** Renderer side of a feature package. */
 export interface FeatureUI {
   id: ModuleId
@@ -146,4 +162,10 @@ export interface FeatureUI {
   routes: { path: string; Component: ComponentType }[]
   /** Shown as a "Run demo" button on the Jobs screen. Leave it out when there is no demo job. */
   demo?: { label: string; type: string; input: unknown }
+  /**
+   * How the module's own approvals look in the Assistant and the Inbox, by kind. A view shows
+   * what the agent proposes and answers it in place, such as a list of gaps to pick from. It is
+   * used only for approvals of this module's jobs. Without one, the app shows the payload as JSON.
+   */
+  approvals?: Partial<Record<ApprovalKind, ComponentType<ApprovalViewProps>>>
 }

@@ -51,7 +51,7 @@ Each schema is a Zod object with a matching TypeScript type of the same name wit
 | [`agents.ts`](../../packages/contracts/src/agents.ts) | An input and output schema for each agent: `PlannerInput`/`PlannerOutput`, `ResearchInput`/`ResearchOutput`, `ScreeningInput`/`ScreeningOutput`, `GapFinderInput`/`GapFinderOutput`, `IdeaDebateInput`/`IdeaDebateOutput`, `ExperimentInput`/`ExperimentOutput`, `DraftingInput`/`DraftingOutput`, `MockReviewerInput`/`MockReviewerOutput`, `ClaimCheckerInput`/`ClaimCheckerOutput` |
 | [`jobs.ts`](../../packages/contracts/src/jobs.ts) | `sharedJobs` and `sharedJob()`: jobs that one area starts in another. See below |
 | [`sources.ts`](../../packages/contracts/src/sources.ts) | `SecretId` (source keys) and `AppSettings` (other settings), with their labels (`SECRET_LABELS`, `APP_SETTING_LABELS`) and help texts with a link (`SECRET_HELP`, `APP_SETTING_HELP`) on the Settings screen |
-| [`progress.ts`](../../packages/contracts/src/progress.ts) | `ProgressData`: what a job may put in `ctx.progress(message, data)` (`source`, `paper`, `experiment`, `done`, `total`), so the Jobs screen shows it |
+| [`progress.ts`](../../packages/contracts/src/progress.ts) | `ProgressData`: what a job may put in `ctx.progress(message, data)` (`source`, `paper`, `experiment`, `done`, `total`, and `draft` for an answer that streams in), so the Jobs screen shows it |
 | [`channels.ts`](../../packages/contracts/src/channels.ts) | Plain lists of all channels, for the preload. Also `@libre/contracts/channels` |
 | [`api.ts`](../../packages/contracts/src/api.ts) | `LibreApi`, the type of `window.libre` |
 | [`ipc.ts`](../../packages/contracts/src/ipc.ts) | Messages between the window and the app: see below |
@@ -70,7 +70,7 @@ Job statuses: `queued`, `running`, `waiting_approval`, `succeeded`, `failed`, `c
 | Type | Side | What it is |
 |---|---|---|
 | `FeatureModule` | worker | `id`, `tablePrefix`, `jobs`, optional `queries`, `tools(ctx)` and `providePorts(ctx)`. Exported from `src/worker.ts` |
-| `FeatureUI` | window | `id`, `nav` entries, `routes`, optional `demo` (a "Run demo" button on the Jobs screen). Exported from `src/renderer.tsx` |
+| `FeatureUI` | window | `id`, `nav` entries, `routes`, optional `demo` (a "Run demo" button on the Jobs screen), optional `approvals` (a view per approval kind, which the Assistant and the Inbox show for the module's own jobs; it gets `approval`, `onRespond` and `open`). Exported from `src/renderer.tsx` |
 | `JobHandler<I>` | worker | `type`, an input schema, optional `limits`, and `run(ctx, input)`. Rules: [writing-jobs.md](writing-jobs.md) |
 | `QueryHandler<I>` | worker | An input schema, optional `maxMs`, and `run(ctx, input)`. Rules: [queries-and-screens.md](queries-and-screens.md) |
 | `ModelRegistry` | worker | `forAgent(agentId)` returns `{ ref, model }[]` |

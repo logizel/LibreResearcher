@@ -12,6 +12,7 @@ import { Button, featureCall, invoke, LoadingState, useFeatureCall, useJobs } fr
 import type { JSONContent } from '@tiptap/react'
 import { type FormEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { extractClaimsFromDoc } from '../editor/extensions'
+import { SelectionHelp } from '../editor/SelectionHelp'
 import { WritingEditor } from '../editor/WritingEditor'
 import {
   type ClaimJobState,
@@ -349,24 +350,26 @@ function SectionDetailPane({
           </p>
         )}
 
-        <WritingEditor
-          docKey={activeDocKey}
-          initialDoc={activeDoc}
-          editable={!isPreviewingHistory}
-          claims={detail.claims}
-          passages={passages}
-          runs={runs}
-          selectedClaimId={selectedClaimId}
-          verifyingClaimIds={verifyingClaimIds}
-          jobStatusByClaimId={jobStatusByClaimId}
-          onSelectClaim={setSelectedClaimId}
-          onVerifyClaim={(claimId) => void handleVerifyClaim(claimId)}
-          onDocChange={(nextDoc) => {
-            setDraftDoc(nextDoc)
-            setIsDirty(true)
-            setSaveNotice(null)
-          }}
-        />
+        <SelectionHelp>
+          <WritingEditor
+            docKey={activeDocKey}
+            initialDoc={activeDoc}
+            editable={!isPreviewingHistory}
+            claims={detail.claims}
+            passages={passages}
+            runs={runs}
+            selectedClaimId={selectedClaimId}
+            verifyingClaimIds={verifyingClaimIds}
+            jobStatusByClaimId={jobStatusByClaimId}
+            onSelectClaim={setSelectedClaimId}
+            onVerifyClaim={(claimId) => void handleVerifyClaim(claimId)}
+            onDocChange={(nextDoc) => {
+              setDraftDoc(nextDoc)
+              setIsDirty(true)
+              setSaveNotice(null)
+            }}
+          />
+        </SelectionHelp>
       </section>
 
       <VerificationInspector

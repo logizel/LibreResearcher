@@ -1,7 +1,8 @@
-import type { Approval } from '@libre/contracts'
+import type { Approval, Job } from '@libre/contracts'
 import { type ApprovalAnswer, ApprovalCard, Button } from '@libre/ui'
 import { ChevronRight, Hand } from 'lucide-react'
 import { useState } from 'react'
+import { approvalView } from '../approvalViews'
 import { APPROVAL_TITLES } from './logic'
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
@@ -112,15 +113,20 @@ const PLACE: Partial<Record<Approval['kind'], { path: string; label: string; tex
 /** A question from an agent, answered in place. */
 export function ApprovalBlock({
   approval,
+  jobs,
   onRespond,
   open,
 }: {
   approval: Approval
+  /** To find the area whose job asks, and so its view of the approval. */
+  jobs: Job[]
   onRespond: (answer: ApprovalAnswer) => void
   open: (path: string) => void
 }) {
   const [details, setDetails] = useState(false)
-  const place = PLACE[approval.kind]
+  const View = approvalView(approval, jobs)
+  // An area's own view answers in place, so the link to its screen is not needed.
+  const place = View ? undefined : PLACE[approval.kind]
   const simple = approval.kind === 'plan' || approval.kind === 'screened_papers'
 
   return (
@@ -135,6 +141,7 @@ export function ApprovalBlock({
       {approval.kind === 'plan' && <PlanSummary payload={approval.payload} />}
       {approval.kind === 'screened_papers' && <ScreeningSummary payload={approval.payload} />}
       {place?.text && <p className="m-0 text-sm">{place.text}</p>}
+      {View && <View approval={approval} onRespond={onRespond} open={open} />}
       <div className="flex flex-wrap items-center gap-2">
         {simple && (
           <Button size="sm" variant="primary" onClick={() => onRespond({ decision: 'approved' })}>

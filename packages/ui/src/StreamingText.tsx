@@ -203,3 +203,38 @@ export function StreamingText({
     </div>
   )
 }
+
+/** The end of an answer that stops inside a citation, such as " [pas_0193" or "(pas_". */
+const PARTIAL_CITE =
+  /\s?(?:[[(]\s*(?:[a-z]{1,3}(?:_[0-9a-f-]*(?:\s*[,;]\s*[a-z0-9_-]*)*)?)?|\b[a-z]{3}_[0-9a-f-]*)$/i
+
+/**
+ * The text of an answer still being written, for reading: citations of ids are left out (they
+ * become chips once the answer is complete), and so is a citation cut off at the end.
+ */
+export function liveText(text: string): string {
+  return text.replace(CITE, (m) => (/[a-z]{3}_/i.test(m) ? '' : m)).replace(PARTIAL_CITE, '')
+}
+
+/**
+ * An answer while the model is still writing it, with a blinking caret at the end. Show the
+ * finished answer with `StreamingText` (no animation) once it arrives.
+ *
+ * ```tsx
+ * <LiveText text={draftSoFar} />
+ * ```
+ */
+export function LiveText({ text, className }: { text: string; className?: string }) {
+  return (
+    <div
+      className={cn('whitespace-pre-wrap text-sm leading-relaxed text-foreground', className)}
+      aria-busy
+    >
+      {liveText(text)}
+      <span
+        aria-hidden
+        className="ml-0.5 inline-block h-3.5 w-0.5 translate-y-0.5 animate-lr-caret rounded-full bg-foreground"
+      />
+    </div>
+  )
+}

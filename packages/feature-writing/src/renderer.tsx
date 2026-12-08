@@ -1,4 +1,5 @@
 import type { FeatureUI } from '@libre/contracts'
+import { ActOnPoints, SignOff } from './approvals/WritingApprovals'
 import { Home } from './screens/Home'
 import { Reviews } from './screens/Reviews'
 import { Submission } from './screens/Submission'
@@ -17,4 +18,5 @@ export const writingUI: FeatureUI = {
     { path: '/writing/reviews', Component: Reviews },
     { path: '/writing/submission', Component: Submission },
   ],
+  approvals: { generic: ActOnPoints, submission: SignOff },
 }

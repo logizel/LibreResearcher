@@ -1,4 +1,4 @@
-import type { Approval, ApprovalResponse } from '@libre/contracts'
+import type { Approval, ApprovalAnswer } from '@libre/contracts'
 import { Check, Pencil, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from './Button'
@@ -7,10 +7,8 @@ import { cn } from './cn'
 import { Textarea } from './Field'
 import { StatusDot } from './StatusDot'
 
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
-
 /** What the researcher answered: an `ApprovalResponse` without its `id`. The caller adds the id. */
-export type ApprovalAnswer = DistributiveOmit<ApprovalResponse, 'id'>
+export type { ApprovalAnswer }
 
 const pretty = (value: unknown) => JSON.stringify(value, null, 2) ?? 'null'
 

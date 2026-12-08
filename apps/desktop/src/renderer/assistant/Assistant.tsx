@@ -5,11 +5,13 @@ import {
   Button,
   ChatNote,
   ChatThread,
+  LiveText,
   LoadingState,
   type MessageSource,
   PixelLoader,
   PromptBar,
   type PromptMention,
+  ResearchFlow,
   readProgressData,
   SuggestionCard,
   ThinkingTrace,
@@ -21,6 +23,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { ConnectModelForm } from '../screens/ConnectModel'
 import { planNotStarted, type SetupStatus } from '../setup'
+import { RUN_COMMAND_EVENT } from '../shell/Palette'
 import { areaLabel } from '../shell/screens'
 import type { Workspace } from '../store'
 import { useAction } from '../useAction'
@@ -34,9 +37,12 @@ import {
   COMMANDS,
   jobLabel,
   type LocalNote,
+  liveAnswer,
   nextStep,
   type ProjectState,
   parseLine,
+  researchFlow,
+  streamedLive,
   taskState,
 } from './logic'
 import { StartProject } from './StartProject'
@@ -387,11 +393,8 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
     approvals: workspace.approvals,
   })
   const hidden = Math.max(0, thread.length - shown)
-  const chatJob = workspace.jobs.find(
-    (j) => j.type === 'literature.chat' && (j.status === 'queued' || j.status === 'running'),
-  )
-  const thinking = chatJob !== undefined
-  const chatSteps = chatJob ? (workspace.progress[chatJob.id] ?? []).map((e) => e.message) : []
+  const live = liveAnswer(workspace.jobs, workspace.progress, stored)
+  const thinking = live !== null && live.job.status !== 'succeeded'
   const step = setup?.model === false ? null : nextStep(state, workspace.jobs, pending)
 
   const mentions = useMemo<PromptMention[]>(
@@ -404,11 +407,12 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
     [papers.data],
   )
 
-  // Follow the conversation as it grows.
+  // Follow the conversation as it grows, also while an answer is being written.
+  const draftLength = live?.draft?.length ?? 0
   // biome-ignore lint/correctness/useExhaustiveDependencies: scroll when the thread grows
   useEffect(() => {
     end.current?.scrollIntoView?.({ block: 'end' })
-  }, [thread.length, thinking])
+  }, [thread.length, thinking, draftLength])
 
   const say = (text: string) => setNotes((n) => [...n, note('assistant', text)])
 
@@ -425,6 +429,21 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
       }
       await window.libre.invoke('jobs:enqueue', req)
     })
+
+  // A command picked in the Ctrl/Cmd+K search runs here, as if it was typed.
+  const latestRun = useRef(runCommand)
+  latestRun.current = runCommand
+  useEffect(() => {
+    const onRun = (e: Event) => {
+      const id = (e as CustomEvent<string>).detail
+      const command = COMMANDS.find((c) => c.id === id)
+      if (!command) return
+      setNotes((n) => [...n, note('researcher', `/${command.id}`)])
+      void latestRun.current(command, '')
+    }
+    window.addEventListener(RUN_COMMAND_EVENT, onRun)
+    return () => window.removeEventListener(RUN_COMMAND_EVENT, onRun)
+  }, [])
 
   const send = () => {
     const text = draft.trim()
@@ -592,6 +611,15 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
           {project?.venue ? ` · for ${project.venue}` : ''} · papers {project?.yearFrom}–
           {project?.yearTo}
         </p>
+        {setup?.model !== false && (
+          <ResearchFlow
+            className="mt-2"
+            steps={researchFlow(state, workspace.jobs).map((s) => ({
+              ...s,
+              onClick: () => open(s.open),
+            }))}
+          />
+        )}
       </header>
       <ErrorNote message={error ?? respondError} />
 
@@ -621,7 +649,10 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
                   key={item.message.id}
                   label="Library"
                   sources={sources(item.message)}
-                  stream={item.message.createdAt > openedAt}
+                  stream={
+                    item.message.createdAt > openedAt &&
+                    !streamedLive(item.message, workspace.progress)
+                  }
                   copy
                 >
                   {item.message.text}
@@ -642,6 +673,7 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
                 <ApprovalBlock
                   key={item.approval.id}
                   approval={item.approval}
+                  jobs={workspace.jobs}
                   onRespond={(answer) => respond(item.approval.id, answer)}
                   open={open}
                 />
@@ -655,17 +687,20 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
           }
           return null
         })}
-        {chatJob && (
+        {live && (
           <AssistantMessage label="Library">
-            {chatSteps.length > 0 ? (
-              <ThinkingTrace
-                working
-                label="Looking through the library"
-                steps={chatSteps}
-                icon={<PixelLoader />}
-              />
+            {live.steps.length > 0 ? (
+              <div className="flex flex-col gap-2 whitespace-normal">
+                <ThinkingTrace
+                  working={live.draft === null}
+                  label="Looking through the library"
+                  steps={live.steps}
+                  icon={<PixelLoader />}
+                />
+                {live.draft !== null && <LiveText text={live.draft} />}
+              </div>
             ) : (
-              <LoadingState label="Looking through the library" since={chatJob.createdAt} />
+              <LoadingState label="Looking through the library" since={live.job.createdAt} />
             )}
           </AssistantMessage>
         )}

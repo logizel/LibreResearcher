@@ -11,14 +11,18 @@ import type {
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { approvalView } from '../src/renderer/approvalViews'
 import { Assistant } from '../src/renderer/assistant/Assistant'
 import {
   buildThread,
   COMMANDS,
+  liveAnswer,
   nameFromTopic,
   nextStep,
   type ProjectState,
   parseLine,
+  researchFlow,
+  streamedLive,
 } from '../src/renderer/assistant/logic'
 import { emptyWorkspace, type Workspace } from '../src/renderer/store'
 
@@ -284,5 +288,101 @@ describe('Assistant screen', () => {
         input: {},
       }),
     )
+  })
+})
+
+describe('researchFlow', () => {
+  const states = (s: Partial<ProjectState>, jobs: Job[] = []) =>
+    Object.fromEntries(researchFlow({ ...base, ...s }, jobs).map((x) => [x.id, x.state]))
+
+  it('starts at the plan', () => {
+    const flow = states({})
+    expect(flow.plan).toBe('now')
+    expect(flow.search).toBe('next')
+    expect(flow.experiment).toBe('next')
+  })
+
+  it('shows a running job and moves on as steps finish', () => {
+    expect(states({}, [job({ type: 'literature.plan', status: 'running' })]).plan).toBe('running')
+    const flow = states({ papers: 12, screened: 12, included: 5 }, [job({})])
+    expect(flow.search).toBe('done')
+    expect(flow.screen).toBe('done')
+    expect(flow.process).toBe('now')
+  })
+
+  it('marks a skipped experiment once drafting went ahead', () => {
+    const flow = states(
+      { papers: 3, screened: 3, evidence: 2, chosenGapId: 'gap_1', sections: 4 },
+      [job({})],
+    )
+    expect(flow.gap).toBe('done')
+    expect(flow.experiment).toBe('skipped')
+    expect(flow.draft).toBe('done')
+    expect(flow.review).toBe('now')
+  })
+})
+
+const View = () => null
+const Other = () => null
+
+describe('approvalView', () => {
+  const modules = [
+    { id: 'ideas' as const, nav: [], routes: [], approvals: { chosen_gap: View, generic: View } },
+    { id: 'writing' as const, nav: [], routes: [], approvals: { generic: Other } },
+  ]
+
+  it('uses the view of the module that owns the job', () => {
+    const owner = job({ id: 'job_w' as JobId, module: 'writing', type: 'writing.review' })
+    const a = approval({ jobId: owner.id, kind: 'generic' })
+    expect(approvalView(a, [owner], modules)).toBe(Other)
+    const plan = approval({ jobId: owner.id, kind: 'plan' })
+    expect(approvalView(plan, [owner], modules)).toBeNull()
+  })
+
+  it('without the job, uses the only view for that kind', () => {
+    expect(approvalView(approval({ kind: 'chosen_gap' }), [], modules)).toBe(View)
+    expect(approvalView(approval({ kind: 'generic' }), [], modules)).toBeNull()
+  })
+})
+
+describe('liveAnswer', () => {
+  const chat = (over: Partial<Job>) =>
+    job({ type: 'literature.chat', status: 'running', input: { question: 'q' }, ...over })
+  const writing = (id: string, draft?: string) => ({
+    [id]: [
+      { jobId: id as JobId, message: 'Searching the library' },
+      { jobId: id as JobId, message: 'Writing the answer', ...(draft ? { data: { draft } } : {}) },
+    ],
+  })
+
+  it('shows the text the model has written so far', () => {
+    const j = chat({})
+    const live = liveAnswer([j], writing(j.id, 'Sparse attention'), [])
+    expect(live?.job.id).toBe(j.id)
+    expect(live?.steps).toEqual(['Searching the library', 'Writing the answer'])
+    expect(live?.draft).toBe('Sparse attention')
+  })
+
+  it('keeps a finished answer on the screen until the stored one arrives, then hides it', () => {
+    const j = chat({ status: 'succeeded' })
+    const progress = writing(j.id, 'Sparse attention cuts cost.')
+    expect(liveAnswer([j], progress, [])?.draft).toBe('Sparse attention cuts cost.')
+    const answer = {
+      id: `${j.id}:a`,
+      role: 'assistant' as const,
+      text: 'Sparse attention cuts cost.',
+      passageIds: [],
+      createdAt: 30,
+    }
+    expect(liveAnswer([j], progress, [answer])).toBeNull()
+    // It streamed onto the screen, so it does not stream in a second time.
+    expect(streamedLive(answer, progress)).toBe(true)
+    expect(streamedLive(answer, {})).toBe(false)
+  })
+
+  it('has nothing to show for a finished job that never streamed, or a failed one', () => {
+    expect(liveAnswer([chat({ status: 'succeeded' })], {}, [])).toBeNull()
+    const failed = chat({ status: 'failed' })
+    expect(liveAnswer([failed], writing(failed.id, 'half'), [])).toBeNull()
   })
 })

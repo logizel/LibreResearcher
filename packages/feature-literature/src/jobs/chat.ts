@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { type JobHandler, type Passage, type PassageId, PassageIdSchema } from '@libre/contracts'
 import { assembleContext } from '@libre/core'
-import { generateText, Output } from 'ai'
+import { Output, streamText } from 'ai'
 import { asc, desc } from 'drizzle-orm'
 import { z } from 'zod'
 import { lit_ChatMessages } from '../db/schema'
@@ -14,6 +14,9 @@ export const ChatAnswerSchema = z.object({
   answer: z.string(),
   passageIds: z.array(PassageIdSchema),
 })
+
+/** The screen gets the growing answer at most this often, so a fast model does not flood it. */
+export const DRAFT_EVERY_MS = 120
 
 /** The recent conversation, oldest first, so a follow-up question has its context. */
 function history(db: Parameters<JobHandler<ChatInput>['run']>[0]['db'], before: string) {
@@ -39,6 +42,49 @@ export function chatPrompt(context: string): string {
     '',
     'Answer with one JSON object: { "answer": "...", "passageIds": ["pas_..."] }',
   ].join('\n')
+}
+
+type ChatContext = Parameters<JobHandler<ChatInput>['run']>[0]
+
+/**
+ * Streams the model's answer and sends the text written so far to the screen as progress
+ * (`{ draft }`), so the researcher reads it while the model writes. Returns the whole answer,
+ * checked against `ChatAnswerSchema`.
+ */
+async function streamAnswer(
+  ctx: ChatContext,
+  model: Parameters<typeof streamText>[0]['model'],
+  prompt: string,
+): Promise<z.infer<typeof ChatAnswerSchema>> {
+  // streamText does not throw; it reports errors here. Keep the first one and throw it below,
+  // so the job fails with the provider's own message (already cleaned of keys by the registry).
+  let failed: unknown
+  const result = streamText({
+    model,
+    prompt,
+    output: Output.object({ schema: ChatAnswerSchema }),
+    abortSignal: ctx.signal,
+    onError: ({ error }) => {
+      failed ??= error
+    },
+  })
+  let sent = ''
+  let sentAt = 0
+  try {
+    for await (const partial of result.partialOutputStream) {
+      const draft = partial?.answer
+      if (typeof draft !== 'string' || draft === sent) continue
+      const now = Date.now()
+      if (now - sentAt < DRAFT_EVERY_MS) continue
+      ctx.progress('Writing the answer', { draft })
+      sent = draft
+      sentAt = now
+    }
+  } catch (e) {
+    failed ??= e
+  }
+  if (failed !== undefined) throw failed
+  return result.output
 }
 
 /**
@@ -85,12 +131,7 @@ export const chatJob: JobHandler<ChatInput> = {
       })
       const prompt = chatPrompt(context)
       ctx.progress('Writing the answer')
-      const { output } = await generateText({
-        model: model.model,
-        prompt,
-        output: Output.object({ schema: ChatAnswerSchema }),
-        abortSignal: ctx.signal,
-      })
+      const output = await streamAnswer(ctx, model.model, prompt)
       ctx.step()
       answer = output.answer
       cited = [...new Set(output.passageIds.filter((id) => shown.has(id)))]

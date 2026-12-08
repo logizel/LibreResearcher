@@ -1,5 +1,6 @@
 import type { Approval, Job, ModuleId } from '@libre/contracts'
-import type { PromptCommand, TaskState } from '@libre/ui'
+import type { ProgressEvent, PromptCommand, TaskState } from '@libre/ui'
+import { draftOf } from '../store'
 
 // The research assistant's rules, kept apart from the screen so they can be tested: what a typed
 // line means, what the thread shows, and what the researcher should do next.
@@ -297,6 +298,39 @@ export interface ChatMessage {
   createdAt: number
 }
 
+/** The job id of a stored library answer (its id is `<job id>:a`). */
+const answerJob = (m: ChatMessage) => m.id.replace(/:a$/, '')
+
+/** True when this answer streamed onto the screen while it was written, so it needs no reveal. */
+export function streamedLive(m: ChatMessage, progress: Record<string, ProgressEvent[]>): boolean {
+  return (progress[answerJob(m)] ?? []).some((e) => draftOf(e) !== null)
+}
+
+/**
+ * The library answer being written now: its job, its steps so far and the text the model has
+ * written (null before the first words). A finished job whose answer is not loaded yet still
+ * counts, so its text stays on the screen until the stored answer replaces it.
+ */
+export function liveAnswer(
+  jobs: Job[],
+  progress: Record<string, ProgressEvent[]>,
+  stored: ChatMessage[],
+): { job: Job; steps: string[]; draft: string | null } | null {
+  const chats = jobs.filter((j) => j.type === 'literature.chat')
+  const answered = new Set(stored.filter((m) => m.role === 'assistant').map(answerJob))
+  const draft = (j: Job) => draftOf(progress[j.id]?.at(-1))
+  const job = chats.find(
+    (j) =>
+      !answered.has(j.id) &&
+      (j.status === 'queued' ||
+        j.status === 'running' ||
+        (j.status === 'succeeded' && draft(j) !== null)),
+  )
+  if (!job) return null
+  const events = progress[job.id] ?? []
+  return { job, steps: events.map((e) => e.message), draft: draft(job) }
+}
+
 export type ThreadItem =
   | { kind: 'message'; at: number; message: ChatMessage }
   | { kind: 'note'; at: number; note: LocalNote }
@@ -472,4 +506,128 @@ export function nextStep(s: ProjectState, jobs: Job[], pending: Approval[]): Nex
     }
   }
   return null
+}
+
+export interface FlowStepInfo {
+  id: string
+  label: string
+  state: 'done' | 'running' | 'now' | 'next' | 'skipped'
+  detail?: string
+  optional?: boolean
+  /** The screen to open on a click. */
+  open: string
+}
+
+/**
+ * The thirteen steps of the PDF's flow, folded into eleven the researcher acts on, each done,
+ * running, the one to do now, later, or skipped (an experiment, when drafting went ahead without).
+ */
+export function researchFlow(s: ProjectState, jobs: Job[]): FlowStepInfo[] {
+  const ran = (type: string) => jobs.some((j) => j.type === type && j.status === 'succeeded')
+  const live = (...types: string[]) =>
+    jobs.some((j) => types.includes(j.type) && LIVE.includes(j.status))
+  const n = (v: number | null) => v ?? 0
+  const plural = (v: number, one: string) => `${v} ${one}${v === 1 ? '' : 's'}`
+  const raw: (Omit<FlowStepInfo, 'state'> & { done: boolean; running: boolean })[] = [
+    {
+      id: 'plan',
+      label: 'Plan',
+      open: '/literature',
+      done: ran('literature.plan') || n(s.papers) > 0,
+      running: live('literature.plan'),
+    },
+    {
+      id: 'search',
+      label: 'Search',
+      open: '/literature/papers',
+      done: n(s.papers) > 0,
+      running: live('literature.research'),
+      detail: s.papers ? plural(s.papers, 'paper') : undefined,
+    },
+    {
+      id: 'process',
+      label: 'Read PDFs',
+      open: '/literature/papers',
+      done: ran('literature.process') || n(s.evidence) > 0,
+      running: live('literature.process'),
+    },
+    {
+      id: 'screen',
+      label: 'Screen',
+      open: '/literature/screening',
+      done: n(s.screened) > 0,
+      running: live('literature.screen'),
+      detail: s.included ? `${s.included} included` : undefined,
+    },
+    {
+      id: 'evidence',
+      label: 'Evidence',
+      open: '/literature/evidence',
+      done: n(s.evidence) > 0,
+      running: false,
+      detail: s.evidence ? plural(s.evidence, 'paper') : undefined,
+    },
+    {
+      id: 'gap',
+      label: 'Choose a gap',
+      open: '/ideas',
+      done: s.chosenGapId !== null,
+      running: live('ideas.findGaps', 'ideas.debate'),
+      detail: s.gaps && !s.chosenGapId ? plural(s.gaps, 'gap') : undefined,
+    },
+    {
+      id: 'experiment',
+      label: 'Experiment',
+      open: '/experiments',
+      optional: true,
+      done: ran('experiments.experiment'),
+      running: live('experiments.experiment'),
+    },
+    {
+      id: 'draft',
+      label: 'Draft',
+      open: '/writing',
+      done: n(s.sections) > 0,
+      running: live('writing.draft'),
+      detail: s.sections ? plural(s.sections, 'section') : undefined,
+    },
+    {
+      id: 'review',
+      label: 'Review',
+      open: '/writing/reviews',
+      done: n(s.reviews) > 0,
+      running: live('writing.review'),
+    },
+    {
+      id: 'checks',
+      label: 'Final checks',
+      open: '/writing/submission',
+      done: s.checks?.ok === true && !s.checks.stale,
+      running: live('writing.finalChecks'),
+      detail: s.checks && !s.checks.ok ? 'failed' : s.checks?.stale ? 'out of date' : undefined,
+    },
+    {
+      id: 'export',
+      label: 'Export',
+      open: '/writing/submission',
+      done: ran('writing.export'),
+      running: live('writing.export'),
+    },
+  ]
+  const nowIndex = raw.findIndex((r) => !r.done && !r.optional)
+  return raw.map(({ done, running, ...step }, i) => {
+    const laterDone = raw.slice(i + 1).some((r) => r.done)
+    const state: FlowStepInfo['state'] = running
+      ? 'running'
+      : done
+        ? 'done'
+        : step.optional
+          ? laterDone
+            ? 'skipped'
+            : 'next'
+          : i === nowIndex
+            ? 'now'
+            : 'next'
+    return { ...step, state }
+  })
 }
