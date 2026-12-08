@@ -1,7 +1,6 @@
 import type { CheckResult, Claim, ClaimId, ModelRegistry, Ports } from '@libre/contracts'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { type ClaimCheckerRunResult, runClaimChecker } from './claimChecker'
-import { countNumbers, hasPlaceholder } from './numbersMatch'
 import {
   type DeterministicVerificationResult,
   loadClaim,
@@ -62,33 +61,15 @@ export async function evaluateClaim(
 
   const deterministicContentOk = quoteResult.ok && numbersResult.ok
 
-  // Run-only claims (no accessible literature passages) cannot claim AI literature support. One
-  // that states a number, every number traced to a cited run's metrics, is proven by the run
-  // itself, such as "accuracy of 0.956" citing a run whose metrics hold 0.956.
+  // Run-only claims (no accessible literature passages) cannot claim AI literature support.
   if (deterministic.evidence.passages.length === 0) {
-    const provenByRuns =
-      deterministicContentOk &&
-      deterministic.evidence.runs.length > 0 &&
-      countNumbers(claim.text) > 0 &&
-      !hasPlaceholder(claim.text)
-    const noPassagesResult: CheckResult = provenByRuns
-      ? {
-          claimId: claim.id,
-          check: 'claim',
-          ok: true,
-          detail: 'Every number matches a metric of the cited experiment runs.',
-        }
-      : {
-          claimId: claim.id,
-          check: 'claim',
-          ok: false,
-          detail: 'No accessible literature passages cited for AI claim verification.',
-        }
-    const status: 'supported' | 'failed' | 'unsure' = provenByRuns
-      ? 'supported'
-      : deterministicContentOk
-        ? 'unsure'
-        : 'failed'
+    const noPassagesResult: CheckResult = {
+      claimId: claim.id,
+      check: 'claim',
+      ok: false,
+      detail: 'No accessible literature passages cited for AI claim verification.',
+    }
+    const status: 'failed' | 'unsure' = deterministicContentOk ? 'unsure' : 'failed'
     const results: [CheckResult, CheckResult, CheckResult] = [
       noPassagesResult,
       quoteResult,

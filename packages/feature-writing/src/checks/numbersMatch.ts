@@ -57,16 +57,6 @@ function extractNumbers(text: string): ExtractedNumber[] {
   return items
 }
 
-/** How many numbers the text states, not counting `[VALUE: verify]` placeholders. */
-export function countNumbers(text: string): number {
-  return extractNumbers(text).length
-}
-
-/** True when the text still holds a `[VALUE: verify]` placeholder. */
-export function hasPlaceholder(text: string): boolean {
-  return /\[VALUE:\s*verify\]/.test(text)
-}
-
 function collectTraceableNumbers(passages: Passage[], runs: Run[]): Set<string> {
   const traceable = new Set<string>()
   for (const passage of passages) {
