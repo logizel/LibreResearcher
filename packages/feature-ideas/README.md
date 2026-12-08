@@ -1,8 +1,6 @@
 # @libre/feature-ideas
 
-**Owner:** P3. **Scope and tasks:** [`docs/plan/p3-ideas-writing.md`](../../docs/plan/p3-ideas-writing.md)
-
-Gap finding and the idea debate. Provides the ideas port. It is a fake for now, marked `TODO(P3)`.
+Gap finding and the idea debate. Provides the ideas port.
 
 ## Layout (copy this pattern)
 

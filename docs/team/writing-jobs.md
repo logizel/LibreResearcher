@@ -61,7 +61,7 @@ ctx.enqueue('redraft', sharedJob('writing.draft', { gapId, request: point.text }
 - `ctx.enqueue(key, request)` returns the new job's id. Because your handler runs again from the top, the `key` names the request: **the same key in the same job always means the same new job.** Use a key that stays the same, such as `screen:${paper.id}`.
 - If the input differs the next time, the first one counts.
 - The new job runs after the jobs that are already waiting, and it may start **while your job still runs** (see [Jobs run at the same time](#jobs-run-at-the-same-time)). It does not wait for you, and you cannot wait for it. It stays when your job fails or is cancelled.
-- An unknown type or a wrong input throws at once. The one exception is a job of another area that its owner has not built yet. It is stored and then fails by itself with "not available yet".
+- An unknown type or a wrong input throws at once. The one exception is a job of another area that is not built yet. It is stored and then fails by itself with "not available yet".
 - The jobs that areas start in each other are listed in [contracts.md](contracts.md#jobs-that-one-area-starts-in-another). Agree on new ones there.
 - **Limits.** One job may start at most **1000** jobs, over all its runs. A key it already used does not count again. A chain of jobs that start jobs may go at most **10 levels** below the job that began it. Going over fails the job, without a retry, even if you catch the error. The jobs it started before stay and run. If you need more, start the work in batches.
 
