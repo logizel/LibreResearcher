@@ -6,9 +6,7 @@ import { cn } from './cn'
 import { PixelLoader } from './LoadingState'
 import { StreamingText } from './StreamingText'
 
-// Chat building blocks for agent work. The shapes, motion and spacing follow Beautiful UI
-// (github.com/TurboKach/ai-native-react-components, MIT; see THIRD_PARTY_NOTICES.md), rewritten
-// with props and this package's tokens.
+// Chat building blocks for agent work.
 
 /** A light sweep across a label, for work in progress. */
 export function Shimmer({ children, className }: { children: ReactNode; className?: string }) {

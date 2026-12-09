@@ -11,7 +11,7 @@ export type RunRow = typeof exp_Runs.$inferSelect
 
 /**
  * A run id that is the same every time it is made from the same parts, so a job that runs again
- * after a crash finds its run instead of adding another (docs/team/writing-jobs.md, rule 2).
+ * after a crash finds its run instead of adding another.
  */
 export function stableRunId(...parts: string[]): RunId {
   const hex = createHash('sha256').update(parts.join('\n')).digest('hex')

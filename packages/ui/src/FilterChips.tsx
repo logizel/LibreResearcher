@@ -1,7 +1,6 @@
 import { cn } from './cn'
 
-// Status chips that filter a list, each with its count. Adapted from Beautiful UI's Filter Table
-// (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md).
+// Status chips that filter a list, each with its count.
 
 export interface FilterOption<K extends string> {
   key: K

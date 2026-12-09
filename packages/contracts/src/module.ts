@@ -58,7 +58,7 @@ export interface EnqueueRequest {
 
 /**
  * What a job handler gets. A member that is added later must be optional at first: see
- * docs/team/workflow.md, "Changing a contract".
+ * "Changing a contract" in CLAUDE.md.
  */
 export interface JobContext extends WorkContext {
   jobId: JobId
@@ -160,8 +160,6 @@ export interface FeatureUI {
   id: ModuleId
   nav: { label: string; path: string }[]
   routes: { path: string; Component: ComponentType }[]
-  /** Shown as a "Run demo" button on the Jobs screen. Leave it out when there is no demo job. */
-  demo?: { label: string; type: string; input: unknown }
   /**
    * How the module's own approvals look in the Assistant and the Inbox, by kind. A view shows
    * what the agent proposes and answers it in place, such as a list of gaps to pick from. It is

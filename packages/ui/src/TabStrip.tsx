@@ -19,7 +19,7 @@ export interface TabStripProps {
   end?: ReactNode
 }
 
-/** Tabs along the top of the window, as in Orca's tab bar (MIT, see THIRD_PARTY_NOTICES.md). */
+/** Tabs along the top of the window. */
 export function TabStrip({ tabs, activeId, onSelect, onClose, end }: TabStripProps) {
   const list = useRef<HTMLDivElement>(null)
   // The active tab is always in view, also when many tabs no longer fit.

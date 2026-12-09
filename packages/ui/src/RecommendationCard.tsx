@@ -4,9 +4,7 @@ import { Button } from './Button'
 import { cn } from './cn'
 import { SignalMeter } from './Pills'
 
-// An agent's recommendation with the other options a click away. Adapted from Beautiful UI's
-// Recommendation Card (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md): the card
-// keeps its shape, "Alternatives" opens a drawer of the other options, and picking one promotes it.
+// An agent's recommendation with the other options a click away: "Alternatives" opens a drawer of the other options, and picking one promotes it.
 
 export interface RecommendationOption {
   key: string

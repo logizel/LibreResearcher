@@ -1,9 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react'
 import { cn } from './cn'
 
-// A pixel-grid loader for long work, with a shimmering label and a live timer. Adapted from
-// Beautiful UI's Loading State (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md),
-// rewritten with this package's tokens.
+// A pixel-grid loader for long work, with a shimmering label and a live timer.
 //
 //   drive  square cells; a chevron wave drives to the right. The 650 ms cycle is shorter than
 //          the sweep, so two waves are always moving.

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type { FeatureModule, ModelRegistry, Ports } from '@libre/contracts'
+import { createFakePorts } from '@libre/contracts/testing'
 import {
   type AppHost,
   coreMigrationsFolder,
@@ -12,7 +13,6 @@ import {
   openProject,
   type ProjectHandle,
   type RunnerEvent,
-  wirePorts,
 } from '@libre/core'
 import { afterEach } from 'vitest'
 import { migrationsFolder } from '../src/migrations'
@@ -83,7 +83,7 @@ export function setup(
     ...writingModule,
     jobs: [...writingModule.jobs.filter((j) => !replaced.has(j.type)), ...(opts.jobs ?? [])],
   }
-  const ports: Ports = { ...wirePorts([], { fakes: true }), ...opts.ports }
+  const ports: Ports = { ...createFakePorts(), ...opts.ports }
   const shared = {
     project,
     modules: [module],

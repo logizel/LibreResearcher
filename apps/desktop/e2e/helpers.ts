@@ -11,7 +11,7 @@ export interface LaunchOptions {
   /** The app's own profile, so it never touches real settings, keys or the system keyring. */
   profileDir: string
   /** Test switches such as `LR_FAKE_MODELS`. Anything left out is switched off. */
-  env?: Partial<Record<'LR_FAKE_PORTS' | 'LR_FAKE_MODELS' | 'LR_TEST_MODULE', '1'>> & {
+  env?: Partial<Record<'LR_FAKE_MODELS' | 'LR_TEST_MODULE', '1'>> & {
     LR_E2E_PROJECT_DIR?: string
   }
 }
@@ -24,7 +24,7 @@ export async function launchApp(
   // The test runner may itself be Electron-as-Node; the app must start as a real Electron app.
   delete env.ELECTRON_RUN_AS_NODE
   // Switches from the shell must not leak in: each test says exactly which fakes it wants.
-  for (const name of ['LR_FAKE_PORTS', 'LR_FAKE_MODELS', 'LR_TEST_MODULE', 'LR_E2E_PROJECT_DIR']) {
+  for (const name of ['LR_FAKE_MODELS', 'LR_TEST_MODULE', 'LR_E2E_PROJECT_DIR']) {
     delete env[name]
   }
   const app = await _electron.launch({

@@ -90,7 +90,7 @@ async function acquire(
 
 /**
  * Runs `fn` while holding the lock `dir`, a folder: creating a folder is atomic on every system. One
- * caller at a time, in this process and across processes, such as `pnpm dev` and `pnpm dev:fake`
+ * caller at a time, in this process and across processes, such as two copies of the app
  * sharing a profile. A lock left by a process that crashed is taken over.
  */
 export async function withLock<T>(

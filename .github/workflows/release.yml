@@ -104,7 +104,7 @@ jobs:
             intel: true
     env:
       # Signing happens only when its secrets exist. Without them the installers are unsigned and
-      # everything else works the same. See docs/team/releases.md for the secrets and variables.
+      # everything else works the same.
       SIGN_WINDOWS: ${{ matrix.os == 'windows-latest' && secrets.SIGNPATH_API_TOKEN != '' }}
       SIGN_MAC: ${{ startsWith(matrix.os, 'macos') && secrets.MAC_CERTIFICATE_P12_BASE64 != '' }}
       INTEL: ${{ matrix.intel == true }}

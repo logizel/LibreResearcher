@@ -3,8 +3,7 @@ import { type ReactNode, useState } from 'react'
 import { cn } from './cn'
 
 // A code panel: a header with the file name and Copy, then numbered lines with light syntax
-// colors, or a unified diff with green and red rows. Adapted from Beautiful UI's Code Block
-// (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md); no demo data is used.
+// colors, or a unified diff with green and red rows.
 
 export type CodeLanguage = 'code' | 'json' | 'diff' | 'text'
 

@@ -14,7 +14,7 @@ export const isMac = /Mac/.test(navigator.platform)
 export const mod = isMac ? '⌘' : 'Ctrl+'
 
 /**
- * The window's keyboard shortcuts, as in Orca: Ctrl/Cmd+B for the sidebar, Ctrl/Cmd+J for the
+ * The window's keyboard shortcuts: Ctrl/Cmd+B for the sidebar, Ctrl/Cmd+J for the
  * panel, Ctrl/Cmd+K for the command search, Ctrl+Tab and Ctrl+Shift+Tab between tabs, and
  * Ctrl/Cmd+1…9 to a tab. Ctrl+W is left
  * alone: the window menu uses it to close the window.

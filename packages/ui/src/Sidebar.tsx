@@ -3,7 +3,7 @@ import { type MouseEvent, type ReactNode, useState } from 'react'
 import { NavLink } from 'react-router'
 import { cn } from './cn'
 
-// The sidebar's parts, styled after Orca's worktree sidebar (MIT, see THIRD_PARTY_NOTICES.md).
+// The sidebar's parts.
 
 const rowClass =
   'group flex h-8 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-[13px] text-sidebar-foreground/85 outline-none transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sidebar-ring [&_svg]:size-4 [&_svg]:shrink-0'

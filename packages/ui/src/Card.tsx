@@ -6,7 +6,7 @@ export interface CardProps {
   className?: string
 }
 
-/** A bordered surface. Styled after Orca's card (MIT, see THIRD_PARTY_NOTICES.md). */
+/** A bordered surface. */
 export function Card({ children, className }: CardProps) {
   return (
     <div

@@ -144,7 +144,6 @@ async function main(): Promise<void> {
     packaged: app.isPackaged,
     resourcesPath: process.resourcesPath,
     packagesDir: path.join(outDir, '../../../packages'),
-    fakePorts: flags.fakePorts,
     fakeModels: flags.fakeModels,
     dataDir: path.join(userData, 'data'),
     testModule: flags.testModule

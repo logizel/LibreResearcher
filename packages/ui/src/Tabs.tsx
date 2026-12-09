@@ -7,7 +7,7 @@ export interface TabsProps {
   className?: string
 }
 
-/** A segmented control for switching between views of one screen, as in Orca's settings. */
+/** A segmented control for switching between views of one screen. */
 export function Tabs({ items, activeId, onChange, className }: TabsProps) {
   return (
     <div

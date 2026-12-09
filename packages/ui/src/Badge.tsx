@@ -17,7 +17,7 @@ const variants: Record<NonNullable<BadgeProps['variant']>, string> = {
   outline: 'border-border text-foreground',
 }
 
-/** A small status label. Styled after Orca's badge (MIT, see THIRD_PARTY_NOTICES.md). */
+/** A small status label. */
 export function Badge({ children, variant = 'default', className }: BadgeProps) {
   return (
     <span

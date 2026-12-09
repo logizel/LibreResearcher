@@ -5,8 +5,7 @@
 /*
  * Design tokens. Import once from the app entry.
  *
- * The palette, sizes and shadows follow Orca (github.com/stablyai/orca, MIT, see
- * THIRD_PARTY_NOTICES.md): neutral greys, a near-black primary, a grey shell frame around a
+ * The palette: neutral greys, a near-black primary, a grey shell frame around a
  * white content panel. Dark mode is the `.dark` class on <html>, set by `useTheme`.
  *
  * The `--lr-*` names are the old tokens. Some screens and CSS files still read them, so they
@@ -139,7 +138,7 @@
     background: color-mix(in srgb, var(--foreground) 18%, transparent);
   }
 
-  /* Thin scrollbars that only show their thumb, as in Orca. */
+  /* Thin scrollbars that only show their thumb. */
   * {
     scrollbar-width: thin;
     scrollbar-color: color-mix(in srgb, var(--foreground) 18%, transparent) transparent;

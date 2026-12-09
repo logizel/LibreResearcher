@@ -81,7 +81,6 @@ function setup(overrides: Partial<WorkerSessionDeps> = {}) {
     modules: [...workerModules, testModule],
     migrationsFor,
     dataDir: path.join(tmpDir(), 'data'),
-    fakePorts: true,
     fakeModels: true,
     requestKey: async () => null,
     requestSecret: async () => null,
@@ -945,30 +944,13 @@ describe('feature calls', () => {
 })
 
 describe('ports', () => {
-  const broken: FeatureModule[] = [...workerModules, testModule].map((m) =>
-    m.id === 'ideas'
-      ? {
-          ...m,
-          providePorts: () => {
-            throw new Error('half-built')
-          },
-        }
-      : m,
-  )
   const chosenGap = (s: ReturnType<typeof setup>['session']) =>
     call(s, 'feature:call', { module: 'test', name: 'chosen.gap' })
 
-  it('with fake ports, nobody’s own ports are built and fakes answer', async () => {
-    const { session } = setup({ modules: broken, fakePorts: true })
-    await call(session, 'project:create', { dir: tmpDir(), ...details })
-    expect(await chosenGap(session)).toMatchObject({ kind: 'unexplored_future_work' })
-  })
-
-  it('without them, the modules’ own ports are used, and get their context', async () => {
+  it('uses the modules’ own ports, and gives them their context', async () => {
     const seen: unknown[] = []
     const dir = tmpDir()
     const { session } = setup({
-      fakePorts: false,
       modules: [testModule, ...workerModules.filter((m) => m.id !== 'ideas')].concat({
         id: 'ideas',
         tablePrefix: 'idea_',

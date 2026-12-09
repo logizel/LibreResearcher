@@ -2,7 +2,6 @@ import { DropdownMenu as M } from 'radix-ui'
 import type { ComponentProps, ReactNode } from 'react'
 import { cn } from './cn'
 
-// Styled after Orca's dropdown menu (MIT, see THIRD_PARTY_NOTICES.md).
 export const DropdownMenu = M.Root
 export const DropdownMenuTrigger = M.Trigger
 export const DropdownMenuGroup = M.Group

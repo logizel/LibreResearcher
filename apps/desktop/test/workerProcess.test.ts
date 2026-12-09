@@ -16,7 +16,6 @@ const init = {
   packaged: false,
   resourcesPath: '',
   packagesDir: '',
-  fakePorts: false,
   fakeModels: false,
   dataDir: '/data',
   testModule: null,
