@@ -62,7 +62,15 @@ export function sha256File(file: string, signal?: AbortSignal): Promise<string> 
     const stream = fs.createReadStream(file, { signal })
     stream.on('data', (chunk) => hash.update(chunk))
     stream.on('error', reject)
-    stream.on('end', () => resolve(hash.digest('hex')))
+    // Resolve on 'close', not 'end': the file is still open at 'end', and Windows cannot delete or
+    // rename a file while it is open.
+    let ended = false
+    stream.on('end', () => {
+      ended = true
+    })
+    stream.on('close', () => {
+      if (ended) resolve(hash.digest('hex'))
+    })
   })
 }
 
