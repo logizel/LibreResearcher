@@ -41,7 +41,6 @@ async function run(init: WorkerInit, port: MessagePortMain): Promise<void> {
       testMigrations: init.testModule?.migrations,
     }),
     dataDir: init.dataDir,
-    fakePorts: init.fakePorts,
     fakeModels: init.fakeModels,
     requestKey,
     requestSecret: (id) => requestKey(SECRET_VAULT_PREFIX + id),

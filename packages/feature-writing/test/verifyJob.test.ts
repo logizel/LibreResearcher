@@ -12,7 +12,7 @@ import {
   SectionIdSchema,
   type ToolContext,
 } from '@libre/contracts'
-import { fixtures } from '@libre/contracts/testing'
+import { createFakePorts, fixtures } from '@libre/contracts/testing'
 import {
   coreMigrationsFolder,
   createJobRunner,
@@ -21,7 +21,6 @@ import {
   type ProjectHandle,
   type RunnerEvent,
   UnassignedAgentError,
-  wirePorts,
 } from '@libre/core'
 import type { LanguageModel } from 'ai'
 import { MockLanguageModelV4 } from 'ai/test'
@@ -114,7 +113,7 @@ function setupWithModels(models: ModelRegistry) {
   const runner = createJobRunner({
     project,
     modules: [writingModule],
-    ports: wirePorts([], { fakes: true }),
+    ports: createFakePorts(),
     models,
     emit: (e) => void events.push(e),
     sleep: async () => {},
@@ -270,7 +269,7 @@ describe('writingModule.tools verify', () => {
     const controller = new AbortController()
     const toolCtx: ToolContext = {
       ...context,
-      ports: wirePorts([], { fakes: true }),
+      ports: createFakePorts(),
       jobId: 'job_00000000-0000-4000-8000-000000000001' as ToolContext['jobId'],
       signal: controller.signal,
       step: () => {

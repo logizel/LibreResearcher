@@ -15,18 +15,9 @@ describe('wirePorts', () => {
     await expect(ports.runs.listRuns()).rejects.toMatchObject({ port: 'runs' })
   })
 
-  it('with fakes, every port is fixture data, also one that a module provides', async () => {
-    const getPaper = async () => {
-      throw new Error('half-built')
-    }
-    const ports = wirePorts([{ papers: { getPaper, listPapers: getPaper } }], { fakes: true })
-    expect(await ports.passages.getPassage(passageId)).toEqual(fixtures.passages[0])
-    expect(await ports.papers.listPapers()).toEqual(fixtures.papers)
-  })
-
   it('uses provided ports and leaves the rest unavailable', async () => {
     const runs: RunsPort = { getRun: async () => null, listRuns: async () => [] }
-    const ports = wirePorts([{ runs }, {}], { fakes: false })
+    const ports = wirePorts([{ runs }, {}])
     expect(ports.runs).toBe(runs)
     await expect(ports.papers.listPapers()).rejects.toBeInstanceOf(PortUnavailableError)
   })

@@ -21,7 +21,7 @@ export interface AppShellProps {
 }
 
 /**
- * The window, laid out as Orca's (github.com/stablyai/orca, MIT): a grey frame with the
+ * The window: a grey frame with the
  * sidebar on it, a strip of tabs along the top, and the screen in a white panel with rounded
  * corners. A right panel can sit beside the screen.
  */

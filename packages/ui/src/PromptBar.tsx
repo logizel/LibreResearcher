@@ -3,7 +3,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useStat
 import { SendButton } from './Chat'
 import { cn } from './cn'
 
-// The composer. Its shape follows Beautiful UI's Prompt Bar (MIT, see THIRD_PARTY_NOTICES.md):
+// The composer:
 // `/` opens commands, `@` adds a source, and the send button turns solid when there is text.
 
 export interface PromptCommand {

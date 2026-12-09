@@ -1,9 +1,8 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { cn } from './cn'
 
-// Select a passage of text, and a small bar of actions floats above it. Adapted from Beautiful
-// UI's Selection Actions (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md): the
-// bar, its motion and its placement; the actions are the caller's.
+// Select a passage of text, and a small bar of actions floats above it. The actions are the
+// caller's.
 
 export interface SelectionAction {
   id: string

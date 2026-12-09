@@ -4,15 +4,13 @@ import {
   cn,
   EmptyState,
   FilterChips,
-  invoke,
   PageHeader,
   ProgressLog,
   ProgressSummary,
   StatusDot,
 } from '@libre/ui'
-import { Activity, ChevronRight, Play } from 'lucide-react'
+import { Activity, ChevronRight } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { uiModules } from '../../modules.ui'
 import { ErrorNote } from '../ErrorNote'
 import { AreaIcon, areaLabel, jobTitle } from '../shell/screens'
 import type { Workspace } from '../store'
@@ -89,7 +87,6 @@ export function Jobs({ workspace }: { workspace: Workspace }) {
   const [auditOpen, setAuditOpen] = useState(true)
   const now = Date.now()
 
-  const demos = uiModules.filter((m) => m.demo)
   const shown = [...jobs].reverse().filter((j) => matches(j, filter))
   const count = (f: Filter) => jobs.filter((j) => matches(j, f)).length
 
@@ -98,32 +95,6 @@ export function Jobs({ workspace }: { workspace: Workspace }) {
       <PageHeader
         title="Activity"
         description="Every job the agents ran in this project, newest first, and the audit log of who did what."
-        actions={
-          demos.length > 0
-            ? demos.map(
-                ({ id, demo }) =>
-                  demo && (
-                    <Button
-                      key={id}
-                      size="sm"
-                      disabled={!project}
-                      onClick={() =>
-                        run(() =>
-                          invoke('jobs:enqueue', {
-                            module: id,
-                            type: demo.type,
-                            input: demo.input,
-                          }),
-                        )
-                      }
-                    >
-                      <Play aria-hidden />
-                      Run demo: {demo.label}
-                    </Button>
-                  ),
-              )
-            : undefined
-        }
       />
       <ErrorNote message={error} />
       {!project && (

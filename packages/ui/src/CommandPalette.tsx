@@ -5,9 +5,8 @@ import { cn } from './cn'
 import { GlideMenu } from './GlideMenu'
 import { Kbd } from './Kbd'
 
-// A command search: type to filter screens, commands and projects, then Enter. Adapted from
-// Beautiful UI's Search (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md), with
-// keyboard navigation and groups added.
+// A command search: type to filter screens, commands and projects, then Enter. Arrow keys move
+// between items, which are grouped.
 
 export interface PaletteItem {
   id: string

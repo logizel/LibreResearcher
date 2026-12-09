@@ -104,40 +104,6 @@ function installFakeWritingApi(initialSections: FakeSectionRecord[] = []) {
         }
       }
 
-      case 'sections.seedDemo': {
-        if (!sections.has(SEC_1)) {
-          sections.set(SEC_1, {
-            id: SEC_1,
-            title: 'Results (Sample)',
-            order: 1,
-            gapId: null,
-            createdAt: 1_700_000_000_000,
-            updatedAt: 1_700_000_000_000,
-            versions: [
-              {
-                id: `${SEC_1}:v1`,
-                sectionId: SEC_1,
-                version: 1,
-                doc: createSampleDoc(),
-                createdAt: 1_700_000_000_000,
-              },
-            ],
-            claims: [
-              {
-                id: CLM_1,
-                sectionId: SEC_1,
-                text: 'Prior work reports "achieves 28.4 BLEU".',
-                passageIds: [fixtures.passages[1].id],
-                runIds: [fixtures.runs[0].id],
-                status: 'supported',
-              },
-            ],
-          })
-          emit('data:changed', { module: 'writing', topic: 'sections' })
-        }
-        return { sectionId: SEC_1, seeded: true }
-      }
-
       case 'sections.save': {
         const payload = input as {
           sectionId?: SectionId
@@ -213,7 +179,7 @@ function renderHome() {
 }
 
 describe('writing editor screen', () => {
-  it('renders heading, empty state, and loads the sample section with claims and AI highlight', async () => {
+  it('renders the heading and the empty state', async () => {
     installFakeWritingApi()
     renderHome()
 
@@ -221,13 +187,42 @@ describe('writing editor screen', () => {
     await waitFor(() => {
       expect(screen.getByText(/No sections yet/)).toBeTruthy()
     })
+  })
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Load sample section' }))
-    })
+  it('shows a section with its claims and AI highlight', async () => {
+    installFakeWritingApi([
+      {
+        id: SEC_1,
+        title: 'Results',
+        order: 1,
+        gapId: null,
+        createdAt: 1_700_000_000_000,
+        updatedAt: 1_700_000_000_000,
+        versions: [
+          {
+            id: `${SEC_1}:v1`,
+            sectionId: SEC_1,
+            version: 1,
+            doc: createSampleDoc(),
+            createdAt: 1_700_000_000_000,
+          },
+        ],
+        claims: [
+          {
+            id: CLM_1,
+            sectionId: SEC_1,
+            text: 'Prior work reports "achieves 28.4 BLEU".',
+            passageIds: [fixtures.passages[1].id],
+            runIds: [fixtures.runs[0].id],
+            status: 'supported',
+          },
+        ],
+      },
+    ])
+    renderHome()
 
     await waitFor(() => {
-      expect(screen.getByDisplayValue('Results (Sample)')).toBeTruthy()
+      expect(screen.getByDisplayValue('Results')).toBeTruthy()
     })
     expect(screen.getByText('AI draft: Transformer summary.')).toBeTruthy()
     expect(document.querySelector('[data-wr-ai-highlight="true"]')).toBeTruthy()

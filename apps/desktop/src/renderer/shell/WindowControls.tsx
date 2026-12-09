@@ -3,7 +3,7 @@ import { ArrowLeft, ArrowRight, PanelLeft } from 'lucide-react'
 import { useNavigate } from 'react-router'
 import { mod } from './useShortcuts'
 
-/** The sidebar toggle and back and forward, at the top left as in Orca. */
+/** The sidebar toggle and back and forward, at the top left. */
 export function WindowControls({ toggleSidebar }: { toggleSidebar: () => void }) {
   const navigate = useNavigate()
   return (

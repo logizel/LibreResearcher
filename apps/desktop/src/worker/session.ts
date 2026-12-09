@@ -42,7 +42,6 @@ import { exactBytes } from './reply'
 export interface WorkerSessionDeps {
   modules: FeatureModule[]
   migrationsFor: MigrationResolver
-  fakePorts: boolean
   fakeModels: boolean
   /** The app's own folder, for downloaded models and tools. Created when needed. */
   dataDir: string
@@ -190,11 +189,7 @@ export function createWorkerSession(deps: WorkerSessionDeps): WorkerSession {
         secret: (id) => active.secrets.get(id) ?? null,
       }
       const context = createBaseContext({ project: handle, models, host })
-      // With fake ports, nobody's own ports are even built.
-      const provided = deps.fakePorts
-        ? []
-        : deps.modules.map((m) => m.providePorts?.(context) ?? {})
-      const ports = wirePorts(provided, { fakes: deps.fakePorts })
+      const ports = wirePorts(deps.modules.map((m) => m.providePorts?.(context) ?? {}))
       const shared = { project: handle, modules: deps.modules, ports, models, emit, host, scrub }
       const jobs = createJobRunner({
         ...shared,

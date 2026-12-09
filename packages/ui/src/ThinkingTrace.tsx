@@ -3,9 +3,7 @@ import { type ReactNode, useState } from 'react'
 import { cn } from './cn'
 import { PixelLoader } from './LoadingState'
 
-// An expandable trace of what an agent is doing. Adapted from Beautiful UI's Thinking component
-// (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md). The original plays a scripted
-// demo on timers; this one shows real steps and is driven by `working`.
+// An expandable trace of what an agent is doing. It shows real steps and is driven by `working`.
 
 export interface TraceStep {
   text: string

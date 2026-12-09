@@ -6,12 +6,11 @@ LibreResearcher is an open-source desktop app that will help a researcher go fro
 
 ## Quickstart
 
-You need Node.js 24 or newer, pnpm, and a C++ compiler. The first install compiles a database library for Electron. The first `pnpm test` or `pnpm dev` then downloads Electron's program file, and can look stuck for a few minutes. Full instructions for Windows, macOS and Linux: [docs/team/setup.md](docs/team/setup.md).
+You need Node.js 24 or newer, pnpm, and a C++ compiler. The first install compiles a database library for Electron. The first `pnpm test` or `pnpm dev` then downloads Electron's program file, and can look stuck for a few minutes. The compiler also needs Python 3. On Windows, install Visual Studio Build Tools with "Desktop development with C++"; on macOS, run `xcode-select --install`; on Debian or Ubuntu, `sudo apt install build-essential python3`.
 
 ```bash
 pnpm install     # install everything
 pnpm dev         # open the app
-pnpm dev:fake    # open the app with fake AI models and fake data: no API keys needed
 ```
 
 Check your setup with `pnpm lint && pnpm typecheck && pnpm test`.
@@ -21,19 +20,14 @@ Check your setup with `pnpm lint && pnpm typecheck && pnpm test`.
 | Read | To learn |
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | What the app does and how it is built (a text copy of [the requirements PDF](docs/LibreResearcher.pdf)) |
-| [docs/team/setup.md](docs/team/setup.md) | Installing and the commands |
-| [docs/team/workflow.md](docs/team/workflow.md) | Branches, pull requests, approvals, migrations, releases |
-| [docs/team/contracts.md](docs/team/contracts.md) | The shared data shapes and ports |
-| [docs/team/writing-jobs.md](docs/team/writing-jobs.md) | How to write a background job |
-| [docs/team/queries-and-screens.md](docs/team/queries-and-screens.md) | How a screen reads data, and how to use files, PDFs and source keys |
-| [docs/plan/roadmap.md](docs/plan/roadmap.md) | Milestones and what is built |
-| [CLAUDE.md](CLAUDE.md) | Rules for AI assistants working in this repo |
+| [docs/experiments.md](docs/experiments.md) | The experiment folder format, the sandbox and the image |
+| [CLAUDE.md](CLAUDE.md) | Rules for working in this repo: areas, jobs, queries, contracts, migrations |
 
 ## Limits to know about
 
 - Installers are unsigned, so Windows and macOS show a warning.
 - API keys are removed from error messages only. Source keys (CORE, Semantic Scholar, Zotero) are also removed from what background work saves or shows. A server that sends a key back inside a successful answer is not caught.
-- Most of the platform has been tested on Linux only. Windows, macOS and the GitHub workflows are untested so far. See [docs/team/workflow.md](docs/team/workflow.md#known-limits-read-before-you-promise-anything).
+- Most of the platform has been tested on Linux only. Windows, macOS and the GitHub workflows are untested so far.
 
 ## License
 

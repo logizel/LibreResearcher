@@ -2,7 +2,6 @@ import { cva, type VariantProps } from 'class-variance-authority'
 import { type ButtonHTMLAttributes, forwardRef } from 'react'
 import { cn } from './cn'
 
-// Class strings follow Orca's button (MIT, see THIRD_PARTY_NOTICES.md).
 const outline =
   'border border-border bg-background text-foreground shadow-xs hover:border-muted-foreground/35 hover:bg-accent hover:text-accent-foreground dark:border-input dark:bg-input/30 dark:hover:bg-input/50'
 

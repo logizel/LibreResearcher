@@ -2,8 +2,7 @@ import { AlignLeft, ArrowUpRight } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from './cn'
 
-// The passages an answer rests on, as cards that come in one after another. Adapted from Beautiful
-// UI's Context Cards (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md).
+// The passages an answer rests on, as cards that come in one after another.
 
 export interface ContextChunk {
   id: string

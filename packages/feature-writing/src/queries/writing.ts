@@ -1,20 +1,10 @@
-import {
-  ClaimIdSchema,
-  newId,
-  type Passage,
-  type PassageId,
-  type QueryHandler,
-  type RunId,
-  SectionIdSchema,
-} from '@libre/contracts'
+import { type Passage, type PassageId, type QueryHandler, SectionIdSchema } from '@libre/contracts'
 import { asc, desc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { wr_CheckResults, wr_Claims, wr_Sections, wr_SectionVersions } from '../db/schema'
 import { type SaveSectionInput, SaveSectionInputSchema, writeSection } from '../db/sections'
 
 export { SaveClaimInputSchema, type SaveSectionInput, SaveSectionInputSchema } from '../db/sections'
-
-const MISSING_PASSAGE_ID = 'pas_00000000-0000-4000-8000-999999999999' as PassageId
 
 const listSections: QueryHandler<undefined> = {
   input: z.undefined(),
@@ -103,147 +93,6 @@ const saveSection: QueryHandler<SaveSectionInput> = {
   },
 }
 
-const seedDemoSection: QueryHandler<undefined> = {
-  input: z.undefined(),
-  async run(ctx) {
-    const existing = ctx.db
-      .select()
-      .from(wr_Sections)
-      .where(eq(wr_Sections.title, 'Results (Sample)'))
-      .get()
-    if (existing) {
-      return { sectionId: existing.id, seeded: false }
-    }
-
-    // A blank search finds nothing on the real port (M2 finding 2), so list passages instead.
-    const [passages, runs] = await Promise.all([
-      ctx.ports.passages.listPassages
-        ? ctx.ports.passages.listPassages({ limit: 50 })
-        : Promise.resolve([] as Passage[]),
-      ctx.ports.runs.listRuns(),
-    ])
-    if (ctx.signal.aborted) throw ctx.signal.reason
-
-    const bleuPassage = passages.find((p) => p.text.includes('28.4')) ?? passages[0]
-    const firstRun = runs[0]
-
-    const validClaimId = ClaimIdSchema.parse(newId('clm'))
-    const failingNumbersClaimId = ClaimIdSchema.parse(newId('clm'))
-    const missingCitationClaimId = ClaimIdSchema.parse(newId('clm'))
-
-    const validText = bleuPassage
-      ? bleuPassage.text.includes('achieves 28.4 BLEU')
-        ? firstRun && typeof firstRun.metrics.bleu === 'number'
-          ? `Prior work reports "achieves 28.4 BLEU" while our run achieved ${firstRun.metrics.bleu}.`
-          : 'Prior work reports "achieves 28.4 BLEU" on the benchmark.'
-        : `Prior work notes "${bleuPassage.text.slice(0, 48)}".`
-      : 'Sample claim without available literature passages.'
-
-    const validPassageIds: PassageId[] = bleuPassage ? [bleuPassage.id] : []
-    const validRunIds: RunId[] = firstRun ? [firstRun.id] : []
-    const badClaimPassageIds: PassageId[] = bleuPassage ? [bleuPassage.id] : []
-
-    const claimsToInsert = [
-      {
-        id: validClaimId,
-        text: validText,
-        passageIds: validPassageIds,
-        runIds: validRunIds,
-      },
-      {
-        id: failingNumbersClaimId,
-        text: 'Our baseline "improves accuracy on every task" and reaches 99.5.',
-        passageIds: badClaimPassageIds,
-        runIds: [] as RunId[],
-      },
-      {
-        id: missingCitationClaimId,
-        text: 'This claim cites an unresolved passage reference.',
-        passageIds: [MISSING_PASSAGE_ID],
-        runIds: [] as RunId[],
-      },
-    ]
-
-    const doc = {
-      type: 'doc',
-      content: [
-        {
-          type: 'paragraph',
-          content: [
-            {
-              type: 'text',
-              marks: [{ type: 'aiHighlight' }],
-              text: 'AI draft: Experimental evaluation compares our method against established Transformer baselines.',
-            },
-          ],
-        },
-        ...claimsToInsert.map((c) => ({
-          type: 'claimBlock',
-          attrs: {
-            claimId: c.id,
-            text: c.text,
-            passageIds: c.passageIds,
-            runIds: c.runIds,
-            status: 'unchecked',
-          },
-        })),
-      ],
-    }
-
-    const now = Date.now()
-    const sectionId = ctx.db.transaction((tx) => {
-      const id = SectionIdSchema.parse(newId('sec'))
-      const maxOrderRow = tx
-        .select({ maxOrder: sql<number | null>`max(${wr_Sections.order})` })
-        .from(wr_Sections)
-        .get()
-      const order = (maxOrderRow?.maxOrder ?? 0) + 1
-
-      tx.insert(wr_Sections)
-        .values({
-          id,
-          title: 'Results (Sample)',
-          order,
-          gapId: null,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .run()
-
-      tx.insert(wr_SectionVersions)
-        .values({
-          id: `${id}:v1`,
-          sectionId: id,
-          version: 1,
-          doc,
-          createdAt: now,
-        })
-        .run()
-
-      for (const c of claimsToInsert) {
-        tx.insert(wr_Claims)
-          .values({
-            id: c.id,
-            sectionId: id,
-            text: c.text,
-            passageIds: c.passageIds,
-            runIds: c.runIds,
-            status: 'unchecked',
-            createdAt: now,
-            updatedAt: now,
-          })
-          .run()
-      }
-
-      return id
-    })
-
-    ctx.dataChanged('sections')
-    ctx.dataChanged('claims')
-    return { sectionId, seeded: true }
-  },
-}
-
 /**
  * The papers, runs and every passage a claim cites, loaded by id. A blank search finds nothing on
  * the real port, so claims never linked to the PDF with real data (M2 finding 2).
@@ -293,7 +142,6 @@ export const writingQueries = {
   'sections.list': listSections,
   'sections.get': getSection,
   'sections.save': saveSection,
-  'sections.seedDemo': seedDemoSection,
   'claims.evidence': listClaimEvidence,
   'passages.search': searchPassages,
 }

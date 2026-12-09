@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react'
 import { cn } from './cn'
 
-// Small inline marks for running text. Adapted from Beautiful UI's ValuePill and EntityChip
-// (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md), rewritten with our tokens.
+// Small inline marks for running text.
 
 export type PillTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info'
 

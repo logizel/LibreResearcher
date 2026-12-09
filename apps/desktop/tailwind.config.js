@@ -50,7 +50,7 @@ const config = {
     extend: {
       colors: {
         ...Object.fromEntries(names.map((n) => [n, tone(n)])),
-        // The names screens used before the Orca look. They stay so no screen has to change.
+        // Older color names. They stay so no screen has to change.
         bg: tone('background'),
         surface: tone('muted'),
         text: tone('foreground'),
@@ -62,7 +62,7 @@ const config = {
         amber: tone('warning'),
         sidebar: tone('shell'),
       },
-      // Spacing is Tailwind's own scale (p-3 is 0.75rem), as in Orca's class strings.
+      // Spacing is Tailwind's own scale (p-3 is 0.75rem).
       borderRadius: {
         DEFAULT: 'var(--lr-radius)',
       },
@@ -84,7 +84,6 @@ const config = {
           from: { opacity: '0', transform: 'scale(0.96)' },
           to: { opacity: '1', transform: 'scale(1)' },
         },
-        // From Beautiful UI (MIT, see packages/ui/THIRD_PARTY_NOTICES.md).
         'lr-fade-up': {
           from: { opacity: '0', transform: 'translateY(8px)' },
           to: { opacity: '1', transform: 'translateY(0)' },

@@ -11,7 +11,7 @@ const label: Record<Status, string> = {
 }
 
 /**
- * A small dot for an agent's state, as Orca marks its bots: a ring that spins while working,
+ * A small dot for an agent's state: a ring that spins while working,
  * amber when it waits for you, green when done and red when it failed.
  */
 export function StatusDot({ status, className }: { status: Status; className?: string }) {

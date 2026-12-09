@@ -4,8 +4,7 @@ import { cn } from './cn'
 import { PixelLoader } from './LoadingState'
 
 // The steps of a long piece of work as connected cards on a dotted canvas, so the researcher sees
-// what is done, what runs now and what comes next. The canvas and card shapes follow Beautiful
-// UI's Flowchart (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md).
+// what is done, what runs now and what comes next.
 
 export type FlowState = 'done' | 'running' | 'now' | 'next' | 'skipped'
 

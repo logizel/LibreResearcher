@@ -1,6 +1,5 @@
 /*
- * The app's own screens (Projects, Activity, Inbox, Settings, Get started), in the Orca look:
- * small, dense text, faint borders, quiet controls. Colors are the tokens in @libre/ui.
+ * The app's own screens (Projects, Activity, Inbox, Settings, Get started): small, dense text, faint borders, quiet controls. Colors are the tokens in @libre/ui.
  */
 .app-screen {
   display: flex;

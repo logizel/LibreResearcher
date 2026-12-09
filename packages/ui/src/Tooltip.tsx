@@ -21,7 +21,7 @@ export interface TooltipProps {
   shortcut?: string
 }
 
-/** A small dark label shown on hover or focus. Styled after Orca's (MIT). */
+/** A small dark label shown on hover or focus. */
 export function Tooltip({ content, children, side = 'bottom', shortcut }: TooltipProps) {
   if (content === undefined || content === null) return children
   return (

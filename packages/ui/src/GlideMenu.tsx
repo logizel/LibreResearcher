@@ -2,8 +2,7 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 import { cn } from './cn'
 
 // One hover layer that glides between the rows of a menu, instead of each row lighting up on its
-// own. Adapted from Beautiful UI's GlideMenu (https://www.beautifului.dev/, MIT; see
-// THIRD_PARTY_NOTICES.md).
+// own.
 
 /**
  * Wrap rows marked `data-menu-row`. The highlight follows the mouse and keyboard focus. Pass

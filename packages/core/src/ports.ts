@@ -1,5 +1,4 @@
 import { PORT_NAMES, type Ports, PortUnavailableError } from '@libre/contracts'
-import { createFakePorts } from '@libre/contracts/testing'
 
 /** A stand-in whose every method rejects with `PortUnavailableError` for `name`. */
 function unavailablePort<K extends keyof Ports>(name: K): Ports[K] {
@@ -17,11 +16,9 @@ function unavailablePort<K extends keyof Ports>(name: K): Ports[K] {
 
 /**
  * Combines the ports each module provides. A port nobody provides becomes a stand-in that rejects
- * with `PortUnavailableError`. Two modules providing the same port is a wiring error. With `fakes`,
- * every port is the fixture-backed fake and `provided` is ignored.
+ * with `PortUnavailableError`. Two modules providing the same port is a wiring error.
  */
-export function wirePorts(provided: Partial<Ports>[], opts: { fakes?: boolean } = {}): Ports {
-  if (opts.fakes) return createFakePorts()
+export function wirePorts(provided: Partial<Ports>[]): Ports {
   const wired = new Map<keyof Ports, unknown>()
   for (const partial of provided) {
     for (const name of PORT_NAMES) {

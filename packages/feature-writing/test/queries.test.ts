@@ -1,61 +1,11 @@
-import { type ClaimId, ClaimIdSchema, newId, type SectionId } from '@libre/contracts'
-import { createFakePorts, fixtures } from '@libre/contracts/testing'
+import { ClaimIdSchema, newId, type SectionId } from '@libre/contracts'
+import { fixtures } from '@libre/contracts/testing'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
-import { verifyAndPersistClaimDeterministic } from '../src/checks/verifyDeterministic'
 import { wr_CheckResults, wr_Claims, wr_SectionVersions } from '../src/db/schema'
 import { setup } from './setup'
 
 describe('writing queries', () => {
-  it('seeds a demonstration section with valid and failing claims idempotently', async () => {
-    const { queries, project, events } = setup()
-
-    const first = (await queries.call('writing', 'sections.seedDemo', undefined)) as {
-      sectionId: SectionId
-      seeded: boolean
-    }
-    expect(first.seeded).toBe(true)
-    expect(events).toContainEqual({ type: 'data', module: 'writing', topic: 'sections' })
-    expect(events).toContainEqual({ type: 'data', module: 'writing', topic: 'claims' })
-
-    const second = (await queries.call('writing', 'sections.seedDemo', undefined)) as {
-      sectionId: SectionId
-      seeded: boolean
-    }
-    expect(second).toEqual({ sectionId: first.sectionId, seeded: false })
-
-    const list = (await queries.call('writing', 'sections.list', undefined)) as {
-      id: SectionId
-      title: string
-      latestVersion: number
-      claimCount: number
-    }[]
-    expect(list).toHaveLength(1)
-    expect(list[0]).toMatchObject({
-      id: first.sectionId,
-      title: 'Results (Sample)',
-      latestVersion: 1,
-      claimCount: 3,
-    })
-
-    const detail = (await queries.call('writing', 'sections.get', {
-      sectionId: first.sectionId,
-    })) as {
-      claims: { id: ClaimId; text: string }[]
-      versions: { version: number }[]
-    }
-    expect(detail.versions).toHaveLength(1)
-    expect(detail.claims).toHaveLength(3)
-
-    // Verify seeded claims deterministically: 1 passes deterministic checks, 2 fail.
-    const ports = createFakePorts()
-    const outcomes = await Promise.all(
-      detail.claims.map((c) => verifyAndPersistClaimDeterministic(project.db, ports, c.id)),
-    )
-    expect(outcomes.filter((o) => o.nextStatus === 'unchecked')).toHaveLength(1)
-    expect(outcomes.filter((o) => o.nextStatus === 'failed')).toHaveLength(2)
-  })
-
   it('saves sections, increments versions, preserves unchanged claim status, resets edited claims, and deletes obsolete claims', async () => {
     const { queries, project } = setup()
     const keepId = ClaimIdSchema.parse(newId('clm'))

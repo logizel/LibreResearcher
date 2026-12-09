@@ -11,7 +11,6 @@ import type {
 import {
   Button,
   featureCall,
-  Icon,
   invoke,
   LoadingState,
   PageHeader,
@@ -502,7 +501,7 @@ export function WritingWorkspace({
 }: {
   /** A line under the title, such as the chosen gap. */
   description?: ReactNode
-  /** More buttons beside "Load sample section", such as "Draft with AI". */
+  /** Buttons in the header, such as "Draft with AI". */
   actions?: ReactNode
   /** Shown between the header and the editor, such as word and claim counts. */
   summary?: ReactNode
@@ -570,25 +569,6 @@ export function WritingWorkspace({
     setSelectedSectionId(id)
   }
 
-  const handleLoadSample = async () => {
-    setBusyAction(true)
-    setActionError(null)
-    try {
-      const res = await featureCall<{ sectionId: SectionId; seeded: boolean }>(
-        'writing',
-        'sections.seedDemo',
-      )
-      setPendingSwitchId(null)
-      setActiveDirty(false)
-      setSelectedSectionId(res.sectionId)
-      sectionsQuery.reload()
-    } catch (e) {
-      setActionError(messageOf(e))
-    } finally {
-      setBusyAction(false)
-    }
-  }
-
   const handleCreateSection = async (e: FormEvent) => {
     e.preventDefault()
     const title = newTitle.trim()
@@ -626,19 +606,7 @@ export function WritingWorkspace({
           description ??
           'Write the paper section by section. Every claim links to the passage or run behind it.'
         }
-        actions={
-          <>
-            <Button
-              variant="ghost-muted"
-              disabled={busyAction}
-              onClick={() => void handleLoadSample()}
-            >
-              <Icon.FileText aria-hidden />
-              {busyAction ? 'Loading…' : 'Load sample section'}
-            </Button>
-            {actions}
-          </>
-        }
+        actions={actions}
       />
       {summary}
 
@@ -693,7 +661,7 @@ export function WritingWorkspace({
           {sectionsQuery.loading && sections.length === 0 ? (
             <LoadingState label="Loading sections" timer={false} />
           ) : sections.length === 0 ? (
-            <p className="wr-muted">No sections yet. Add one or load the sample section.</p>
+            <p className="wr-muted">No sections yet. Add one to start writing.</p>
           ) : (
             <ul className="wr-section-list">
               {sections.map((section) => (

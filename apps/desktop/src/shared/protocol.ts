@@ -23,7 +23,6 @@ export interface WorkerInit {
   resourcesPath: string
   /** The repo's `packages` folder. Only used when not packaged. */
   packagesDir: string
-  fakePorts: boolean
   fakeModels: boolean
   /** The app's own folder, for downloaded models and tools. */
   dataDir: string

@@ -11,7 +11,7 @@ let page: Page
 let projectDir: string
 
 /** The app gets its own profile, so it never touches real settings, keys or the system keyring. */
-async function launch(opts: { fakePorts: boolean } = { fakePorts: true }): Promise<void> {
+async function launch(): Promise<void> {
   const env: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (v !== undefined) env[k] = v
   // The test runner may itself be Electron-as-Node; the app must start as a real Electron app.
@@ -25,7 +25,6 @@ async function launch(opts: { fakePorts: boolean } = { fakePorts: true }): Promi
     cwd: desktopDir,
     env: {
       ...env,
-      LR_FAKE_PORTS: opts.fakePorts ? '1' : '',
       LR_FAKE_MODELS: '1',
       // Jobs and queries of the app's own test module, so this file needs no area's code.
       LR_TEST_MODULE: '1',
@@ -147,9 +146,7 @@ test('feature calls: data, binary data, files, errors and change events', async 
   })
 })
 
-test('without fake ports, the areas’ own ports are used', async () => {
-  await app.close()
-  await launch({ fakePorts: false })
+test('a job starts another job, on the areas’ own ports', async () => {
   await expect(nav('/jobs')).toBeVisible()
   await startJob('test.parent', null)
   await nav('/jobs').click()

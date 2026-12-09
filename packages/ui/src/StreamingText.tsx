@@ -3,8 +3,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { cn } from './cn'
 
 // An answer that streams in word by word, each word coming out of a blur, with its citations as
-// small chips in the text. Adapted from Beautiful UI's Streaming Text
-// (https://www.beautifului.dev/, MIT; see THIRD_PARTY_NOTICES.md); no demo data is used.
+// small chips in the text.
 
 export interface Citation {
   /** The number on the chip, such as 1. */
