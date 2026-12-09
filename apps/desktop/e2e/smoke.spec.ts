@@ -428,7 +428,8 @@ test('the assistant runs a slash command and shows the agent at work', async () 
   await expect(box).toHaveValue('/review ')
   await box.press('Enter')
   // The writing module's review job starts; with fake models it ends one way or the other.
-  await expect(page.getByText('Mock reviewing the draft')).toBeVisible()
+  // The title shows twice: in the activity list and on the working card.
+  await expect(page.getByText('Mock reviewing the draft').first()).toBeVisible()
   await box.fill('/nothing')
   await box.press('Escape')
   await box.press('Enter')

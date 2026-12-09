@@ -7,7 +7,7 @@ import { listTree, parseRequirements, readFolderSetup, treeHash } from '../src/f
 
 const dirs: string[] = []
 afterEach(() => {
-  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true })
+  for (const d of dirs.splice(0)) fs.rmSync(d, { recursive: true, force: true, maxRetries: 5 })
 })
 
 function tempDir(files: Record<string, string> = {}) {
