@@ -1,10 +1,11 @@
-import type { Project, ProjectCreateRequest, RecentProject } from '@libre/contracts'
+import type { Project, ProjectCreateRequest } from '@libre/contracts'
 import { Button, cn, PageHeader } from '@libre/ui'
 import { FolderOpen } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { createProject, planNotStarted } from '../setup'
 import { useAction } from '../useAction'
+import { useRecentProjects } from '../useRecentProjects'
 import { ProjectForm } from './ProjectForm'
 
 export function Projects({
@@ -18,12 +19,8 @@ export function Projects({
 }) {
   const { error, run } = useAction()
   const [busy, setBusy] = useState(false)
-  const [recent, setRecent] = useState<RecentProject[]>([])
+  const { recent, reload: reloadRecent } = useRecentProjects()
   const [planError, setPlanError] = useState<string | null>(null)
-
-  useEffect(() => {
-    window.libre.invoke('project:recent').then(setRecent, () => setRecent([]))
-  }, [])
 
   const change = (action: () => Promise<unknown>) =>
     run(async () => {
@@ -35,7 +32,7 @@ export function Projects({
         // Also after an error: the project that was open before may have changed.
         setBusy(false)
         await onOpened()
-        setRecent(await window.libre.invoke('project:recent'))
+        await reloadRecent()
       }
     })
 

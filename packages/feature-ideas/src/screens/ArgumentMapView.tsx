@@ -27,6 +27,11 @@ export function ArgumentMapView({
 
   return (
     <section className="idea-map flex flex-col gap-1" aria-label="Argument map">
+      {roots.length === 0 && (
+        <p className="text-xs text-muted-foreground">
+          The debate produced no arguments for this gap.
+        </p>
+      )}
       {roots.map(({ a, i }) => (
         <Node key={i} index={i} arg={a} all={map.arguments} passages={passages} depth={0} />
       ))}

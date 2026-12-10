@@ -78,6 +78,7 @@ export function Papers() {
   )
   const jobs = useJobs()
   const running = jobs.filter((j) => j.type.startsWith('literature.') && LIVE.has(j.status))
+  const screening = running.some((j) => j.type === 'literature.screen')
   const [filter, setFilter] = useState<Filter>('all')
   const [sort, setSort] = useState<Sort>('relevance')
   const [query, setQuery] = useState('')
@@ -174,8 +175,9 @@ export function Papers() {
             </Button>
             <Button
               variant="primary"
-              disabled={busy !== null || counts.undecided === 0}
+              disabled={busy !== null || screening || counts.undecided === 0}
               onClick={() => enqueue('literature.screen', {})}
+              title="The screening agent suggests include or exclude for every undecided paper"
             >
               <Icon.ListChecks aria-hidden />
               Screen papers
@@ -299,7 +301,7 @@ export function Papers() {
                 {shown} of {filtered.length.toLocaleString()}
               </span>
               <Button variant="ghost-muted" size="sm" onClick={() => setShown(shown + PAGE)}>
-                Show {Math.min(PAGE, filtered.length - shown)} more
+                Show {Math.min(PAGE, filtered.length - shown)} more of {filtered.length - shown}
               </Button>
             </div>
           )}

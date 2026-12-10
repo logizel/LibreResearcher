@@ -20,6 +20,8 @@ export function Alert({ children, variant = 'info', className }: AlertProps) {
   const { tone, Icon } = variants[variant]
   return (
     <div
+      // Errors are announced to screen readers the moment they appear.
+      role={variant === 'error' ? 'alert' : undefined}
       data-variant={variant}
       className={cn(
         'flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-sm',

@@ -106,7 +106,21 @@ export function Home() {
 function nextStep(
   data: LiteratureOverview | undefined,
 ): { to: string; title: string; detail: string } | null {
-  if (!data || data.papers === 0) return null
+  if (!data) return null
+  if (data.papers === 0) {
+    return {
+      to: '/literature/papers',
+      title: 'Find papers',
+      detail: 'Plan a search for your topic. The research agents then search the paper sources.',
+    }
+  }
+  if (data.included === 0 && data.undecided === 0) {
+    return {
+      to: '/literature/papers',
+      title: 'Search again',
+      detail: 'Every paper so far was excluded. Plan a new search with other terms.',
+    }
+  }
   if (data.included === 0) {
     return {
       to: '/literature/screening',

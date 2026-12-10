@@ -93,6 +93,7 @@ export function Screening() {
     )
 
   const rows = data?.papers ?? []
+  const undecided = rows.filter((row) => row.included === null).length
   const needle = query.trim().toLowerCase()
   const filtered = rows.filter(
     (row) => matches(row, filter) && (!needle || row.paper.title.toLowerCase().includes(needle)),
@@ -105,9 +106,14 @@ export function Screening() {
         title="Screening"
         description="The screening agent suggests include or exclude, with a reason. You make the call."
         actions={
-          <Button disabled={busy !== null || screening} variant="primary" onClick={askAgent}>
-            <Icon.Sparkles aria-hidden />
-            Ask the screening agent
+          <Button
+            disabled={busy !== null || screening || undecided === 0}
+            variant="primary"
+            onClick={askAgent}
+            title="The screening agent suggests include or exclude for every undecided paper"
+          >
+            <Icon.ListChecks aria-hidden />
+            Screen papers
           </Button>
         }
       />

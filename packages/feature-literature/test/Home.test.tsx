@@ -39,4 +39,29 @@ describe('literature home screen', () => {
     expect(screen.getByText('Extract evidence')).toBeTruthy()
     expect(screen.getByText(/72 included papers have no evidence yet/)).toBeTruthy()
   })
+
+  it('points a new project to its first search', async () => {
+    const empty: LiteratureOverview = {
+      ...overview,
+      papers: 0,
+      undecided: 0,
+      included: 0,
+      excluded: 0,
+      withPdf: 0,
+      includedWithText: 0,
+      chatMessages: 0,
+    }
+    window.libre = {
+      invoke: vi.fn(async (channel: string) =>
+        channel === 'feature:call' ? empty : undefined,
+      ) as unknown as LibreApi['invoke'],
+      on: () => () => {},
+    }
+    render(
+      <MemoryRouter>
+        <Home />
+      </MemoryRouter>,
+    )
+    expect(await screen.findByText('Find papers')).toBeTruthy()
+  })
 })
