@@ -1,10 +1,10 @@
-import type { RecentProject } from '@libre/contracts'
 import { Button } from '@libre/ui'
 import { FolderOpen, MessageSquare } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { AreaIcon, describePath } from '../shell/screens'
 import { useAction } from '../useAction'
+import { useRecentProjects } from '../useRecentProjects'
 
 /**
  * What a research screen shows while no project is open: one calm explanation and the ways to open
@@ -22,13 +22,9 @@ export function NoProject({
   openScreen: (path: string) => void
 }) {
   const { error, run } = useAction()
-  const [recent, setRecent] = useState<RecentProject[]>([])
+  const { recent } = useRecentProjects()
   const [busy, setBusy] = useState(false)
   const { title } = describePath(path)
-
-  useEffect(() => {
-    window.libre.invoke('project:recent').then(setRecent, () => setRecent([]))
-  }, [])
 
   const open = (dir: string | null) =>
     run(async () => {

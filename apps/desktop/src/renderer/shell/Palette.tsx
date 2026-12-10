@@ -1,12 +1,30 @@
-import type { RecentProject } from '@libre/contracts'
 import { CommandPalette, type PaletteItem, setTheme } from '@libre/ui'
 import { FolderOpen, Monitor, Moon, Play, Sun } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import { COMMANDS } from '../assistant/logic'
+import { useRecentProjects } from '../useRecentProjects'
 import { AreaIcon, appScreens, areaLinks } from './screens'
 
 /** The event the Assistant listens to, to run one of its `/` commands. */
 export const RUN_COMMAND_EVENT = 'lr:run-command'
+
+let pendingCommand: string | null = null
+
+/**
+ * Asks the Assistant to run a `/` command. The command waits here until the Assistant takes it, so
+ * it runs whether the Assistant is open already or mounts later, with no timer.
+ */
+export function requestCommand(id: string): void {
+  pendingCommand = id
+  window.dispatchEvent(new CustomEvent(RUN_COMMAND_EVENT))
+}
+
+/** The command waiting to run, if any. Taking it clears it, so it runs once. */
+export function takeCommand(): string | null {
+  const id = pendingCommand
+  pendingCommand = null
+  return id
+}
 
 /**
  * Ctrl/Cmd+K: every screen, the Assistant's commands, recent projects and the theme in one search.
@@ -25,21 +43,14 @@ export function Palette({
   hasProject: boolean
   onProjectOpened: () => Promise<void> | void
 }) {
-  const [recent, setRecent] = useState<RecentProject[]>([])
-
-  useEffect(() => {
-    if (!open) return
-    void window.libre
-      .invoke('project:recent')
-      .then(setRecent)
-      .catch(() => setRecent([]))
-  }, [open])
+  const { recent } = useRecentProjects(open)
 
   const items = useMemo<PaletteItem[]>(() => {
-    const screens: PaletteItem[] = [
+    const screens: (PaletteItem & { path: string })[] = [
       ...Object.entries(appScreens)
         .filter(([path]) => path !== '/welcome')
         .map(([path, s]) => ({
+          path,
           id: `screen:${path}`,
           label: s.title,
           group: 'Screens',
@@ -48,6 +59,7 @@ export function Palette({
           onSelect: () => openScreen(path),
         })),
       ...areaLinks.map((l) => ({
+        path: l.path,
         id: `screen:${l.path}`,
         label: l.label,
         group: 'Screens',
@@ -55,10 +67,11 @@ export function Palette({
         keywords: l.module,
         onSelect: () => openScreen(l.path),
       })),
-      ...COMMANDS.flatMap((c): PaletteItem[] =>
+      ...COMMANDS.flatMap((c): (PaletteItem & { path: string })[] =>
         c.action.kind === 'open'
           ? [
               {
+                path: c.action.path,
                 id: `screen:${c.action.path}:${c.id}`,
                 label: c.label,
                 group: 'Screens',
@@ -73,12 +86,13 @@ export function Palette({
     ]
     // One entry per screen: commands like /papers repeat an area's own link.
     const seen = new Set<string>()
-    const uniqueScreens = screens.filter((s) => {
-      const path = s.id.split(':')[1] ?? s.id
-      if (seen.has(path)) return false
-      seen.add(path)
-      return true
-    })
+    const uniqueScreens = screens
+      .filter((s) => {
+        if (seen.has(s.path)) return false
+        seen.add(s.path)
+        return true
+      })
+      .map(({ path: _path, ...item }) => item)
     const commands: PaletteItem[] = hasProject
       ? COMMANDS.filter((c) => c.action.kind === 'job').map((c) => ({
           id: `command:${c.id}`,
@@ -88,12 +102,8 @@ export function Palette({
           keywords: c.description,
           icon: <Play />,
           onSelect: () => {
+            requestCommand(c.id)
             openScreen('/assistant')
-            // The Assistant may mount only now, so the event waits a frame.
-            setTimeout(
-              () => window.dispatchEvent(new CustomEvent(RUN_COMMAND_EVENT, { detail: c.id })),
-              50,
-            )
           },
         }))
       : []

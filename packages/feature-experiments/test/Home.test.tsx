@@ -1,12 +1,25 @@
 // @vitest-environment jsdom
 import type { LibreApi } from '@libre/contracts'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render as rtlRender, screen } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { DockerStatus, GapsAnswer, SetupSummary } from '../src/protocol'
 import { Home } from '../src/screens/Home'
 
 // How to test a screen: the first line of this file gives the test a browser page.
 afterEach(cleanup)
+
+/** The screen inside a router, as in the app. `/ideas` shows a marker, to check the link. */
+function render(ui: React.ReactElement) {
+  return rtlRender(
+    <MemoryRouter initialEntries={['/experiments']}>
+      <Routes>
+        <Route path="/experiments" element={ui} />
+        <Route path="/ideas" element={<p>Ideas screen</p>} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
 
 function installFakeApi(docker: DockerStatus, setups: SetupSummary[] = []) {
   const gaps: GapsAnswer = { gaps: [], chosenId: null, error: null }
@@ -57,5 +70,12 @@ describe('experiments home screen', () => {
     render(<Home />)
     expect(await screen.findByText('docker was not found.')).toBeTruthy()
     expect(screen.queryByRole('checkbox')).toBeNull()
+  })
+
+  it('opens Ideas through the router when no gap is chosen yet', async () => {
+    installFakeApi(ready)
+    render(<Home />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Ideas' }))
+    expect(await screen.findByText('Ideas screen')).toBeTruthy()
   })
 })

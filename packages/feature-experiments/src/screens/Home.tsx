@@ -15,6 +15,7 @@ import {
   useJobs,
 } from '@libre/ui'
 import { useState } from 'react'
+import { useNavigate } from 'react-router'
 import { SetupReview } from '../approvals/SetupReview'
 import {
   DOCKER_DESKTOP_URL,
@@ -182,6 +183,7 @@ function DockerCard({ status, reload }: { status: DockerStatus; reload: () => vo
 }
 
 function StartCard({ dockerReady }: { dockerReady: boolean }) {
+  const navigate = useNavigate()
   const gaps = useFeatureCall<GapsAnswer>('experiments', 'gaps.list', {}, { topics: [] })
   const [gapId, setGapId] = useState<string>('')
   const { busy, error, run } = useAction()
@@ -218,7 +220,7 @@ function StartCard({ dockerReady }: { dockerReady: boolean }) {
         <p className="m-0 max-w-md text-sm text-muted-foreground">
           An experiment tests one research gap. Find gaps in Ideas, pick one, and come back here.
         </p>
-        <Button className="mt-2" onClick={() => window.location.assign('#/ideas')}>
+        <Button className="mt-2" onClick={() => navigate('/ideas')}>
           <Icon.Lightbulb aria-hidden />
           Open Ideas
         </Button>

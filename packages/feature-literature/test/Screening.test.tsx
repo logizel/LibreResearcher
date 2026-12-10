@@ -85,12 +85,32 @@ describe('screening screen', () => {
     expect(screen.queryByText('Kept')).toBeNull()
     expect(screen.getByText('Waiting')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Ask the screening agent' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Screen papers' }))
     await vi.waitFor(() =>
       expect(calls).toContainEqual([
         'jobs:enqueue',
         { module: 'literature', type: 'literature.screen', input: {} },
       ]),
     )
+  })
+
+  it('cannot start the screening agent when every paper is decided', async () => {
+    fakeApp((channel, arg) => {
+      if (channel === 'jobs:list') return []
+      if (channel === 'feature:call' && (arg as { name: string }).name === 'papers.list') {
+        return { papers: [paper('pap_1', 'Kept', true)], searchLog: [] }
+      }
+      return undefined
+    })
+
+    render(
+      <MemoryRouter>
+        <Screening />
+      </MemoryRouter>,
+    )
+
+    expect(await screen.findByText('Kept')).toBeTruthy()
+    const button = screen.getByRole('button', { name: 'Screen papers' }) as HTMLButtonElement
+    expect(button.disabled).toBe(true)
   })
 })

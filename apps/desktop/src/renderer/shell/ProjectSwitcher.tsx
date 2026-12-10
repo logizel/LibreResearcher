@@ -1,4 +1,4 @@
-import type { Project, RecentProject } from '@libre/contracts'
+import type { Project } from '@libre/contracts'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,6 +9,7 @@ import {
 } from '@libre/ui'
 import { Check, ChevronsUpDown, FolderOpen, FolderPlus, List } from 'lucide-react'
 import { useState } from 'react'
+import { useRecentProjects } from '../useRecentProjects'
 
 /** The open project's name at the top of the sidebar; a menu to switch to another. */
 export function ProjectSwitcher({
@@ -20,7 +21,8 @@ export function ProjectSwitcher({
   onOpened: () => Promise<void>
   openScreen: (path: string) => void
 }) {
-  const [recent, setRecent] = useState<RecentProject[]>([])
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { recent } = useRecentProjects(menuOpen)
 
   const open = async (dir: string) => {
     try {
@@ -41,11 +43,7 @@ export function ProjectSwitcher({
   const initial = (project?.name.trim().charAt(0) || '?').toUpperCase()
 
   return (
-    <DropdownMenu
-      onOpenChange={(isOpen) => {
-        if (isOpen) window.libre.invoke('project:recent').then(setRecent, () => setRecent([]))
-      }}
-    >
+    <DropdownMenu onOpenChange={setMenuOpen}>
       <DropdownMenuTrigger asChild>
         <button
           type="button"

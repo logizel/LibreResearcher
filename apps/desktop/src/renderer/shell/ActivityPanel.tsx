@@ -16,6 +16,7 @@ import { type ReactNode, useState } from 'react'
 import { approvalView } from '../approvalViews'
 import { APPROVAL_TITLES } from '../assistant/logic'
 import { ErrorNote } from '../ErrorNote'
+import { RawProposal } from '../RawProposal'
 import { useAction } from '../useAction'
 import { useRespond } from '../useRespond'
 import { AreaIcon, areaLabel, jobTitle } from './screens'
@@ -258,21 +259,19 @@ function PanelApproval({
   open: (path: string) => void
 }) {
   const View = approvalView(approval, jobs)
-  const [raw, setRaw] = useState(false)
-  const title = APPROVAL_TITLES[approval.kind]
-  if (!View) return <ApprovalCard approval={approval} onRespond={onRespond} title={title} />
+  if (!View) {
+    return (
+      <ApprovalCard
+        approval={approval}
+        onRespond={onRespond}
+        title={APPROVAL_TITLES[approval.kind]}
+      />
+    )
+  }
   return (
     <div className="flex flex-col gap-2 rounded-xl border border-warning/40 bg-card p-3">
       <View approval={approval} onRespond={onRespond} open={open} />
-      <button
-        type="button"
-        aria-expanded={raw}
-        onClick={() => setRaw(!raw)}
-        className="self-start text-xs text-muted-foreground hover:text-foreground"
-      >
-        {raw ? 'Hide the details' : 'Everything, or edit'}
-      </button>
-      {raw && <ApprovalCard approval={approval} onRespond={onRespond} title={title} />}
+      <RawProposal approval={approval} onRespond={onRespond} />
     </div>
   )
 }

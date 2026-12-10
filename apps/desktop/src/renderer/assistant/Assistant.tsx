@@ -1,4 +1,4 @@
-import { appRoutes, type Job, type PassageId, type RecentProject } from '@libre/contracts'
+import { appRoutes, type Job, type PassageId } from '@libre/contracts'
 import {
   AgentTask,
   AssistantMessage,
@@ -23,10 +23,11 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { ErrorNote } from '../ErrorNote'
 import { ConnectModelForm } from '../screens/ConnectModel'
 import { planNotStarted, type SetupStatus } from '../setup'
-import { RUN_COMMAND_EVENT } from '../shell/Palette'
+import { RUN_COMMAND_EVENT, takeCommand } from '../shell/Palette'
 import { areaLabel } from '../shell/screens'
 import type { Workspace } from '../store'
 import { useAction } from '../useAction'
+import { useRecentProjects } from '../useRecentProjects'
 import { useRespond } from '../useRespond'
 import { ApprovalBlock } from './ApprovalBlock'
 import {
@@ -148,15 +149,8 @@ function NoProject({ setup, onChanged }: AssistantProps) {
   const [draft, setDraft] = useState('')
   const [topic, setTopic] = useState<string | null>(null)
   const [notes, setNotes] = useState<LocalNote[]>([])
-  const [recent, setRecent] = useState<RecentProject[]>([])
+  const { recent } = useRecentProjects()
   const { error, run } = useAction()
-
-  useEffect(() => {
-    void window.libre
-      .invoke('project:recent')
-      .then(setRecent)
-      .catch(() => setRecent([]))
-  }, [])
 
   const send = () => {
     const text = draft.trim()
@@ -441,14 +435,16 @@ function ProjectAssistant({ workspace, setup, onChanged, open }: AssistantProps)
   const latestRun = useRef(runCommand)
   latestRun.current = runCommand
   useEffect(() => {
-    const onRun = (e: Event) => {
-      const id = (e as CustomEvent<string>).detail
+    const onRun = () => {
+      const id = takeCommand()
       const command = COMMANDS.find((c) => c.id === id)
       if (!command) return
       setNotes((n) => [...n, note('researcher', `/${command.id}`)])
       void latestRun.current(command, '')
     }
     window.addEventListener(RUN_COMMAND_EVENT, onRun)
+    // A command picked before this screen mounted waits for it.
+    onRun()
     return () => window.removeEventListener(RUN_COMMAND_EVENT, onRun)
   }, [])
 
