@@ -63,6 +63,20 @@ describe('model choice', () => {
     expect(c([gpt, claude])).toBeNull()
   })
 
+  it('lets one gateway give both claim checkers, when two makers made them', () => {
+    const kilo: ProviderConfig = {
+      id: 'kilo',
+      kind: 'openai-compatible',
+      baseURL: 'https://api.kilo.ai/api/gateway',
+      family: 'kilo',
+    }
+    const model = (modelId: string) => ({ providerId: 'kilo', modelId })
+    const c = (a: string, b: string) =>
+      checkerProblem({ fallback: null, own: {}, checker: [model(a), model(b)] }, [kilo])
+    expect(c('nvidia/nemotron:free', 'prime-intellect/intellect-4:free')).toBeNull()
+    expect(c('nvidia/nemotron:free', 'nvidia/nemotron-ultra:free')).toMatch(/different families/)
+  })
+
   it('finds the preset a provider came from by its address', () => {
     expect(presetOf(providers[0] as ProviderConfig)?.label).toBe('Groq')
     expect(

@@ -40,6 +40,47 @@ describe('ModelAssignmentsSchema', () => {
     expect(ModelAssignmentsSchema.safeParse(cfg).success).toBe(true)
   })
 
+  // A gateway serves models of many makers under one key, and names the maker first in each id.
+  describe('two models of one gateway', () => {
+    const pair = (baseURL: string, a: string, b: string) =>
+      ModelAssignmentsSchema.safeParse({
+        providers: [{ id: 'g', kind: 'openai-compatible', baseURL, family: 'gateway' }],
+        assignments: [
+          {
+            agentId: 'claimChecker',
+            models: [
+              { providerId: 'g', modelId: a },
+              { providerId: 'g', modelId: b },
+            ],
+          },
+        ],
+      }).success
+    const KILO = 'https://api.kilo.ai/api/gateway'
+
+    it('accepts models of two makers', () => {
+      expect(pair(KILO, 'nvidia/nemotron:free', 'prime-intellect/intellect-4:free')).toBe(true)
+      expect(pair('https://openrouter.ai/api/v1', 'openai/gpt-oss', 'qwen/qwen3')).toBe(true)
+    })
+
+    it('rejects two models of one maker, also behind a "latest" alias', () => {
+      expect(pair(KILO, 'nvidia/nemotron-a', 'nvidia/nemotron-b')).toBe(false)
+      expect(pair(KILO, 'recursive/flint-v1.1', '~Recursive/flint-latest')).toBe(false)
+    })
+
+    it('rejects a model whose maker is not known', () => {
+      expect(pair(KILO, 'nvidia/nemotron', 'kilo-auto/free')).toBe(false)
+      expect(pair(KILO, 'nvidia/nemotron', 'openrouter/free')).toBe(false)
+      expect(pair(KILO, 'nvidia/nemotron', 'stealth/glyph-cluster')).toBe(false)
+      expect(pair(KILO, 'nvidia/nemotron', 'some-model')).toBe(false)
+    })
+
+    it('trusts maker names only on known gateways', () => {
+      expect(pair('http://localhost:1234/v1', 'community/qwen3', 'qwen/qwen3')).toBe(false)
+      expect(pair('https://kilo.ai.example.com/v1', 'a/x', 'b/y')).toBe(false)
+      expect(pair('not a url', 'a/x', 'b/y')).toBe(false)
+    })
+  })
+
   it('rejects a claimChecker with other than exactly two models', () => {
     const one = {
       providers,

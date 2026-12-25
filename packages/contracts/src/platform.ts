@@ -32,13 +32,48 @@ export const ProviderConfigSchema = z.object({
   id: z.string(),
   kind: z.enum(['openai', 'anthropic', 'google', 'openai-compatible']),
   baseURL: z.string().optional(),
-  /** Model family (e.g. "gpt", "claude"). The claim checker needs two different families. */
+  /** Model family (e.g. "gpt", "claude"). The claim checker needs two; see `differentFamilies`. */
   family: z.string(),
 })
 export type ProviderConfig = z.infer<typeof ProviderConfigSchema>
 
 export const ModelRefSchema = z.object({ providerId: z.string(), modelId: z.string() })
 export type ModelRef = z.infer<typeof ModelRefSchema>
+
+/** Servers that offer models of many makers, with ids that start with the maker's name. */
+const GATEWAY_HOSTS = new Set(['openrouter.ai', 'api.kilo.ai', 'api.groq.com'])
+/** First parts of an id that do not say who made the model: routers and anonymous previews. */
+const NOT_A_MAKER = new Set(['kilo-auto', 'openrouter', 'stealth'])
+
+/** Who made a gateway's model: "nvidia" for "nvidia/nemotron:free". Null when it is not known. */
+function makerOf(provider: ProviderConfig, modelId: string): string | null {
+  let host: string
+  try {
+    host = new URL(provider.baseURL ?? '').hostname
+  } catch {
+    return null
+  }
+  const maker = modelId
+    .trim()
+    .toLowerCase()
+    .match(/^~?([^/]+)\/./)?.[1]
+  return maker && GATEWAY_HOSTS.has(host) && !NOT_A_MAKER.has(maker) ? maker : null
+}
+
+/**
+ * Whether two models can check each other: their providers have different families, or they are
+ * models of two known makers on a gateway. A maker may still have built on another one's model,
+ * which an id does not show.
+ */
+export function differentFamilies(a: ModelRef, b: ModelRef, providers: ProviderConfig[]): boolean {
+  const pa = providers.find((p) => p.id === a.providerId)
+  const pb = providers.find((p) => p.id === b.providerId)
+  if (!pa || !pb) return false
+  if (pa.family !== pb.family) return true
+  const makerA = makerOf(pa, a.modelId)
+  const makerB = makerOf(pb, b.modelId)
+  return makerA !== null && makerB !== null && makerA !== makerB
+}
 
 export const ModelAssignmentSchema = z
   .object({ agentId: AgentIdSchema, models: z.array(ModelRefSchema) })
@@ -66,7 +101,7 @@ export const ModelAssignmentsSchema = z
     assignments: z.array(ModelAssignmentSchema),
   })
   .superRefine((cfg, ctx) => {
-    const familyById = new Map(cfg.providers.map((p) => [p.id, p.family]))
+    const known = new Set(cfg.providers.map((p) => p.id))
     const seen = new Set<string>()
     cfg.assignments.forEach((a, i) => {
       if (seen.has(a.agentId)) {
@@ -78,22 +113,29 @@ export const ModelAssignmentsSchema = z
       }
       seen.add(a.agentId)
 
-      const families = new Set<string>()
       for (const [j, m] of a.models.entries()) {
-        const family = familyById.get(m.providerId)
-        if (family === undefined) {
+        if (!known.has(m.providerId)) {
           ctx.addIssue({
             code: 'custom',
             path: ['assignments', i, 'models', j, 'providerId'],
             message: `unknown provider "${m.providerId}"`,
           })
-        } else families.add(family)
+        }
       }
-      if (a.agentId === 'claimChecker' && a.models.length === 2 && families.size === 1) {
+      const [first, second] = a.models
+      if (
+        a.agentId === 'claimChecker' &&
+        a.models.length === 2 &&
+        first &&
+        second &&
+        known.has(first.providerId) &&
+        known.has(second.providerId) &&
+        !differentFamilies(first, second, cfg.providers)
+      ) {
         ctx.addIssue({
           code: 'custom',
           path: ['assignments', i, 'models'],
-          message: 'claimChecker models must come from providers of different families',
+          message: 'claimChecker models must be of different families',
         })
       }
     })
