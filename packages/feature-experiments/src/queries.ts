@@ -1,6 +1,6 @@
 import type { QueryHandler } from '@libre/contracts'
 import { z } from 'zod'
-import { getRunRow, listSetupSummaries, runsOf, toRunSummary } from './db/store'
+import { getRunRow, getSetup, listSetupSummaries, runsOf, toRunSummary } from './db/store'
 import { createDocker } from './docker/cli'
 import { dockerStatus } from './docker/status'
 import type { GapsAnswer, RunSummary } from './protocol'
@@ -48,7 +48,10 @@ export const queries: Record<string, QueryHandler<any>> = {
 
   'runs.list': {
     input: z.object({ setupId: z.string() }),
-    run: (ctx, { setupId }): RunSummary[] => runsOf(ctx.db, setupId).map(toRunSummary),
+    run: (ctx, { setupId }): RunSummary[] => {
+      const metric = getSetup(ctx.db, setupId)?.metric
+      return runsOf(ctx.db, setupId).map((row) => toRunSummary(row, metric))
+    },
   } satisfies QueryHandler<{ setupId: string }>,
 
   /** The end of a run's log, as text. */

@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { FeatureModule } from '@libre/contracts'
+import type { AgentId, FeatureModule, ModelRegistry } from '@libre/contracts'
 import { createFakePorts } from '@libre/contracts/testing'
 import {
   coreMigrationsFolder,
@@ -12,6 +12,7 @@ import {
   openProject,
   type ProjectHandle,
   type RunnerEvent,
+  UnassignedAgentError,
 } from '@libre/core'
 import { afterEach } from 'vitest'
 import { migrationsFolder } from '../src/migrations'
@@ -47,7 +48,9 @@ afterEach(() => {
 })
 
 /** A new project in a temporary folder, with this module's jobs and queries ready to run. */
-export function setup(opts: { module?: FeatureModule; fakeScript?: string[] } = {}) {
+export function setup(
+  opts: { module?: FeatureModule; fakeScript?: string[]; unassigned?: AgentId } = {},
+) {
   const module = opts.module ?? experimentsModule
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libre-experiments-'))
   tmpDirs.push(dir)
@@ -57,12 +60,19 @@ export function setup(opts: { module?: FeatureModule; fakeScript?: string[] } = 
   ])
   projects.push(project)
   const events: RunnerEvent[] = []
-  const models = createModelRegistry({
+  const registry = createModelRegistry({
     settings: { providers: [], assignments: [] },
     getKey: () => null,
     fake: true,
     fakeScript: opts.fakeScript,
   })
+  const models: ModelRegistry = {
+    ...registry,
+    forAgent: (id) => {
+      if (id === opts.unassigned) throw new UnassignedAgentError(id)
+      return registry.forAgent(id)
+    },
+  }
   const shared = {
     project,
     modules: [module],

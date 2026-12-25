@@ -1,7 +1,13 @@
 import type { ApprovalViewProps } from '@libre/contracts'
-import { Button, CodeBlock, cn, Input, Label, Select, Textarea, ValuePill } from '@libre/ui'
+import { Alert, Button, CodeBlock, cn, Input, Label, Select, Textarea, ValuePill } from '@libre/ui'
 import { useState } from 'react'
-import { LIMIT_BOUNDS, type SetupProposal, SetupProposalSchema } from '../protocol'
+import {
+  conditionLabel,
+  DEFAULT_LIMITS,
+  LIMIT_BOUNDS,
+  type SetupProposal,
+  SetupProposalSchema,
+} from '../protocol'
 
 type Script = keyof SetupProposal['files']
 const SCRIPTS: { file: Script; what: string }[] = [
@@ -44,6 +50,7 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
     goal?: SetupProposal['goal']
     runs?: number
     minutesPerRun?: number
+    repeats?: number
   }>({})
 
   if (!parsed.success) return null
@@ -56,6 +63,7 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
       ...original.limits,
       runs: edits.runs ?? original.limits.runs,
       minutesPerRun: edits.minutesPerRun ?? original.limits.minutesPerRun,
+      repeats: edits.repeats ?? original.limits.repeats ?? DEFAULT_LIMITS.repeats,
     },
   }
   const changed = JSON.stringify(s) !== JSON.stringify(original)
@@ -63,6 +71,8 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
   const problem = check.success
     ? null
     : check.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ')
+  const compare = s.design === 'compare'
+  const start = compare ? 'run the comparison' : 'run the baseline'
   const madeBy = original.files['prepare.py'] !== null
   const scripts = SCRIPTS.filter((x) => s.files[x.file] !== null)
   const current = s.files[tab] ?? s.files['method.py']
@@ -74,8 +84,39 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
           ? 'The experiment agent wrote this setup for the gap '
           : 'The setup comes from your folder, for the gap '}
         <span className="font-medium">“{s.gap.description}”</span>. Approving locks the data,
-        eval.py and the metric, then runs the baseline.
+        eval.py and the metric, then {compare ? 'runs the comparison' : 'runs the baseline'}.
       </p>
+
+      {s.trial && (
+        <Alert variant={s.trial.ok ? 'success' : 'warning'}>
+          {s.trial.message}
+          {s.trial.ok && ' That shows they work, not that the experiment is a good one.'}
+        </Alert>
+      )}
+
+      {compare && s.conditions && (
+        <div className="exp-conditions flex flex-col gap-2 rounded-lg border border-border bg-card p-3 text-xs">
+          {s.question && <p className="m-0 text-sm font-medium">{s.question}</p>}
+          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+            {s.conditions.map((c) => (
+              <li key={c.name}>
+                <span className="font-medium">{c.name}</span>
+                {c.description && <span className="text-muted-foreground">: {c.description}</span>}
+                {c.settings.length > 1 && (
+                  <div className="font-mono text-2xs text-muted-foreground">
+                    tries{' '}
+                    {c.settings.map((x) => conditionLabel({ ...c, name: '' }, x).trim()).join(' ')}
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+          <p className="m-0 text-muted-foreground">
+            Each condition gets the same number of settings and the same seeds. Its best setting is
+            measured again on fresh seeds. Check that only the thing you ask about differs.
+          </p>
+        </div>
+      )}
 
       <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg border border-border bg-card p-3 sm:grid-cols-4">
         <Fact label="Metric">
@@ -84,9 +125,19 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
           </ValuePill>
         </Fact>
         <Fact label="Python">{s.python}</Fact>
-        <Fact label="Changes per job">{s.limits.runs}</Fact>
+        {compare ? (
+          <Fact label="Conditions">{s.conditions?.length}</Fact>
+        ) : (
+          <Fact label="Changes per job">{s.limits.runs}</Fact>
+        )}
+        {s.sanity && (
+          <Fact label="A run counts only if">
+            {s.sanity.metric} {s.sanity.op} {s.sanity.value}
+          </Fact>
+        )}
         <Fact label="Per run">
-          {s.limits.minutesPerRun} min · {s.limits.memoryGb} GB · {s.limits.cpus} CPU
+          {s.limits.minutesPerRun} min · {s.limits.memoryGb} GB · {s.limits.cpus} CPU ·{' '}
+          {s.limits.repeats ?? DEFAULT_LIMITS.repeats} seeds
         </Fact>
         <Fact label="Network">
           <span className={cn(s.network.runs && 'font-medium text-warning-text')}>
@@ -176,14 +227,27 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
             <option value="minimize">minimize</option>
           </Select>
         </Label>
+        {!compare && (
+          <Label className="flex flex-col gap-1 text-xs font-medium">
+            Changes per job
+            <Input
+              type="number"
+              min={LIMIT_BOUNDS.runs.min}
+              max={LIMIT_BOUNDS.runs.max}
+              value={s.limits.runs}
+              onChange={(e) => setEdits({ ...edits, runs: Number(e.target.value) })}
+              className="h-8 text-xs"
+            />
+          </Label>
+        )}
         <Label className="flex flex-col gap-1 text-xs font-medium">
-          Changes per job
+          Seeds per method
           <Input
             type="number"
-            min={LIMIT_BOUNDS.runs.min}
-            max={LIMIT_BOUNDS.runs.max}
-            value={s.limits.runs}
-            onChange={(e) => setEdits({ ...edits, runs: Number(e.target.value) })}
+            min={LIMIT_BOUNDS.repeats.min}
+            max={LIMIT_BOUNDS.repeats.max}
+            value={s.limits.repeats ?? DEFAULT_LIMITS.repeats}
+            onChange={(e) => setEdits({ ...edits, repeats: Number(e.target.value) })}
             className="h-8 text-xs"
           />
         </Label>
@@ -239,7 +303,7 @@ export function SetupReview({ approval, onRespond }: ApprovalViewProps) {
               onRespond(changed ? { decision: 'edited', value: s } : { decision: 'approved' })
             }
           >
-            {changed ? 'Approve my changes and run the baseline' : 'Approve and run the baseline'}
+            {changed ? `Approve my changes and ${start}` : `Approve and ${start}`}
           </Button>
           <Button size="sm" variant="ghost-muted" onClick={() => setRejecting(true)}>
             Reject

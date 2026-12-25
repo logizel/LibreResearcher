@@ -15,6 +15,27 @@
       "when": 1796581411429,
       "tag": "0001_experiments",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1797789748074,
+      "tag": "0002_odd_nebula",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1797996967564,
+      "tag": "0003_flippant_pride",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1798032691060,
+      "tag": "0004_wild_juggernaut",
+      "breakpoints": true
     }
   ]
 }
