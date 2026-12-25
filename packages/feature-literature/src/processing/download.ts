@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { lit_Papers } from '../db/schema'
 import { coreClient } from '../sources/core'
-import { createSourceHttp } from '../sources/http'
+import { createSourceHttp, sourceHttp } from '../sources/http'
 import type { SourceContext, SourceHttp } from '../sources/types'
 import { unpaywallLookup } from '../sources/unpaywall'
 
@@ -43,7 +43,7 @@ interface EuropePmcAnswer {
 
 function sourceContext(ctx: DownloadContext): SourceContext {
   return {
-    http: ctx.http ?? createSourceHttp({ fetch: ctx.fetch }),
+    http: ctx.http ?? (ctx.fetch ? createSourceHttp({ fetch: ctx.fetch }) : sourceHttp()),
     secret: ctx.secret,
     settings: ctx.settings,
     signal: ctx.signal,

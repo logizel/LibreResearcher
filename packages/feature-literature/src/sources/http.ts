@@ -35,7 +35,7 @@ interface CacheEntry {
 
 /**
  * A small JSON client for the source APIs. It waits between calls to the same source, caches a
- * successful answer for ten minutes by default, retries once after 429/503, and never puts the URL
+ * successful answer for ten minutes by default, retries twice after 429/503, and never puts the URL
  * (which may carry a key) into an error.
  */
 export function createSourceHttp(opts: SourceHttpOptions = {}): SourceHttp {
@@ -45,31 +45,35 @@ export function createSourceHttp(opts: SourceHttpOptions = {}): SourceHttp {
     opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const limits = { ...DEFAULT_RATE_LIMITS, ...opts.rateLimits }
   const ttlMs = opts.cacheTtlMs ?? DEFAULT_TTL_MS
-  const lastAt = new Map<SourceId, number>()
+  /** When each source may be called next. A request books its turn before it waits for it. */
+  const nextAt = new Map<SourceId, number>()
   const cache = new Map<string, CacheEntry>()
 
   async function request<T>(
     source: SourceId,
     url: string,
     o: { headers?: Record<string, string>; ttlMs?: number; signal?: AbortSignal } | undefined,
-    signal: AbortSignal,
     parse: (res: Response) => Promise<T>,
   ): Promise<T> {
-    const last = lastAt.get(source)
-    if (last !== undefined) {
-      const wait = last + limits[source] - now()
-      if (wait > 0) await sleep(wait)
-    }
-    lastAt.set(source, now())
+    const turn = Math.max(now(), nextAt.get(source) ?? 0)
+    nextAt.set(source, turn + limits[source])
+    const queued = turn - now()
+    if (queued > 0) await sleep(queued)
+    o?.signal?.throwIfAborted()
 
+    // The time limit starts here, so a long queue does not use it up.
+    const signal = o?.signal
+      ? AbortSignal.any([o.signal, AbortSignal.timeout(TIMEOUT_MS)])
+      : AbortSignal.timeout(TIMEOUT_MS)
     let res = await doFetch(url, { headers: o?.headers, signal })
     for (let retry = 0; retry < RETRIES && (res.status === 429 || res.status === 503); retry++) {
       // Retry-After in seconds, when the source sends it; otherwise a little longer each time.
       const asked = Number(res.headers.get('retry-after')) * 1000
       const wait = Number.isFinite(asked) && asked > 0 ? asked : RETRY_WAIT_MS * 3 ** retry
       if (wait > MAX_RETRY_WAIT_MS) break
+      // Requests waiting behind this one wait for the source too.
+      nextAt.set(source, Math.max(nextAt.get(source) ?? 0, now() + wait + limits[source]))
       await sleep(wait)
-      lastAt.set(source, now())
       res = await doFetch(url, { headers: o?.headers, signal })
     }
     if (res.status === 429) {
@@ -83,6 +87,7 @@ export function createSourceHttp(opts: SourceHttpOptions = {}): SourceHttp {
     if (!res.ok) throw new Error(`${source} answered HTTP ${res.status}`)
 
     const value = await parse(res)
+    for (const [key, entry] of cache) if (entry.expires <= now()) cache.delete(key)
     cache.set(`${source}\n${url}`, { expires: now() + (o?.ttlMs ?? ttlMs), value })
     return value
   }
@@ -98,10 +103,7 @@ export function createSourceHttp(opts: SourceHttpOptions = {}): SourceHttp {
     if (hit && hit.expires > now()) return hit.value as T
     if (hit) cache.delete(key)
 
-    const signal = o?.signal
-      ? AbortSignal.any([o.signal, AbortSignal.timeout(TIMEOUT_MS)])
-      : AbortSignal.timeout(TIMEOUT_MS)
-    return request<T>(source, url, o, signal, parse)
+    return request<T>(source, url, o, parse)
   }
 
   return {
@@ -132,4 +134,15 @@ export function createSourceHttp(opts: SourceHttpOptions = {}): SourceHttp {
       return fetchWith(source, url, o, (res) => res.text())
     },
   }
+}
+
+let shared: SourceHttp | undefined
+
+/**
+ * The client every search of the app shares. The limits are per source, not per job, so research
+ * jobs that run side by side must wait in the same queue.
+ */
+export function sourceHttp(): SourceHttp {
+  shared ??= createSourceHttp()
+  return shared
 }

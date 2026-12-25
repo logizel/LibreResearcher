@@ -83,7 +83,8 @@ const papersList: QueryHandler<Record<string, never>> = {
       .select()
       .from(lit_SearchLog)
       .orderBy(desc(lit_SearchLog.ts))
-      .limit(50)
+      // Enough for every search of a review: the screen counts failures per source from this.
+      .limit(1000)
       .all()
       .reverse()
       .map((row) => ({

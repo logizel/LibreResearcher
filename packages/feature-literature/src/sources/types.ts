@@ -45,6 +45,8 @@ export interface CitationResult {
 /** One scholarly API. `citations` is present only for the two with a citation graph. */
 export interface SourceClient {
   id: SourceId
+  /** A source that refuses every search without this key. It is skipped when the key is missing. */
+  needsKey?: SecretId
   search(req: SearchRequest, ctx: SourceContext): Promise<SourcePaper[]>
   citations?(paper: Paper, ctx: SourceContext): Promise<CitationResult>
 }

@@ -90,4 +90,45 @@ describe('literature.research', () => {
     expect(project.sqlite.prepare('select count(*) c from lit_search_log').get()).toEqual({ c: 1 })
     expect(events).toContainEqual({ type: 'data', module: 'literature', topic: 'papers' })
   })
+
+  it('asks a busy source again later, and then counts it as searched', async () => {
+    let calls = 0
+    const waits: number[] = []
+    const { project, runner, events } = setup({
+      module: createLiteratureModule({
+        research: {
+          clients: [
+            {
+              id: 'openalex',
+              search: async () => {
+                calls++
+                if (calls === 1) throw new Error('openalex is limiting requests (HTTP 429).')
+                return [found]
+              },
+            },
+            { id: 'arxiv', search: async () => [noId] },
+          ],
+          citationClients: [],
+          wait: async (ms) => void waits.push(ms),
+        },
+      }),
+    })
+    savePlan(project.db, { jobId: 'job_seed', input, output: plan, approved: true })
+    runner.enqueue('literature', 'literature.research', {
+      subQuestion: { id: 'q1', text: 'How?' },
+      queries: [{ subQuestionId: 'q1', text: 'graph', synonyms: [] }],
+    })
+    await runner.tick()
+    expect(waits).toEqual([30_000])
+    expect(calls).toBe(2)
+    expect(
+      project.sqlite.prepare('select source, result_count n, error from lit_search_log').all(),
+    ).toEqual(
+      expect.arrayContaining([
+        { source: 'openalex', n: 1, error: null },
+        { source: 'arxiv', n: 1, error: null },
+      ]),
+    )
+    expect(JSON.stringify(events)).not.toContain('searches failed')
+  })
 })

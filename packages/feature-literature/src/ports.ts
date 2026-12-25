@@ -5,6 +5,7 @@ import { getPassage, listVisiblePassages } from './db/passages'
 import { latestApprovedBrief } from './db/plans'
 import { lit_SearchLog } from './db/schema'
 import { listEvidence } from './db/screening'
+import { safeReason } from './processing/download'
 import { createTransformersEmbedder, type Embedder } from './processing/embed'
 import { createTransformersReranker, type Reranker } from './processing/rerank'
 import { searchLibrary } from './search/library'
@@ -60,6 +61,20 @@ export function createPorts(base: BaseContext, deps: PortDeps = {}): Partial<Por
           { text: q.text, yearFrom: q.yearFrom, yearTo: q.yearTo, limit: q.limit ?? 20 },
         )
         return result.papers
+      },
+      async searchReport(q) {
+        const result = await searchSources(
+          { db: base.db, secret: base.secret, settings: base.settings, signal: q.signal },
+          { text: q.text, yearFrom: q.yearFrom, yearTo: q.yearTo, limit: q.limit ?? 20 },
+        )
+        const failed = new Set(result.errors.map((e) => e.source))
+        return {
+          papers: result.papers,
+          searched: [
+            ...new Set(result.searchLog.map((e) => e.source).filter((s) => !failed.has(s))),
+          ],
+          failed: result.errors.map((e) => ({ source: e.source, message: safeReason(e.message) })),
+        }
       },
     },
     passages: {

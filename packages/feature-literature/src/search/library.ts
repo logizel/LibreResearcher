@@ -1,5 +1,5 @@
 import type { PaperId, Passage, PassageHit, PassageId } from '@libre/contracts'
-import { inArray, sql } from 'drizzle-orm'
+import { inArray, type SQL, sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { passageFromRow } from '../db/passages'
 import { lit_Passages } from '../db/schema'
@@ -29,12 +29,21 @@ const DEFAULT_RESULTS = 12
 const CANDIDATES = 50
 const FTS_BONUS = 0.1
 
-function ftsMatches(db: BetterSQLite3Database, text: string): Set<string> {
+/** A condition that keeps the papers asked for, inside the query: after its limit is too late. */
+const among = (column: SQL, paperIds: PaperId[] | undefined): SQL =>
+  paperIds
+    ? sql`and ${column} in (${sql.join(
+        paperIds.map((id) => sql`${id}`),
+        sql`, `,
+      )})`
+    : sql``
+
+function ftsMatches(db: BetterSQLite3Database, text: string, paperIds?: PaperId[]): Set<string> {
   const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
   if (words.length === 0) return new Set()
   const match = words.map((word) => `"${word}"`).join(' OR ')
   const rows = db.all<{ passage_id: string }>(
-    sql`select passage_id from lit_passages_fts where lit_passages_fts match ${match} order by bm25(lit_passages_fts) limit ${CANDIDATES}`,
+    sql`select passage_id from lit_passages_fts where lit_passages_fts match ${match} ${among(sql`paper_id`, paperIds)} order by bm25(lit_passages_fts) limit ${CANDIDATES}`,
   )
   return new Set(rows.map((row) => row.passage_id))
 }
@@ -44,11 +53,15 @@ async function vectorMatches(
   ctx: LibraryContext,
   text: string,
   embedder: Embedder,
+  paperIds?: PaperId[],
 ): Promise<Map<string, number>> {
   const [vector] = await embedder.embed([text], { signal: ctx.signal })
   if (!vector) return new Map()
+  const inPapers = paperIds
+    ? sql`and rowid in (select vec_rowid from lit_passages where vec_rowid is not null ${among(sql`paper_id`, paperIds)})`
+    : sql``
   const rows = ctx.db.all<{ rowid: number; distance: number }>(
-    sql`select rowid, distance from lit_passage_vec where embedding match ${Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength)} order by distance limit ${CANDIDATES}`,
+    sql`select rowid, distance from lit_passage_vec where embedding match ${Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength)} ${inPapers} order by distance limit ${CANDIDATES}`,
   )
   if (rows.length === 0) return new Map()
 
@@ -79,21 +92,20 @@ export async function searchLibrary(
   deps: LibraryDeps,
 ): Promise<PassageHit[]> {
   const text = query.text.trim()
-  if (!text) return []
+  if (!text || query.paperIds?.length === 0) return []
   ctx.signal?.throwIfAborted()
 
-  const keyword = ftsMatches(ctx.db, text)
-  const vectors = await vectorMatches(ctx, text, deps.embedder)
+  const keyword = ftsMatches(ctx.db, text, query.paperIds)
+  const vectors = await vectorMatches(ctx, text, deps.embedder, query.paperIds)
   const ids = [...new Set([...keyword, ...vectors.keys()])]
   if (ids.length === 0) return []
 
-  const allowedPapers = query.paperIds ? new Set(query.paperIds) : null
   const passages: Passage[] = ctx.db
     .select()
     .from(lit_Passages)
     .where(inArray(lit_Passages.id, ids as PassageId[]))
     .all()
-    .filter((row) => !row.hiddenTextFlag && (!allowedPapers || allowedPapers.has(row.paperId)))
+    .filter((row) => !row.hiddenTextFlag)
     .map(passageFromRow)
 
   if (passages.length === 0) return []
