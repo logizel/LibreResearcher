@@ -4,6 +4,7 @@ import type { FinalCheck } from '../db/schema'
 // The DOI check: every cited paper must exist, and its DOI must lead to the same title and year.
 // It asks Crossref, which registers most DOIs. A paper with no DOI is looked up by title; an arXiv
 // preprint without a DOI passes with a note, because arXiv ids are checked when the paper is found.
+// A report or thesis that no index knows passes when the app read its PDF and the title is on page 1.
 
 interface CrossrefWork {
   DOI?: string
@@ -17,6 +18,8 @@ export interface DoiCheckOptions {
   signal?: AbortSignal
   /** The researcher's own e-mail from Settings, sent only if they entered one. */
   mailto?: string
+  /** The text of page 1 of the paper's PDF, or null when no PDF was read. */
+  firstPage?: (paper: Paper) => Promise<string | null>
   /** Milliseconds between two requests. Crossref asks for at most about 50 a second. */
   gapMs?: number
 }
@@ -118,6 +121,11 @@ export async function checkPaper(paper: Paper, opts: DoiCheckOptions = {}): Prom
   if (found?.DOI) return { ok: true, note: `found with DOI ${found.DOI.toLowerCase()}` }
   if (paper.arxivId) return { ok: true, note: `arXiv ${paper.arxivId}, no DOI` }
   if (paper.pmid) return { ok: true, note: `PubMed ${paper.pmid}, no DOI` }
+  const page = await opts.firstPage?.(paper)
+  const title = normalTitle(paper.title)
+  if (page && title.length >= 20 && normalTitle(page).includes(title)) {
+    return { ok: true, note: 'no DOI, but the title is on the first page of its PDF' }
+  }
   return { ok: false, reason: 'no DOI, and no paper with this title and year was found' }
 }
 

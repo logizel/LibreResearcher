@@ -134,6 +134,12 @@ export async function runFinalChecks(
     signal: ctx.signal,
     mailto: ctx.settings.unpaywallEmail || undefined,
     gapMs: 50,
+    firstPage: async (paper) => {
+      // Page 0 is the abstract from the search source, which proves nothing. A PDF starts at 1.
+      const first = await ctx.ports.passages.listPassages?.({ paperIds: [paper.id], limit: 50 })
+      const text = first?.filter((p) => p.page === 1).map((p) => p.text)
+      return text?.length ? text.join(' ') : null
+    },
     ...deps.doi,
   })
 

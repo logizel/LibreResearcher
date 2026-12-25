@@ -230,4 +230,18 @@ describe('citation accuracy: references exist and match their DOI', () => {
   ] as const)('%s', async (_name, paper, fetch, ok) => {
     expect((await checkPaper(paper, { fetch })).ok).toBe(ok)
   })
+
+  // A report on GitHub or a thesis has no DOI and is in no index. The app read its PDF, though.
+  it.each([
+    ['its PDF starts with the title', 'Attention is all  you need Ashish Vaswani, Google', true],
+    ['its PDF is another paper', 'Deep Residual Learning for Image Recognition', false],
+    ['no PDF was read', null, false],
+  ] as const)('a paper that no index knows: %s', async (_name, page, ok) => {
+    const verdict = await checkPaper(ref({}), {
+      fetch: crossref('', 0),
+      firstPage: async () => page,
+    })
+    expect(verdict.ok).toBe(ok)
+    if (verdict.ok) expect(verdict.note).toMatch(/no DOI.*first page of its PDF/)
+  })
 })
