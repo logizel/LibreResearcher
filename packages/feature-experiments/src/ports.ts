@@ -1,4 +1,5 @@
 import { type BaseContext, GapIdSchema, type Ports, type Run } from '@libre/contracts'
+import { getProof, listProofRows, toProof } from './db/proofs'
 import { getRunRow, getSetup, listAllRuns, type RunRow, toRun } from './db/store'
 import { describeSetup } from './describe'
 import { SetupProposalSchema } from './protocol'
@@ -29,6 +30,13 @@ export function createPorts(base: BaseContext): Partial<Ports> {
       },
       async listRuns() {
         return withSetups(listAllRuns(base.db))
+      },
+      async getProof(id) {
+        const row = getProof(base.db, id)
+        return row ? toProof(row) : null
+      },
+      async listProofs() {
+        return listProofRows(base.db).map(toProof)
       },
     },
   }

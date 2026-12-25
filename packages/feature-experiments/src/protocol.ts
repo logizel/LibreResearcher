@@ -1,4 +1,4 @@
-import { GapIdSchema, type ModelRef, type Run } from '@libre/contracts'
+import { GapIdSchema, type ModelRef, type Proof, type Run } from '@libre/contracts'
 import { z } from 'zod'
 
 // Shapes shared by the worker and the screens. Zod only: the renderer imports this file.
@@ -294,4 +294,41 @@ export const JOB_TYPES = {
   start: 'experiments.start',
   experiment: 'experiments.experiment',
   installDocker: 'experiments.installDocker',
+  prove: 'experiments.prove',
 } as const
+
+/** What the researcher reads, and may edit, before anything is proved (`theorem`). */
+export const StatementPayloadSchema = z.object({
+  /** Lean: definitions, then the theorem without its proof. */
+  statement: z.string().min(1).max(20_000),
+  theorem: z.string(),
+  /** The sentence the theorem stands for. */
+  claim: z.string().nullable(),
+  /** What approving means, in plain English. */
+  note: z.string(),
+  /** The model that wrote the statement from the sentence. Left out when the researcher wrote it. */
+  writtenBy: z.string().optional(),
+  /** What a model that saw only the Lean text says it means, or null when none could. */
+  readBack: z.string().nullable().optional(),
+})
+export type StatementPayload = z.infer<typeof StatementPayloadSchema>
+
+/** A theorem on the Experiments screen. */
+export interface ProofSummary extends Proof {
+  claim: string | null
+  /** The job that looks, or looked, for the proof. */
+  jobId: string
+  createdAt: number
+}
+
+/** One proof that Lean was asked to check. */
+export interface AttemptSummary {
+  seq: number
+  proof: string
+  verified: boolean
+  reason: string | null
+  errors: string | null
+  /** The model that wrote it, or null for the researcher's own proof. */
+  proposedBy: ModelRef | null
+  durationMs: number
+}

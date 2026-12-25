@@ -31,27 +31,10 @@ import {
   type SetupSummary,
   TEST_PREFIX,
 } from '../protocol'
+import { Proofs } from './Proofs'
+import { useAction } from './useAction'
 
 const FINISHED = new Set(['succeeded', 'failed', 'cancelled'])
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
-
-function useAction() {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true)
-    setError(null)
-    try {
-      await action()
-    } catch (e) {
-      setError(messageOf(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return { busy, error, run }
-}
-
 function Commands({ lines }: { lines: string[] }) {
   if (lines.length === 0) return null
   return (
@@ -560,6 +543,7 @@ export function Home() {
           <SetupCard key={setup.id} setup={setup} dockerReady={dockerReady} />
         ))}
       </section>
+      <Proofs dockerReady={dockerReady} />
       <p className="m-0 text-xs text-muted-foreground">
         Runs have no GPU: Docker cannot use the GPU on macOS, and large experiments may need a GPU
         this computer lacks.

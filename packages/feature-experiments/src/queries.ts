@@ -1,9 +1,10 @@
 import type { QueryHandler } from '@libre/contracts'
 import { z } from 'zod'
+import { listAttempts, listProofRows, toProof } from './db/proofs'
 import { getRunRow, getSetup, listSetupSummaries, runsOf, toRunSummary } from './db/store'
 import { createDocker } from './docker/cli'
 import { dockerStatus } from './docker/status'
-import type { GapsAnswer, RunSummary } from './protocol'
+import type { AttemptSummary, GapsAnswer, ProofSummary, RunSummary } from './protocol'
 
 const MAX_LOG_BYTES = 256 * 1024
 
@@ -53,6 +54,31 @@ export const queries: Record<string, QueryHandler<any>> = {
       return runsOf(ctx.db, setupId).map((row) => toRunSummary(row, metric))
     },
   } satisfies QueryHandler<{ setupId: string }>,
+
+  'proofs.list': {
+    input: NoInput,
+    run: (ctx): ProofSummary[] =>
+      listProofRows(ctx.db).map((row) => ({
+        ...toProof(row),
+        claim: row.claim,
+        jobId: row.jobId,
+        createdAt: row.createdAt,
+      })),
+  } satisfies QueryHandler<NoInput>,
+
+  'proof.attempts': {
+    input: z.object({ proofId: z.string() }),
+    run: (ctx, { proofId }): AttemptSummary[] =>
+      listAttempts(ctx.db, proofId).map((a) => ({
+        seq: a.seq,
+        proof: a.proof,
+        verified: a.verified,
+        reason: a.reason,
+        errors: a.errors,
+        proposedBy: a.proposedBy,
+        durationMs: a.durationMs,
+      })),
+  } satisfies QueryHandler<{ proofId: string }>,
 
   /** The end of a run's log, as text. */
   'run.log': {

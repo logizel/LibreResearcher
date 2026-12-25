@@ -42,7 +42,7 @@ describe('model choice', () => {
     expect(assignments.find((a) => a.agentId === 'drafting')?.models).toEqual([gpt])
     // Half a pair is left out, as the claim checker needs two.
     expect(assignments.some((a) => a.agentId === 'claimChecker')).toBe(false)
-    expect(assignments).toHaveLength(8)
+    expect(assignments).toHaveLength(9)
   })
 
   it('round-trips', () => {

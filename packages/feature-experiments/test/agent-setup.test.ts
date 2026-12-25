@@ -26,6 +26,10 @@ function start(fakeScript: object[], answer: (run: ScriptRun) => Answer) {
       distro: null,
     }),
     ensureImage: async () => {},
+    ensureLeanImage: async () => {},
+    runLean: async () => {
+      throw new Error('not used')
+    },
     ensureEnv: async (spec) => {
       installs.push(spec.requirements)
       return { python: '3.12.16', packages: {}, volume: 'v', hash: 'h' }

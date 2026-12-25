@@ -109,6 +109,13 @@ describe('parseLine', () => {
       type: 'writing.draft',
       input: { gapId: 'gap_1', request: 'shorter' },
     })
+    const prove = cmd('prove')?.action
+    expect(prove?.kind === 'job' && prove.build('', base)).toMatch(/Say what to prove/)
+    expect(prove?.kind === 'job' && prove.build('n + 0 is n', base)).toEqual({
+      module: 'experiments',
+      type: 'experiments.prove',
+      input: { claim: 'n + 0 is n' },
+    })
     expect(new Set(COMMANDS.map((c) => c.id)).size).toBe(COMMANDS.length)
   })
 })

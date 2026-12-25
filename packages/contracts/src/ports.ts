@@ -1,6 +1,6 @@
-import type { Run } from './experiments'
+import type { Proof, Run } from './experiments'
 import type { Gap } from './ideas'
-import type { PaperId, PassageId, RunId } from './ids'
+import type { PaperId, PassageId, ProofId, RunId } from './ids'
 import type {
   EvidenceCell,
   Paper,
@@ -54,6 +54,9 @@ export interface EvidencePort {
 export interface RunsPort {
   getRun(id: RunId): Promise<Run | null>
   listRuns(): Promise<Run[]>
+  /** A theorem and its machine-checked proof, if the experiments area has it. */
+  getProof?(id: ProofId): Promise<Proof | null>
+  listProofs?(): Promise<Proof[]>
 }
 
 /** Provided by ideas, used by writing and experiments. */

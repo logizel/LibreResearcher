@@ -28,6 +28,8 @@ export interface ContainerSpec {
   user: string | null
   mounts: Mount[]
   env: Record<string, string>
+  /** The image to run. The experiment image when left out. */
+  image?: string
   command: string[]
 }
 
@@ -96,7 +98,7 @@ export function runArgs(spec: ContainerSpec): string[] {
   for (const mount of spec.mounts) args.push('--mount', mountArg(mount))
   const env = { ...threadLimits(spec.cpus), ...spec.env }
   for (const [key, value] of Object.entries(env)) args.push('--env', `${key}=${value}`)
-  args.push(IMAGE_REF, ...spec.command)
+  args.push(spec.image ?? IMAGE_REF, ...spec.command)
   return args
 }
 

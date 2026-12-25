@@ -35,6 +35,10 @@ function fakeSandbox() {
       distro: null,
     }),
     ensureImage: async () => {},
+    ensureLeanImage: async () => {},
+    runLean: async () => {
+      throw new Error('not used')
+    },
     ensureEnv: async () => ({
       python: '3.12.16',
       packages: { numpy: '2.3.5' },

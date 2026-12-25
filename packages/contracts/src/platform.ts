@@ -12,6 +12,7 @@ export const AgentIdSchema = z.enum([
   'drafting',
   'mockReviewer',
   'claimChecker',
+  'prover',
 ])
 export type AgentId = z.infer<typeof AgentIdSchema>
 
@@ -26,6 +27,7 @@ export const AGENT_LABELS: Record<AgentId, string> = {
   drafting: 'Drafting',
   mockReviewer: 'Mock reviewers',
   claimChecker: 'Claim checker',
+  prover: 'Prover',
 }
 
 export const ProviderConfigSchema = z.object({
@@ -174,6 +176,7 @@ export const ApprovalKindSchema = z.enum([
   'screened_papers',
   'chosen_gap',
   'experiment_setup',
+  'theorem',
   'submission',
   'generic',
 ])

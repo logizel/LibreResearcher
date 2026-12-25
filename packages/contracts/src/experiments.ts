@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { GapIdSchema, RunIdSchema } from './ids'
+import { GapIdSchema, ProofIdSchema, RunIdSchema } from './ids'
 
 export const ExperimentSetupSchema = z.object({
   gapId: GapIdSchema,
@@ -60,3 +60,29 @@ export const RunSchema = z.object({
   durationMs: z.number(),
 })
 export type Run = z.infer<typeof RunSchema>
+
+/**
+ * A theorem and what Lean's kernel said about it. `verified` means the kernel accepted the proof of
+ * exactly the approved statement, resting on no axiom beyond the standard three. Nothing else.
+ */
+export const ProofSchema = z.object({
+  id: ProofIdSchema,
+  /** The Lean statement the researcher approved: definitions, then the theorem without a proof. */
+  statement: z.string(),
+  /** The theorem's full name in the statement. */
+  theorem: z.string(),
+  /** sha256 of `statement`. A later change to the statement makes a new proof, never this one. */
+  statementHash: z.string(),
+  status: z.enum(['checking', 'verified', 'unproven', 'invalid']),
+  /** The proof Lean accepted, when verified. */
+  proof: z.string().nullable(),
+  /** The axioms the theorem rests on, as the kernel found them. */
+  axioms: z.array(z.string()),
+  /** Why it is not verified, in plain English, or null. */
+  reason: z.string().nullable(),
+  leanVersion: z.string(),
+  mathlibVersion: z.string(),
+  attempts: z.number().int(),
+  checkedAt: z.number(),
+})
+export type Proof = z.infer<typeof ProofSchema>

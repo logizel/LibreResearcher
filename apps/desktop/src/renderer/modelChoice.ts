@@ -21,6 +21,7 @@ export const AGENT_JOBS: Record<AgentId, string> = {
   drafting: 'Writes sections of the paper',
   mockReviewer: 'Reviews the draft like a venue reviewer',
   claimChecker: 'Checks that every claim matches its source',
+  prover: 'Writes Lean proofs; Lean itself decides whether they hold',
 }
 
 export type Slot = ModelRef | null

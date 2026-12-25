@@ -1,14 +1,41 @@
 import dockerfile from '../../image/Dockerfile?raw'
 import imageVersion from '../../image/VERSION?raw'
+import leanDockerfile from '../../image-lean/Dockerfile?raw'
+import leanVersion from '../../image-lean/VERSION?raw'
 import { type Docker, tail } from './cli'
 
-export const IMAGE_NAME = 'ghcr.io/logizel/libreresearcher-experiment'
-export const IMAGE_VERSION = imageVersion.trim()
-export const IMAGE_REF = `${IMAGE_NAME}:${IMAGE_VERSION}`
-export const DOCKERFILE = dockerfile
+/** One image the sandbox runs: its name, and the Dockerfile to build it from when the pull fails. */
+export interface ImageSpec {
+  ref: string
+  dockerfile: string
+  /** What the progress calls it, such as "the experiment image". */
+  label: string
+  pullTimeoutMs: number
+  buildTimeoutMs: number
+}
 
-const PULL_TIMEOUT_MS = 30 * 60_000
-const BUILD_TIMEOUT_MS = 30 * 60_000
+/** Python experiments: uv and a few system libraries. */
+export const EXPERIMENT_IMAGE: ImageSpec = {
+  ref: `ghcr.io/logizel/libreresearcher-experiment:${imageVersion.trim()}`,
+  dockerfile,
+  label: 'the experiment image',
+  pullTimeoutMs: 30 * 60_000,
+  buildTimeoutMs: 30 * 60_000,
+}
+
+/**
+ * Proofs: Lean 4 and Mathlib, about 6 GB. A build downloads Mathlib's compiled files, which can take
+ * an hour on a slow connection.
+ */
+export const LEAN_IMAGE: ImageSpec = {
+  ref: `ghcr.io/logizel/libreresearcher-lean:${leanVersion.trim()}`,
+  dockerfile: leanDockerfile,
+  label: 'the Lean image',
+  pullTimeoutMs: 90 * 60_000,
+  buildTimeoutMs: 120 * 60_000,
+}
+
+export const IMAGE_REF = EXPERIMENT_IMAGE.ref
 
 export interface EnsureImageOptions {
   signal?: AbortSignal
@@ -19,49 +46,48 @@ export interface EnsureImageOptions {
 const inFlight = new Map<string, Promise<'present' | 'pulled' | 'built'>>()
 
 /**
- * Makes sure the experiment image is on this computer: already there, pulled from GitHub's
- * container registry, or, when the pull fails (not published yet, offline, blocked), built here
- * from the same Dockerfile.
+ * Makes sure an image is on this computer: already there, pulled from GitHub's container registry,
+ * or, when the pull fails (not published yet, offline, blocked), built here from the same Dockerfile.
  */
 export function ensureImage(
   docker: Docker,
   opts: EnsureImageOptions = {},
+  image: ImageSpec = EXPERIMENT_IMAGE,
 ): Promise<'present' | 'pulled' | 'built'> {
-  const running = inFlight.get(IMAGE_REF)
+  const running = inFlight.get(image.ref)
   if (running) return running
-  const work = ensure(docker, opts).finally(() => inFlight.delete(IMAGE_REF))
-  inFlight.set(IMAGE_REF, work)
+  const work = ensure(docker, opts, image).finally(() => inFlight.delete(image.ref))
+  inFlight.set(image.ref, work)
   return work
 }
 
-async function ensure(docker: Docker, opts: EnsureImageOptions) {
+async function ensure(docker: Docker, opts: EnsureImageOptions, image: ImageSpec) {
   const { signal, onProgress } = opts
-  const inspect = await docker.run(['image', 'inspect', '--format', '{{.Id}}', IMAGE_REF], {
+  const inspect = await docker.run(['image', 'inspect', '--format', '{{.Id}}', image.ref], {
     signal,
     timeoutMs: 60_000,
   })
   if (inspect.code === 0) return 'present' as const
 
-  onProgress?.('Downloading the experiment image')
-  const pull = await docker.run(['pull', IMAGE_REF], {
+  onProgress?.(`Downloading ${image.label}`)
+  const pull = await docker.run(['pull', image.ref], {
     signal,
-    timeoutMs: PULL_TIMEOUT_MS,
-    onLine: (line) =>
-      line.trim() && onProgress?.(`Downloading the experiment image: ${line.trim()}`),
+    timeoutMs: image.pullTimeoutMs,
+    onLine: (line) => line.trim() && onProgress?.(`Downloading ${image.label}: ${line.trim()}`),
   })
   if (pull.code === 0 && !pull.timedOut) return 'pulled' as const
 
-  onProgress?.('Building the experiment image on this computer')
-  const build = await docker.run(['build', '--tag', IMAGE_REF, '-'], {
+  onProgress?.(`Building ${image.label} on this computer`)
+  const build = await docker.run(['build', '--tag', image.ref, '-'], {
     signal,
-    stdin: DOCKERFILE,
-    timeoutMs: BUILD_TIMEOUT_MS,
+    stdin: image.dockerfile,
+    timeoutMs: image.buildTimeoutMs,
+    onLine: (line) => line.trim() && onProgress?.(`Building ${image.label}: ${line.trim()}`),
   })
   if (build.code === 0 && !build.timedOut) return 'built' as const
 
   const pullError = pull.timedOut ? 'it took too long' : tail(pull.stderr, 3) || 'no answer'
   const buildError = build.timedOut ? 'it took too long' : tail(build.stderr) || 'no answer'
-  throw new Error(
-    `The experiment image could not be downloaded (${pullError}) or built here: ${buildError}`,
-  )
+  const name = image.label.charAt(0).toUpperCase() + image.label.slice(1)
+  throw new Error(`${name} could not be downloaded (${pullError}) or built here: ${buildError}`)
 }

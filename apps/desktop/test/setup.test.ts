@@ -78,6 +78,7 @@ describe('withFirstModel', () => {
       { agentId: 'experiment', models: model },
       { agentId: 'drafting', models: model },
       { agentId: 'mockReviewer', models: model },
+      { agentId: 'prover', models: model },
     ])
     expect(() => SettingsSchema.parse(settings)).not.toThrow()
   })
