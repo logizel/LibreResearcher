@@ -57,6 +57,13 @@
       "when": 1798031745196,
       "tag": "0007_misty_centennial",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1798032450557,
+      "tag": "0008_lazy_demogoblin",
+      "breakpoints": true
     }
   ]
 }

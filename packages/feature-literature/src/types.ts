@@ -16,6 +16,8 @@ export interface PaperListRow {
   pdfStatus: 'pending' | 'ok' | 'failed' | null
   /** Why processing failed, when it did. */
   pdfError?: string | null
+  /** Why the basic reader read the PDF, when it did. It loses tables, headings and formulas. */
+  pdfFallback?: string
   agent?: ScreeningDecision
   researcher?: ScreeningDecision
 }

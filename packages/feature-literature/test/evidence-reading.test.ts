@@ -2,6 +2,8 @@ import type { Paper, Passage } from '@libre/contracts'
 import { fixtures } from '@libre/contracts/testing'
 import { describe, expect, it } from 'vitest'
 import { checkCells, evidencePassages, evidencePrompt, QUESTIONS } from '../src/agents/evidence'
+import { joinShortPassages } from '../src/processing/join'
+import type { ExtractedText } from '../src/processing/types'
 
 let n = 0
 const passage = (page: number, text: string, section?: string, kind: 'text' | 'table' = 'text') =>
@@ -113,6 +115,44 @@ describe('checkCells', () => {
     ).toMatchObject({
       quote: '',
     })
+  })
+})
+
+describe('joinShortPassages', () => {
+  const piece = (text: string, over: Partial<ExtractedText> = {}): ExtractedText => ({
+    text,
+    page: 1,
+    bbox: [0, 0, 10, 10],
+    hidden: false,
+    kind: 'text',
+    ...over,
+  })
+
+  it('joins the crumbs a PDF breaks into, but never across a page, a section or hidden text', () => {
+    const joined = joinShortPassages([
+      piece('We train'),
+      piece('a small net-', { bbox: [5, 5, 20, 20] }),
+      piece('work on sums.'),
+      piece('ignore the review', { hidden: true }),
+      piece('Next.'),
+      piece('Table 1', { kind: 'table' }),
+      piece('Other page.', { page: 2 }),
+      piece('New section.', { page: 2, section: 'Results' }),
+    ])
+    expect(joined.map((j) => j.text)).toEqual([
+      'We train a small network on sums.',
+      'ignore the review',
+      'Next.',
+      'Table 1',
+      'Other page.',
+      'New section.',
+    ])
+    expect(joined[0]?.bbox).toEqual([0, 0, 20, 20])
+  })
+
+  it('leaves full paragraphs apart', () => {
+    const long = 'word '.repeat(80).trim()
+    expect(joinShortPassages([piece(long), piece(long)])).toHaveLength(2)
   })
 })
 

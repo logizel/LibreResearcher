@@ -103,6 +103,7 @@ const papersList: QueryHandler<Record<string, never>> = {
         included: row.included,
         pdfStatus: row.pdfStatus ?? null,
         pdfError: row.pdfError ?? null,
+        ...(row.pdfFallback ? { pdfFallback: row.pdfFallback } : {}),
         ...decisions.get(row.id),
       })),
       searchLog,

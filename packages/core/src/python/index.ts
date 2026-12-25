@@ -30,6 +30,12 @@ export interface InstallPackagesOptions extends PythonSetupOptions {
    * CUDA (a few hundred MB instead of several GB on Linux). Only `https:` addresses are taken.
    */
   indexUrl?: string
+  /**
+   * Take no package that is newer than this day (`2025-02-10`). A pinned package says which other
+   * packages it needs, but often not how new they may be: Docling 2.15 stops working with the
+   * versions of a year later.
+   */
+  before?: string
 }
 
 /** For tests: another uv to download and another Python to ask it for. */
@@ -298,6 +304,10 @@ export function createPythonSetup(config: Partial<PythonSetupConfig> = {}) {
   ): Promise<void> {
     const wanted = parsePackageSpecs(specs)
     const index = opts.indexUrl === undefined ? [] : ['--index-url', checkIndexUrl(opts.indexUrl)]
+    if (opts.before !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(opts.before)) {
+      throw new Error(`"${opts.before}" is not a day such as 2025-02-10`)
+    }
+    const newest = opts.before === undefined ? [] : ['--exclude-newer', opts.before]
     const p = paths(opts.dataDir)
     await locked(p, opts, async () => {
       const marker = await setUp(p, opts)
@@ -307,7 +317,11 @@ export function createPythonSetup(config: Partial<PythonSetupConfig> = {}) {
         stage: 'install-packages',
         message: `Installing ${missing.join(', ')}`,
       })
-      await runUv(p, ['pip', 'install', '--python', p.python, ...index, ...missing], opts.signal)
+      await runUv(
+        p,
+        ['pip', 'install', '--python', p.python, ...index, ...newest, ...missing],
+        opts.signal,
+      )
       const replaced = new Set(missing.map(nameOf))
       const packages = [...marker.packages.filter((s) => !replaced.has(nameOf(s))), ...missing]
       await writeAtomic(p.marker, JSON.stringify({ ...marker, packages }, null, 2))

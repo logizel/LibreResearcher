@@ -48,6 +48,8 @@ export const lit_Papers = sqliteTable(
     pdfStatus: text('pdf_status').$type<'pending' | 'ok' | 'failed'>(),
     /** Why the PDF could not be found or read: a short message, never a URL or a key. */
     pdfError: text('pdf_error'),
+    /** Why the basic reader (PDF.js) read this PDF instead of Docling. Null when Docling did. */
+    pdfFallback: text('pdf_fallback'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },

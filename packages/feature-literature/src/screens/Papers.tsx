@@ -147,6 +147,7 @@ export function Papers() {
   // Papers whose PDF the next run reads: included first, then undecided (see listPapersToProcess).
   const toRead = rows.filter((r) => r.pdfStatus === null || r.pdfStatus === 'pending').length
   const included = counts.included ?? 0
+  const basicReader = rows.filter((r) => r.pdfFallback)
 
   return (
     <section className="lit-papers flex flex-col gap-6">
@@ -214,6 +215,14 @@ export function Papers() {
       )}
 
       {(error ?? actionError) && <Alert variant="error">{error ?? actionError}</Alert>}
+
+      {basicReader.length > 0 && (
+        <Alert variant="warning">
+          {basicReader.length} of {counts.pdf} PDFs were read with the basic reader, which loses
+          tables, headings and formulas, so evidence from them may be thin. Docling said:{' '}
+          {basicReader[0]?.pdfFallback}
+        </Alert>
+      )}
 
       {running.map((job) => (
         <RunningJob key={job.id} job={job} />
