@@ -1,20 +1,24 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
-import type { JobHandler } from '@libre/contracts'
+import type { JobHandler, Ports, Proof, ProofId } from '@libre/contracts'
 import { runProgram } from '@libre/core'
 import { z } from 'zod'
 import {
   citedPapers,
   loadManuscript,
+  loadPaper,
   loadVenue,
   type ManuscriptSectionData,
   projectInfo,
   sameTitle,
 } from '../db/manuscript'
 import { wr_Exports } from '../db/schema'
-import { docToMarkdown } from '../doc'
+import { docExhibits, docToMarkdown, escapeMarkdown } from '../doc'
 import { citeKeys, toBibtex, toCslJson } from '../export/bibtex'
+import { copyFigures } from '../export/figures'
+import { theoremAppendix, theoremNames } from '../export/theorems'
 import { ensureCsl, ensurePandoc, ensureTypst, type ToolOptions } from '../export/tools'
+import { templateNote } from '../venues'
 import { latestFinalChecks } from './finalChecks'
 
 export const EXPORT_FORMATS = ['docx', 'latex', 'pdf'] as const
@@ -33,7 +37,7 @@ export interface ExportDeps {
   now?: () => Date
 }
 
-/** YAML for Pandoc's title block. JSON strings are valid YAML, so every value is safe. */
+/** YAML for Pandoc's title block, with Markdown values. JSON strings are valid YAML. */
 function yamlBlock(fields: Record<string, string | string[]>): string {
   const lines = Object.entries(fields).map(([k, v]) =>
     Array.isArray(v)
@@ -49,20 +53,49 @@ function yamlBlock(fields: Record<string, string | string[]>): string {
  */
 export function manuscriptMarkdown(opts: {
   title: string
+  authors?: string[]
   sections: ManuscriptSectionData[]
   citeKey: (passageId: string) => string | undefined
   anonymous: boolean
+  /** Print the AI-use statement. Yes when left out. */
+  aiStatement?: boolean
+  /** The theorems the claims cite, in the order they appear. Printed in full in an appendix. */
+  proofs?: Proof[]
 }): string {
+  const names = theoremNames(opts.proofs ?? [])
+  const markdown = (doc: unknown) => docToMarkdown(doc, opts.citeKey, (id) => names.get(id))
   const abstract = opts.sections.find((s) => sameTitle(s.title, 'Abstract'))
-  const header: Record<string, string | string[]> = { title: opts.title }
+  const header: Record<string, string | string[]> = { title: escapeMarkdown(opts.title) }
   if (opts.anonymous) header.author = ['Anonymous authors']
-  if (abstract?.text.trim()) header.abstract = abstract.text.trim()
-  // The AI-use statement stays in the app, for a venue's submission form: it is not part of
-  // the paper's text.
+  else if (opts.authors?.length) header.author = opts.authors.map(escapeMarkdown)
+  if (abstract?.text.trim()) header.abstract = markdown(abstract.doc)
   const body = opts.sections
-    .filter((s) => s !== abstract && s.text.trim() && !sameTitle(s.title, 'AI-use statement'))
-    .map((s) => `# ${s.title}\n\n${docToMarkdown(s.doc, opts.citeKey)}`)
-  return [yamlBlock(header), ...body, '# References\n\n::: {#refs}\n:::', ''].join('\n\n')
+    .filter((s) => s !== abstract && (s.text.trim() || docExhibits(s.doc).length > 0))
+    .filter((s) => opts.aiStatement !== false || !sameTitle(s.title, 'AI-use statement'))
+    .map((s) => `# ${s.title}\n\n${markdown(s.doc)}`)
+  const appendix = opts.proofs?.length ? [theoremAppendix(opts.proofs)] : []
+  return [yamlBlock(header), ...body, ...appendix, '# References\n\n::: {#refs}\n:::', ''].join(
+    '\n\n',
+  )
+}
+
+/** The theorems the manuscript cites, in order. Throws if one has no accepted proof. */
+export async function citedTheorems(
+  ports: Pick<Ports, 'runs'>,
+  sections: ManuscriptSectionData[],
+): Promise<Proof[]> {
+  const ids = new Set(sections.flatMap((s) => s.claims.flatMap((c) => c.proofIds ?? [])))
+  const proofs: Proof[] = []
+  for (const id of ids as Set<ProofId>) {
+    const proof = await ports.runs.getProof?.(id)
+    if (proof?.status !== 'verified') {
+      throw new Error(
+        `The paper cites the theorem ${proof?.theorem ?? id}, which has no accepted proof.`,
+      )
+    }
+    proofs.push(proof)
+  }
+  return proofs
 }
 
 const stampOf = (d: Date) => d.toISOString().slice(0, 19).replace(/[:T]/g, '-')
@@ -96,15 +129,23 @@ export function createExportJob(deps: ExportDeps = {}): JobHandler<ExportInput> 
       }
       const checks = mustPass()
       const { profile } = loadVenue(ctx.db)
-      const project = projectInfo(ctx.db)
+      const paper = loadPaper(ctx.db)
+      const title = paper.title.trim() || projectInfo(ctx.db).name
+      const inPaper = profile.aiStatementInPaper !== false
+      const layout = templateNote(profile)
 
       const outcome = ctx.approval('submission', 'submission', {
-        title: `Export "${project.name}" for ${profile.name}`,
+        title: `Export "${title}" for ${profile.name}`,
         formats: input.formats,
         finalChecksId: checks.id,
         checks: checks.results.map((r) => ({ check: r.check, ok: r.ok, detail: r.detail })),
-        statement:
-          'I have read the whole manuscript, I take responsibility for every claim in it, and I will disclose the use of AI wherever the venue asks for it.',
+        ...(layout ? { note: layout } : {}),
+        statement: [
+          'I have read the whole manuscript and I take responsibility for every claim in it.',
+          inPaper
+            ? 'The AI-use statement is printed in the paper, and I have checked that it is true.'
+            : 'The AI-use statement is not printed in the paper. I will give it to the venue myself.',
+        ].join(' '),
       })
       if (outcome.status === 'rejected') return { exported: 0 }
       // The researcher may have edited while the sign-off was waiting.
@@ -118,13 +159,16 @@ export function createExportJob(deps: ExportDeps = {}): JobHandler<ExportInput> 
       const { papers, paperOfPassage } = await citedPapers(ctx.ports, sections, ctx.signal)
       const keys = citeKeys(papers)
       const markdown = manuscriptMarkdown({
-        title: project.name,
+        title,
+        authors: paper.authors,
+        aiStatement: inPaper,
         sections,
         citeKey: (id) => {
-          const paper = paperOfPassage.get(id as never)
-          return paper ? keys.get(paper) : undefined
+          const cited = paperOfPassage.get(id as never)
+          return cited ? keys.get(cited) : undefined
         },
         anonymous: profile.doubleBlind,
+        proofs: await citedTheorems(ctx.ports, sections),
       })
       const bib = toBibtex(papers, keys)
       const csl = JSON.stringify(toCslJson(papers, keys), null, 2)
@@ -151,6 +195,11 @@ export function createExportJob(deps: ExportDeps = {}): JobHandler<ExportInput> 
         await fs.writeFile(path.join(dir, 'references.bib'), bib)
         await fs.writeFile(path.join(dir, 'references.json'), csl)
         await fs.copyFile(style, path.join(dir, 'style.csl'))
+        const figures = await copyFigures(
+          ctx.projectDir,
+          dir,
+          sections.map((s) => s.doc),
+        )
 
         const out = { docx: 'paper.docx', latex: 'paper.tex', pdf: 'paper.pdf' }[format]
         const args =
@@ -168,22 +217,39 @@ export function createExportJob(deps: ExportDeps = {}): JobHandler<ExportInput> 
               ]
             : [
                 'manuscript.md',
+                '-s',
                 '--citeproc',
                 '--bibliography',
                 'references.json',
                 '--csl',
                 'style.csl',
-                ...(format === 'pdf'
-                  ? [`--pdf-engine=${await (deps.ensureTypst ?? ensureTypst)(tools)}`]
-                  : []),
                 '-o',
-                out,
+                format === 'pdf' ? 'paper.typ' : out,
               ]
         const result = await run(pandoc, args, { cwd: dir, signal: ctx.signal })
         if (result.code !== 0) {
           throw new Error(`Pandoc could not write ${out}: ${result.stderr.trim().slice(-600)}`)
         }
-        const files = ['manuscript.md', 'references.bib', 'references.json', 'style.csl', out]
+        // Not Pandoc's own `--pdf-engine`: it moves the figures to a folder that Typst may not read.
+        if (format === 'pdf') {
+          const typst = await (deps.ensureTypst ?? ensureTypst)(tools)
+          const pdf = await run(typst, ['compile', 'paper.typ', out], {
+            cwd: dir,
+            signal: ctx.signal,
+          })
+          if (pdf.code !== 0) {
+            throw new Error(`Typst could not write ${out}: ${pdf.stderr.trim().slice(-600)}`)
+          }
+        }
+        const files = [
+          'manuscript.md',
+          'references.bib',
+          'references.json',
+          'style.csl',
+          ...figures,
+          ...(format === 'pdf' ? ['paper.typ'] : []),
+          out,
+        ]
         ctx.db
           .insert(wr_Exports)
           .values({ id: `${ctx.jobId}:${format}`, format, folder, files, createdAt: Date.now() })

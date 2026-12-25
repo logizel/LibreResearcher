@@ -4,9 +4,10 @@ import {
   type JobStatus,
   type Paper,
   type Passage,
+  type Proof,
   type Run,
 } from '@libre/contracts'
-import { Button } from '@libre/ui'
+import { Button, featureCall } from '@libre/ui'
 import {
   type JSONContent,
   Mark,
@@ -16,7 +17,7 @@ import {
   NodeViewWrapper,
   ReactNodeViewRenderer,
 } from '@tiptap/react'
-import { createContext, useContext } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
 import { Link, useInRouterContext } from 'react-router'
 import { passageLabel, runLabel } from '../cite'
 import { renderHighlightedClaimText } from '../screens/VerificationInspector'
@@ -26,12 +27,14 @@ export interface WritingClaimInput {
   text: string
   passageIds: string[]
   runIds: string[]
+  proofIds?: string[]
 }
 
 export interface ClaimEditorContextValue {
   claimsById: ReadonlyMap<string, Claim>
   passagesById: ReadonlyMap<string, Passage>
   runsById: ReadonlyMap<string, Run>
+  proofsById?: ReadonlyMap<string, Proof>
   /** The papers of the cited passages, to show "Najm et al. 2026 · p. 3" instead of an id. */
   papersById?: ReadonlyMap<string, Paper>
   selectedClaimId?: string | null
@@ -46,6 +49,17 @@ export const ClaimEditorContext = createContext<ClaimEditorContextValue>({
   passagesById: new Map(),
   runsById: new Map(),
 })
+
+/** A cited theorem: its name, its Lean statement on hover, and a warning when it is not proved. */
+export function TheoremChip({ id, proof }: { id: string; proof?: Proof }) {
+  return (
+    <span className="wr-ref-chip wr-ref-chip--proof" title={proof?.statement ?? id}>
+      {proof
+        ? `Theorem ${proof.theorem} · ${proof.status === 'verified' ? 'proved in Lean' : 'not proved'}`
+        : id}
+    </span>
+  )
+}
 
 function normalizeIdArray(value: unknown): string[] {
   if (!Array.isArray(value)) return []
@@ -63,6 +77,7 @@ function ClaimBlockNodeView({ node, deleteNode, editor }: NodeViewProps) {
     onSelectClaim,
     onVerifyClaim,
     papersById,
+    proofsById,
   } = useContext(ClaimEditorContext)
   const inRouter = useInRouterContext()
   const claimId = typeof node.attrs.claimId === 'string' ? node.attrs.claimId : null
@@ -71,6 +86,7 @@ function ClaimBlockNodeView({ node, deleteNode, editor }: NodeViewProps) {
   const text = syncedClaim?.text ?? (typeof node.attrs.text === 'string' ? node.attrs.text : '')
   const passageIds = syncedClaim?.passageIds ?? normalizeIdArray(node.attrs.passageIds)
   const runIds = syncedClaim?.runIds ?? normalizeIdArray(node.attrs.runIds)
+  const proofIds = syncedClaim?.proofIds ?? normalizeIdArray(node.attrs.proofIds)
   const status: Claim['status'] =
     syncedClaim?.status ??
     (node.attrs.status === 'supported' ||
@@ -154,7 +170,10 @@ function ClaimBlockNodeView({ node, deleteNode, editor }: NodeViewProps) {
             </span>
           )
         })}
-        {passageIds.length === 0 && runIds.length === 0 && (
+        {proofIds.map((id) => (
+          <TheoremChip key={id} id={id} proof={proofsById?.get(id)} />
+        ))}
+        {passageIds.length + runIds.length + proofIds.length === 0 && (
           <span className="wr-claim-block__empty-refs">No linked citations</span>
         )}
       </div>
@@ -178,6 +197,7 @@ export const ClaimBlock = Node.create({
       text: { default: '' },
       passageIds: { default: [] },
       runIds: { default: [] },
+      proofIds: { default: [] },
       status: { default: 'unchecked' },
     }
   },
@@ -194,6 +214,140 @@ export const ClaimBlock = Node.create({
     return ReactNodeViewRenderer(ClaimBlockNodeView)
   },
 })
+
+/** A block with a caption that is shown as it will print, and removed as a whole. */
+function ExhibitFrame({
+  label,
+  caption,
+  editable,
+  onRemove,
+  children,
+}: {
+  label: string
+  caption: string
+  editable: boolean
+  onRemove: () => void
+  children: ReactNode
+}) {
+  return (
+    <NodeViewWrapper as="div" className="wr-claim-block" contentEditable={false}>
+      <div className="wr-claim-block__header">
+        <span className="wr-claim-block__label">{label}</span>
+        {editable && (
+          <Button variant="ghost" aria-label={`Remove ${label}`} onClick={onRemove}>
+            Remove
+          </Button>
+        )}
+      </div>
+      {children}
+      <p className="wr-muted">{caption}</p>
+    </NodeViewWrapper>
+  )
+}
+
+function TableBlockNodeView({ node, deleteNode, editor }: NodeViewProps) {
+  const rows = (Array.isArray(node.attrs.rows) ? node.attrs.rows : []) as string[][]
+  const [head = [], ...body] = rows
+  return (
+    <ExhibitFrame
+      label="Table"
+      caption={String(node.attrs.caption ?? '')}
+      editable={editor.isEditable}
+      onRemove={() => deleteNode()}
+    >
+      <div className="wr-table-scroll">
+        <table className="wr-table">
+          <thead>
+            <tr>
+              {head.map((cell, i) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: the cells of a table never reorder
+                <th key={i}>{cell}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {body.map((row, r) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the rows of a table never reorder
+              <tr key={r}>
+                {row.map((cell, i) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: as above
+                  <td key={i}>{cell}</td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </ExhibitFrame>
+  )
+}
+
+function FigureBlockNodeView({ node, deleteNode, editor }: NodeViewProps) {
+  const file = String(node.attrs.file ?? '')
+  const caption = String(node.attrs.caption ?? '')
+  const [url, setUrl] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let made: string | null = null
+    let gone = false
+    featureCall<{ bytes: Uint8Array }>('writing', 'figures.get', { file })
+      .then(({ bytes }) => {
+        if (gone) return
+        made = URL.createObjectURL(new Blob([bytes as BlobPart]))
+        setUrl(made)
+      })
+      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)))
+    return () => {
+      gone = true
+      if (made) URL.revokeObjectURL(made)
+    }
+  }, [file])
+  return (
+    <ExhibitFrame
+      label="Figure"
+      caption={caption}
+      editable={editor.isEditable}
+      onRemove={() => deleteNode()}
+    >
+      {url && <img className="wr-figure" src={url} alt={caption} />}
+      {error && <p className="wr-error">{error}</p>}
+    </ExhibitFrame>
+  )
+}
+
+const exhibitNode = (
+  name: string,
+  attrs: Record<string, { default: unknown }>,
+  view: (props: NodeViewProps) => ReactNode,
+) =>
+  Node.create({
+    name,
+    group: 'block',
+    atom: true,
+    selectable: true,
+    draggable: false,
+    addAttributes: () => attrs,
+    parseHTML: () => [{ tag: `div[data-wr-${name.toLowerCase()}]` }],
+    renderHTML: ({ HTMLAttributes }) => [
+      'div',
+      mergeAttributes(HTMLAttributes, { [`data-wr-${name.toLowerCase()}`]: 'true' }),
+    ],
+    addNodeView: () => ReactNodeViewRenderer(view as never),
+  })
+
+/** A table: a caption, rows of text with the header first, and the runs its numbers come from. */
+export const TableBlock = exhibitNode(
+  'tableBlock',
+  { caption: { default: '' }, rows: { default: [] }, runIds: { default: [] } },
+  TableBlockNodeView,
+)
+
+/** A figure: a caption and an image stored in the project's `figures/` folder. */
+export const FigureBlock = exhibitNode(
+  'figureBlock',
+  { caption: { default: '' }, file: { default: '' } },
+  FigureBlockNodeView,
+)
 
 /**
  * Mark identifying AI-generated draft text until explicitly accepted by the researcher.
@@ -239,6 +393,7 @@ export function extractClaimsFromDoc(doc: JSONContent | null | undefined): Writi
           text,
           passageIds: normalizeIdArray(attrs.passageIds),
           runIds: normalizeIdArray(attrs.runIds),
+          proofIds: normalizeIdArray(attrs.proofIds),
         })
       }
     }

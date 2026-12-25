@@ -13,7 +13,9 @@ import { describe, expect, it } from 'vitest'
 import { runClaimChecker } from '../src/checks/claimChecker'
 import { checkPaper } from '../src/checks/doi'
 import { checkNumbersMatch, VERIFY_VALUE_PLACEHOLDER } from '../src/checks/numbersMatch'
+import { proseCheck } from '../src/checks/prose'
 import { checkQuoteMatch } from '../src/checks/quoteMatch'
+import { claimsCheck } from '../src/jobs/finalChecks'
 
 // The citation-accuracy suite. CI runs it on its own (see .github/workflows/ci.yml), so a change
 // that lets a made-up quote, number, verdict or reference through fails the build by name.
@@ -155,6 +157,43 @@ describe('citation accuracy: a claim is supported only when two model families a
     }
     const result = await runClaimChecker({ claim: c, passages: [bleu], models: one })
     expect(result.verdictStatus).toBe('unsure')
+  })
+})
+
+describe('citation accuracy: no statement of fact passes without a source', () => {
+  const doc = (text: string) => ({
+    type: 'doc',
+    content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+  })
+  const answers = (...needs: string[]): ModelRegistry => {
+    const models = needs.map((answer, i) => ({
+      ref: { providerId: `p${i}`, modelId: 'm' },
+      model: createFakeModel([answer]),
+    }))
+    return { forAgent: () => models }
+  }
+  const none = '{"needsSource": []}'
+  const one = '{"needsSource": [1]}'
+  const cases = [
+    { name: 'made-up finding', text: 'Qubits beat every ASIC.', models: [one, one], ok: false },
+    { name: 'one model is enough', text: 'Qubits beat ASICs.', models: [none, one], ok: false },
+    { name: 'made-up number', text: 'We are 94% accurate.', models: [none, none], ok: false },
+    { name: 'plan of the paper', text: 'We first ask why.', models: [none, none], ok: true },
+  ]
+  for (const c of cases) {
+    it(c.name, async () => {
+      const result = await proseCheck({
+        sections: [{ title: 'Introduction', doc: doc(c.text) }],
+        models: answers(...c.models),
+        accepted: new Map(),
+        runs: async () => [],
+      })
+      expect(result.ok).toBe(c.ok)
+    })
+  }
+
+  it('a paper without a single claim', () => {
+    expect(claimsCheck([]).ok).toBe(false)
   })
 })
 

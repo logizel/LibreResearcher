@@ -117,7 +117,7 @@ interface Checkpoint {
 export const reviewJob: JobHandler<ReviewInput> = {
   type: 'writing.review',
   input: ReviewInputSchema,
-  limits: { maxSteps: 40, maxMs: 30 * 60_000 },
+  limits: { maxSteps: 40, maxMs: 90 * 60_000 },
 
   async run(ctx) {
     const checkpoint = ctx.getCheckpoint<Checkpoint>() ?? { reviewers: 0, chair: false }

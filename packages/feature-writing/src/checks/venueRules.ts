@@ -1,4 +1,4 @@
-import { sameTitle } from '../db/manuscript'
+import { type PaperDetails, sameTitle } from '../db/manuscript'
 import type { FinalCheck } from '../db/schema'
 import { countWords } from '../doc'
 import type { VenueProfile } from '../venues'
@@ -27,9 +27,16 @@ const MAIN_EXCLUDED = ['Abstract', 'References', 'AI-use statement', 'Limitation
 export function venueCheck(
   profile: VenueProfile,
   sections: VenueSection[],
-  opts: { authors?: string[] } = {},
+  opts: { paper?: PaperDetails } = {},
 ): FinalCheck {
   const items: string[] = []
+
+  if (opts.paper && !opts.paper.title.trim()) {
+    items.push('The paper has no title. Write one under Paper details.')
+  }
+  if (opts.paper && opts.paper.authors.length === 0 && !profile.doubleBlind) {
+    items.push('The paper has no authors, and this venue shows them. Add them under Paper details.')
+  }
 
   for (const required of profile.requiredSections) {
     const s = sections.find((x) => sameTitle(x.title, required))
@@ -56,8 +63,10 @@ export function venueCheck(
         const m = s.text.match(pattern)
         if (m) items.push(`${s.title}: "${m[0]}" may reveal the authors in a double-blind review.`)
       }
-      for (const author of opts.authors ?? []) {
-        if (author.trim().length > 2 && s.text.includes(author.trim())) {
+      for (const author of opts.paper?.authors ?? []) {
+        // "Ada Lovelace (Analytical Engines)": only the name.
+        const name = author.replace(/\(.*$/, '').trim()
+        if (name.length > 2 && s.text.includes(name)) {
           items.push(`${s.title}: an author's name appears in a double-blind paper.`)
         }
       }

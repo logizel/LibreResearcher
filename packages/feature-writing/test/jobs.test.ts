@@ -4,7 +4,7 @@ import type { AgentId, ModelRegistry, PassageId } from '@libre/contracts'
 import { fixtures } from '@libre/contracts/testing'
 import { createFakeModel, listAudit } from '@libre/core'
 import { describe, expect, it } from 'vitest'
-import { loadManuscript, saveVenue } from '../src/db/manuscript'
+import { loadManuscript, savePaper, saveVenue } from '../src/db/manuscript'
 import { wr_Claims, wr_Exports, wr_FinalChecks, wr_Reviews } from '../src/db/schema'
 import { writeSection } from '../src/db/sections'
 import { docFromBlocks } from '../src/doc'
@@ -211,19 +211,27 @@ function seedFinishedPaper(db: Parameters<typeof writeSection>[0]) {
     requiredSections: ['Introduction'],
     doubleBlind: false,
   })
+  savePaper(db, { title: 'A study of attention', authors: ['Ada Lovelace'] })
+  const doc = docFromBlocks([
+    {
+      kind: 'claim',
+      claimId: 'clm_00000000-0000-4000-8000-000000000001' as never,
+      text: 'Prior work relies on self-attention.',
+      passageIds: [p1?.id as PassageId],
+      runIds: [],
+    },
+  ])
+  // The researcher's own sentence: it carries no AI mark.
+  doc.content?.unshift({
+    type: 'paragraph',
+    content: [
+      { type: 'text', text: 'We study how attention models are built and compared today.' },
+    ],
+  })
   const saved = writeSection(db, {
     title: 'Introduction',
     order: 1,
-    doc: docFromBlocks([
-      { kind: 'text', text: 'We study how attention models are built and compared today.' },
-      {
-        kind: 'claim',
-        claimId: 'clm_00000000-0000-4000-8000-000000000001' as never,
-        text: 'Prior work relies on self-attention.',
-        passageIds: [p1?.id as PassageId],
-        runIds: [],
-      },
-    ]),
+    doc,
     claims: [
       {
         id: 'clm_00000000-0000-4000-8000-000000000001' as never,
@@ -234,6 +242,12 @@ function seedFinishedPaper(db: Parameters<typeof writeSection>[0]) {
     ],
   })
   return saved
+}
+
+/** Both claim checkers say that no sentence outside the claims needs a source. */
+const proseOk = () => {
+  const answers = Array.from({ length: 4 }, () => JSON.stringify({ needsSource: [] }))
+  return registry({ claimChecker: [answers, answers] })
 }
 
 const crossrefOk = (async (url: string) => {
@@ -248,7 +262,7 @@ const crossrefOk = (async (url: string) => {
 describe('final checks and export', () => {
   it('fails while a claim is unchecked, passes once supported, and goes stale after an edit', async () => {
     const finalChecks = createFinalChecksJob({ doi: { fetch: crossrefOk, gapMs: 0 } })
-    const { runner, project } = setup({ jobs: [finalChecks] })
+    const { runner, project } = setup({ jobs: [finalChecks], models: proseOk() })
     seedFinishedPaper(project.db)
 
     runner.enqueue('writing', 'writing.finalChecks', {})
@@ -289,14 +303,14 @@ describe('final checks and export', () => {
       },
       run: async (file, args, opts) => {
         calls.push({ file, args, cwd: opts?.cwd })
-        const out = args[args.indexOf('-o') + 1] as string
+        const out = (args.includes('-o') ? args[args.indexOf('-o') + 1] : args.at(-1)) as string
         fs.writeFileSync(path.join(opts?.cwd ?? '.', out), 'output')
         return { code: 0, stdout: '', stderr: '' }
       },
       now: () => new Date('2026-12-07T10:00:00Z'),
     })
     const finalChecks = createFinalChecksJob({ doi: { fetch: crossrefOk, gapMs: 0 } })
-    const { runner, project, dir } = setup({ jobs: [exportJob, finalChecks] })
+    const { runner, project, dir } = setup({ jobs: [exportJob, finalChecks], models: proseOk() })
     seedFinishedPaper(project.db)
 
     runner.enqueue('writing', 'writing.export', { formats: ['docx', 'latex', 'pdf'] })
@@ -318,6 +332,9 @@ describe('final checks and export', () => {
     const docxDir = path.join(dir, 'exports', '2026-12-07-10-00-00-docx')
     expect(fs.existsSync(path.join(docxDir, 'paper.docx'))).toBe(true)
     const md = fs.readFileSync(path.join(docxDir, 'manuscript.md'), 'utf8')
+    expect(md).toContain('title: "A study of attention"')
+    expect(md).toContain('- "Ada Lovelace"')
+    expect(md).toContain('# AI-use statement')
     expect(md).toContain('# Introduction')
     expect(md).toContain('[@vaswani2017attention]')
     expect(md).toContain('::: {#refs}')
@@ -327,9 +344,11 @@ describe('final checks and export', () => {
 
     const latex = calls.find((c) => c.args.includes('--natbib'))
     expect(latex?.args).toContain('documentclass=article')
-    const pdf = calls.find((c) => c.args.some((a) => a.startsWith('--pdf-engine=')))
-    expect(pdf?.args).toContain('--pdf-engine=/tools/typst')
-    expect(calls.every((c) => c.file === '/tools/pandoc')).toBe(true)
+    // Pandoc's own PDF step moves figures out of Typst's reach, so the PDF takes two steps.
+    const pdf = calls.filter((c) => c.cwd?.endsWith('-pdf'))
+    expect(pdf.map((c) => c.file)).toEqual(['/tools/pandoc', '/tools/typst'])
+    expect(pdf[0]?.args).toEqual(expect.arrayContaining(['-s', '-o', 'paper.typ']))
+    expect(pdf[1]?.args).toEqual(['compile', 'paper.typ', 'paper.pdf'])
   })
 })
 

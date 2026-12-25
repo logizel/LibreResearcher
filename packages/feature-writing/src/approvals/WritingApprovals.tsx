@@ -112,6 +112,7 @@ export function ActOnPoints({ approval, onRespond }: ApprovalViewProps) {
 
 const CHECK_LABEL: Record<string, string> = {
   claim: 'Claims supported',
+  prose: 'Statements have a source',
   doi: 'DOIs real and matching',
   similarity: 'No copied text',
   venue: 'Venue rules',
@@ -121,6 +122,8 @@ interface SignOffPayload {
   title?: string
   formats?: string[]
   statement?: string
+  /** What the researcher must still do by hand, such as using the venue's own template. */
+  note?: string
   checks?: { check: string; ok: boolean; detail?: string }[]
 }
 
@@ -161,6 +164,7 @@ export function SignOff({ approval, onRespond }: ApprovalViewProps) {
           Formats: {p.formats.map((f) => f.toUpperCase()).join(', ')}
         </p>
       )}
+      {p.note && <p className="m-0 text-xs text-warning-text">{p.note}</p>}
       <label className="flex cursor-pointer items-start gap-2 text-sm">
         <input
           type="checkbox"

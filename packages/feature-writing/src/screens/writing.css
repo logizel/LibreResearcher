@@ -497,3 +497,24 @@
 .wr-check-row--fail {
   color: var(--destructive);
 }
+
+.wr-table-scroll {
+  overflow-x: auto;
+}
+
+.wr-table {
+  border-collapse: collapse;
+  font-size: 0.8125rem;
+}
+
+.wr-table th,
+.wr-table td {
+  padding: var(--lr-space-1) var(--lr-space-2);
+  border: 1px solid var(--lr-color-border);
+  text-align: left;
+}
+
+.wr-figure {
+  max-width: 100%;
+  max-height: 24rem;
+}

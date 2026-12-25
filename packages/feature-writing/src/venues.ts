@@ -34,6 +34,11 @@ export const VenueProfileSchema = z.object({
   doubleBlind: z.boolean(),
   /** The venue asks authors to say how they used AI. */
   aiStatementRequired: z.boolean(),
+  /**
+   * Print the AI-use statement in the paper. Yes when left out. Turn it off only for a venue that
+   * takes the statement somewhere else, such as its submission form.
+   */
+  aiStatementInPaper: z.boolean().optional(),
   /** What the venue's reviewers judge. The mock reviewers use these. */
   reviewCriteria: z.array(z.string().min(1)).min(1),
 })
@@ -175,6 +180,25 @@ export const VENUE_PRESETS: Record<string, VenueProfile> = {
     aiStatementRequired: true,
     reviewCriteria: COMMON_CRITERIA,
   },
+}
+
+/**
+ * What the researcher must still do by hand for this venue's layout, or null. NeurIPS and ACL use
+ * their own style files, which change every year and are not ours to ship, so the LaTeX export for
+ * them is plain text in the `article` class.
+ */
+export function templateNote(profile: Pick<VenueProfile, 'name' | 'latexClass'>): string | null {
+  if (profile.latexClass !== 'article') return null
+  const name = profile.name.toLowerCase()
+  const official = /neurips|nips/.test(name)
+    ? 'NeurIPS'
+    : /\b(acl|arr|emnlp|naacl|eacl|coling)\b/.test(name)
+      ? 'ACL'
+      : null
+  if (!official) {
+    return 'The export uses the plain LaTeX article class. If the venue has its own template, copy the text into it before you submit.'
+  }
+  return `The export does not use the official ${official} style, so it is not ready to submit as it is. Download this year's style files from the venue and copy the text of paper.tex into its template.`
 }
 
 /** The preset whose name fits the project's venue text best, such as "NeurIPS 2027". */

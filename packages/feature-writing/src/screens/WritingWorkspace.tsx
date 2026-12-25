@@ -4,6 +4,7 @@ import type {
   ManuscriptSection,
   Paper,
   Passage,
+  Proof,
   Run,
   SectionId,
   SectionVersion,
@@ -20,7 +21,7 @@ import {
 import type { JSONContent } from '@tiptap/react'
 import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { passageLabel, runLabel } from '../cite'
-import { extractClaimsFromDoc } from '../editor/extensions'
+import { extractClaimsFromDoc, TheoremChip } from '../editor/extensions'
 import { SelectionHelp } from '../editor/SelectionHelp'
 import { WritingEditor } from '../editor/WritingEditor'
 import {
@@ -53,6 +54,7 @@ interface EvidenceBundle {
   papers: Paper[]
   passages: Passage[]
   runs: Run[]
+  proofs: Proof[]
 }
 
 const EMPTY_DOC: JSONContent = {
@@ -69,6 +71,7 @@ interface SectionDetailPaneProps {
   sectionId: SectionId
   passages: Passage[]
   runs: Run[]
+  proofs: Proof[]
   papers: Paper[]
   latestJobStateByClaimId: ReadonlyMap<string, ClaimJobState>
   onDirtyChange(dirty: boolean): void
@@ -79,6 +82,7 @@ function SectionDetailPane({
   sectionId,
   passages,
   runs,
+  proofs,
   papers,
   latestJobStateByClaimId,
   onDirtyChange,
@@ -122,6 +126,7 @@ function SectionDetailPane({
 
   const passagesById = useMemo(() => new Map(passages.map((p) => [p.id, p])), [passages])
   const runsById = useMemo(() => new Map(runs.map((r) => [r.id, r])), [runs])
+  const proofsById = useMemo(() => new Map(proofs.map((p) => [p.id, p])), [proofs])
   const papersById = useMemo(() => new Map(papers.map((p) => [p.id, p])), [papers])
 
   useEffect(() => {
@@ -370,6 +375,7 @@ function SectionDetailPane({
             claims={detail.claims}
             passages={passages}
             runs={runs}
+            proofs={proofs}
             papers={papers}
             selectedClaimId={selectedClaimId}
             verifyingClaimIds={verifyingClaimIds}
@@ -441,6 +447,9 @@ function SectionDetailPane({
                           </span>
                         )
                       })}
+                      {(claim.proofIds ?? []).map((id) => (
+                        <TheoremChip key={id} id={id} proof={proofsById.get(id)} />
+                      ))}
                     </div>
                     <div className="wr-workspace__actions">
                       <Button onClick={() => setSelectedClaimId(claim.id)}>Inspect</Button>
@@ -691,6 +700,7 @@ export function WritingWorkspace({
               sectionId={selectedSectionId}
               passages={evidenceQuery.data?.passages ?? []}
               runs={evidenceQuery.data?.runs ?? []}
+              proofs={evidenceQuery.data?.proofs ?? []}
               papers={evidenceQuery.data?.papers ?? []}
               latestJobStateByClaimId={latestJobStateByClaimId}
               onDirtyChange={setActiveDirty}

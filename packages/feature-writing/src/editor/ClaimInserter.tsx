@@ -1,4 +1,4 @@
-import type { Passage, Run } from '@libre/contracts'
+import type { Passage, Proof, Run } from '@libre/contracts'
 import { Button, featureCall, Input, Textarea } from '@libre/ui'
 import { type FormEvent, useState } from 'react'
 
@@ -7,19 +7,22 @@ export interface NewClaim {
   text: string
   passageIds: string[]
   runIds: string[]
+  proofIds: string[]
 }
 
 /**
- * Adds a locked claim: the researcher writes the sentence, then picks the passages and runs that
- * support it. Passages come from a search of the project's library, so a claim can only cite
+ * Adds a locked claim: the researcher writes the sentence, then picks the passages, runs and
+ * theorems that support it. Only a theorem that Lean's kernel accepted is offered. Passages come from a search of the project's library, so a claim can only cite
  * passages that exist. The checks run on it when the section is saved.
  */
 export function ClaimInserter({
   runs,
+  proofs = [],
   disabled,
   onInsert,
 }: {
   runs: Run[]
+  proofs?: Proof[]
   disabled: boolean
   onInsert(claim: NewClaim): void
 }) {
@@ -29,6 +32,8 @@ export function ClaimInserter({
   const [results, setResults] = useState<{ passage: Passage; title: string }[]>([])
   const [passageIds, setPassageIds] = useState<string[]>([])
   const [runIds, setRunIds] = useState<string[]>([])
+  const [proofIds, setProofIds] = useState<string[]>([])
+  const proved = proofs.filter((p) => p.status === 'verified')
   const [error, setError] = useState<string | null>(null)
 
   const toggle = (list: string[], id: string) =>
@@ -49,10 +54,17 @@ export function ClaimInserter({
   }
 
   const insert = () => {
-    onInsert({ claimId: `clm_${crypto.randomUUID()}`, text: text.trim(), passageIds, runIds })
+    onInsert({
+      claimId: `clm_${crypto.randomUUID()}`,
+      text: text.trim(),
+      passageIds,
+      runIds,
+      proofIds,
+    })
     setText('')
     setPassageIds([])
     setRunIds([])
+    setProofIds([])
     setResults([])
     setQuery('')
     setOpen(false)
@@ -128,10 +140,27 @@ export function ClaimInserter({
           ))}
         </ul>
       )}
+      {proved.length > 0 && (
+        <ul className="wr-picker-list" aria-label="Theorems">
+          {proved.map((proof) => (
+            <li key={proof.id}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={proofIds.includes(proof.id)}
+                  onChange={() => setProofIds((ids) => toggle(ids, proof.id))}
+                />{' '}
+                <strong>{proof.theorem}</strong> (proved in Lean):{' '}
+                <code>{proof.statement.slice(0, 240)}</code>
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
       <div className="wr-workspace__actions">
         <Button
           variant="primary"
-          disabled={!text.trim() || passageIds.length + runIds.length === 0}
+          disabled={!text.trim() || passageIds.length + runIds.length + proofIds.length === 0}
           onClick={insert}
         >
           Insert
