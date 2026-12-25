@@ -48,6 +48,22 @@ function tooLarge(e: unknown): boolean {
   return false
 }
 
+/** The fields an answer had instead. Only plain names: anything else could be text of the answer. */
+function fieldsOf(text: string): string {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return ''
+  }
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return ''
+  const names = Object.keys(value)
+  if (names.length === 0) return ' It was an empty object.'
+  const plain = names.filter((n) => /^\w{1,30}$/.test(n)).slice(0, 5)
+  const rest = names.length - plain.length
+  return ` It had only: ${[...plain, ...(rest > 0 ? [`and ${rest} more`] : [])].join(', ')}.`
+}
+
 /**
  * A plain message for an answer that did not have the shape a job asked for, naming what was
  * wrong, such as `arguments.0.claim: expected string, received undefined`. Never quotes the
@@ -72,7 +88,7 @@ export function describeModelError(e: unknown): string | null {
       .map((i) => `${i.path.map(String).join('.') || 'the answer'}: ${i.message}`)
       .join('; ')
     const more = issues.length > 3 ? ` (and ${issues.length - 3} more)` : ''
-    return `The model's answer did not have the expected shape: ${shown}${more}. ${advice}`
+    return `The model's answer did not have the expected shape: ${shown}${more}.${fieldsOf(e.text)} ${advice}`
   }
   if (/could not parse/i.test(e.message)) {
     return `The model's answer was not valid JSON. ${advice}`

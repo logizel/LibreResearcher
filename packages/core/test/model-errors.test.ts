@@ -31,6 +31,13 @@ describe('describeModelError', () => {
     expect(message).not.toContain('abc')
   })
 
+  it('names the fields it got instead, but never a name that could be text of the answer', async () => {
+    expect(describeModelError(await failure('{"results":[],"my secret note":"abc"}'))).toMatch(
+      /It had only: results, and 1 more\./,
+    )
+    expect(describeModelError(await failure('{}'))).toMatch(/It was an empty object\./)
+  })
+
   it('says when the answer is not JSON or empty', async () => {
     expect(describeModelError(await failure('I think so.'))).toMatch(/not valid JSON/)
     expect(describeModelError(await failure(' '))).toMatch(/empty answer/)

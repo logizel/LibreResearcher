@@ -18,6 +18,7 @@ import {
 } from 'ai'
 import { createKeyRedactor } from '../keys/redact'
 import { createFakeModel } from './fake'
+import { patientFetch } from './patientFetch'
 
 /** Providers plus per-agent assignments. Same shape the contracts validate; holds no keys. */
 export type ModelSettings = ModelAssignments
@@ -97,7 +98,7 @@ function buildModel(
   cfg: ProviderConfig,
   key: string,
   modelId: string,
-  fetch?: typeof globalThis.fetch,
+  fetch: typeof globalThis.fetch = patientFetch,
 ): LanguageModel {
   const model = buildProviderModel(cfg, key, modelId, fetch)
   return typeof model === 'string'

@@ -11,6 +11,8 @@ import type {
   ModelRegistry,
 } from '@libre/contracts'
 import { createFakePorts } from '@libre/contracts/testing'
+import { generateText } from 'ai'
+import { MockLanguageModelV4 } from 'ai/test'
 import { eq } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
@@ -317,6 +319,41 @@ describe('job runner', () => {
     expect(jobOf(second.runner, waiting).status).toBe('waiting_approval')
   })
 
+  it('writes a failed model call to the audit log, without a key, even if the job goes on', async () => {
+    const ref = { providerId: 'p', modelId: 'm' }
+    const model = new MockLanguageModelV4({
+      modelId: 'm',
+      doGenerate: async () => {
+        throw new Error('gateway refused sk-secret-1234567890')
+      },
+    })
+    const redactor = createKeyRedactor()
+    redactor.add('sk-secret-1234567890')
+    const asks: JobHandler<Record<string, never>> = {
+      type: 'asks',
+      input: z.object({}),
+      async run(ctx) {
+        const [entry] = ctx.models.forAgent('planner')
+        if (!entry) throw new Error('no model')
+        await generateText({ model: entry.model, prompt: 'x', maxRetries: 0 }).catch(() => {})
+      },
+    }
+    const { runner, project } = setup([asks], undefined, undefined, {
+      models: { forAgent: () => [{ ref, model }] },
+      scrub: <T>(value: T) => redactor.redactValue(value) as T,
+    })
+    const id = runner.enqueue('literature', 'asks', {})
+    await runner.tick()
+
+    expect(jobOf(runner, id).status).toBe('succeeded')
+    const [entry] = listAudit(project.db, { jobId: id }).filter(
+      (e) => e.action === 'model.call_failed',
+    )
+    expect(entry).toMatchObject({ model: ref, detail: { seconds: 0 } })
+    expect(JSON.stringify(entry)).toContain('gateway refused')
+    expect(JSON.stringify(entry)).not.toContain('sk-secret')
+  })
+
   it('retries with growing waits then fails', async () => {
     let calls = 0
     const flaky: JobHandler<Record<string, never>> = {
@@ -328,12 +365,23 @@ describe('job runner', () => {
         throw new Error('upstream 503')
       },
     }
-    const { runner, sleeps } = setup([flaky])
+    const { runner, sleeps, events, project } = setup([flaky])
     const id = runner.enqueue('literature', 'flaky', {})
 
     await runner.tick()
 
     expect(calls).toBe(3)
+    // Each restart says why, in the job's messages and in the log.
+    expect(events).toContainEqual({
+      type: 'progress',
+      jobId: id,
+      message: 'Try 1 of 3 stopped: upstream 503 Trying again.',
+    })
+    expect(
+      listAudit(project.db, { jobId: id })
+        .filter((e) => e.action === 'job.retry')
+        .map((e) => e.detail),
+    ).toContainEqual({ attempt: 2, of: 3, reason: 'upstream 503' })
     expect(sleeps).toEqual([500, 1000])
     expect(jobOf(runner, id)).toMatchObject({
       status: 'failed',

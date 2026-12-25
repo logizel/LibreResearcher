@@ -19,7 +19,8 @@
     "ai": "catalog:",
     "better-sqlite3": "catalog:",
     "drizzle-orm": "catalog:",
-    "sqlite-vec": "catalog:"
+    "sqlite-vec": "catalog:",
+    "undici": "^7.30.2"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.0",

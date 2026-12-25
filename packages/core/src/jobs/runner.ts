@@ -16,6 +16,7 @@ import {
   type ModuleId,
   newId,
   type Ports,
+  type ProgressData,
   sharedJobs,
 } from '@libre/contracts'
 import { and, asc, eq, inArray, notInArray, sql } from 'drizzle-orm'
@@ -24,6 +25,7 @@ import type { ProjectHandle } from '../db/open'
 import { coreApprovals, coreJobs } from '../db/schema'
 import { type AppHost, createBaseContext } from '../host'
 import { describeModelError } from '../models/errors'
+import { watchModels } from '../models/watch'
 import type { DataEvent } from '../queries'
 import { MAX_TIMER_MS } from '../timers'
 import {
@@ -435,6 +437,34 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
     // The first pause or step-limit signal wins even if the handler catches it.
     let fatal: Error | null = null
 
+    let lastProgress: { message: string; data?: ProgressData } = { message: 'Working' }
+    const models = watchModels(opts.models, {
+      onWait: (modelId, minutes) => {
+        if (closed) return
+        const waiting = `waiting for ${modelId}, ${minutes} min`
+        emit({
+          type: 'progress',
+          jobId,
+          message: `${lastProgress.message} (${waiting})`,
+          ...(lastProgress.data ? { data: lastProgress.data } : {}),
+        })
+      },
+      onFail: (ref, e, seconds) => {
+        if (closed) return
+        writeAudit(db, {
+          id: crypto.randomUUID(),
+          ts: now(),
+          module: job.module,
+          jobId,
+          actor: 'system',
+          action: 'model.call_failed',
+          model: ref,
+          promptHash: null,
+          detail: { reason: scrub(messageOf(e)), seconds },
+        })
+      },
+    })
+
     const assertOpen = () => {
       if (closed) throw new Error(`Job ${jobId}: context used after its run ended`)
     }
@@ -450,7 +480,8 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
       signal,
       progress(message, data) {
         assertOpen()
-        emit({ type: 'progress', jobId, message: scrub(message), data: scrub(data) })
+        lastProgress = { message: scrub(message), data: scrub(data) as ProgressData | undefined }
+        emit({ type: 'progress', jobId, ...lastProgress })
       },
       dataChanged(topic) {
         assertOpen()
@@ -511,7 +542,7 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
         writeAudit(db, { ...entry, id: crypto.randomUUID(), ts: now(), module: job.module, jobId })
       },
     }
-    const ctx: JobContext = Object.assign(createBaseContext(opts), own)
+    const ctx: JobContext = Object.assign(createBaseContext({ ...opts, models }), own)
 
     const timer =
       limits.maxMs <= MAX_TIMER_MS
@@ -572,6 +603,27 @@ export function createJobRunner(opts: JobRunnerOptions): JobRunner {
         maxAttempts: Math.max(1, limits.maxAttempts - used + 1),
         baseMs: RETRY_BASE_MS,
         sleep,
+        // Without this the job seems to start over for no reason.
+        onRetry: (e) => {
+          const reason = scrub(messageOf(e))
+          const attempt = readJob(job.id)?.attempts ?? used
+          emit({
+            type: 'progress',
+            jobId: job.id,
+            message: `Try ${attempt} of ${limits.maxAttempts} stopped: ${reason} Trying again.`,
+          })
+          writeAudit(db, {
+            id: crypto.randomUUID(),
+            ts: now(),
+            module: job.module,
+            jobId: job.id,
+            actor: 'system',
+            action: 'job.retry',
+            model: null,
+            promptHash: null,
+            detail: { attempt, of: limits.maxAttempts, reason },
+          })
+        },
       })
       transition(job.id, ['running'], 'succeeded', { error: null })
     } catch (e) {
