@@ -2,19 +2,21 @@ import type { AuditEntry, Claim, Proof, ProofId } from '@libre/contracts'
 import { ClaimIdSchema, newId, SectionIdSchema } from '@libre/contracts'
 import { createFakePorts, fixtures } from '@libre/contracts/testing'
 import { createFakeModel } from '@libre/core'
+import { MockLanguageModelV4 } from 'ai/test'
 import { eq } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import { claimKey } from '../src/checks/prose'
 import { proofAsPassage } from '../src/checks/sources'
 import { evaluateClaim } from '../src/checks/verifyClaim'
 import { verifyClaimDeterministic } from '../src/checks/verifyDeterministic'
-import { loadManuscript } from '../src/db/manuscript'
+import { loadManuscript, saveVenue } from '../src/db/manuscript'
 import { wr_Claims } from '../src/db/schema'
 import { writeSection } from '../src/db/sections'
 import { docFromBlocks, docToMarkdown } from '../src/doc'
 import { extractClaimsFromDoc } from '../src/editor/extensions'
 import { manuscriptMarkdown } from '../src/jobs/export'
 import { aiStatementText } from '../src/statements'
+import { VENUE_PRESETS, type VenueProfile } from '../src/venues'
 import { setup } from './setup'
 
 const [proved, unproven] = fixtures.proofs as [Proof, Proof]
@@ -128,6 +130,42 @@ describe('saving a claim with a theorem', () => {
     const { proofIds: _, ...without } = claim
     expect(claimKey(claim)).not.toBe(claimKey(without))
     expect(claimKey({ ...claim, proofIds: [] })).toBe(claimKey(without))
+  })
+})
+
+describe('drafting with theorems', () => {
+  it('offers only proved theorems, and keeps the ones a claim cites', async () => {
+    const section = JSON.stringify({
+      blocks: [
+        { kind: 'claim', text: 'Adding 0 changes nothing [PF1].', proofIds: ['PF1', 'PF2'] },
+      ],
+    })
+    const prompts: string[] = []
+    const answers = createFakeModel([section]) as MockLanguageModelV4
+    const model = new MockLanguageModelV4({
+      doGenerate: async (call) => {
+        prompts.push(JSON.stringify(call.prompt))
+        return answers.doGenerate(call)
+      },
+    })
+    const { runner, project } = setup({
+      models: {
+        forAgent: () => [{ ref: { providerId: 'p', modelId: 'm' }, model }],
+      },
+    })
+    saveVenue(project.db, {
+      ...(VENUE_PRESETS.generic as VenueProfile),
+      requiredSections: ['Theory'],
+    })
+    runner.enqueue('writing', 'writing.draft', { gapId: fixtures.gaps[0].id })
+    await runner.tick()
+    expect(runner.list().find((j) => j.type === 'writing.draft')?.error ?? null).toBeNull()
+
+    expect(prompts[0]).toContain('add_zero_right')
+    expect(prompts[0]).not.toContain('theorem hard')
+    const [claim] = loadManuscript(project.db).flatMap((s) => s.claims)
+    expect(claim?.proofIds).toEqual([proved.id])
+    expect(claim?.text).toBe('Adding 0 changes nothing.')
   })
 })
 

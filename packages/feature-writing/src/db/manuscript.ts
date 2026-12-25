@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
   type Claim,
+  type GapId,
   type Paper,
   type PaperId,
   type PassageId,
@@ -65,6 +66,8 @@ export function savePaper(db: BetterSQLite3Database, paper: PaperDetails): void 
 export interface ManuscriptSectionData {
   id: Claim['sectionId']
   title: string
+  /** The gap it was drafted for, or null for one the researcher added. */
+  gapId?: GapId | null
   order: number
   version: number
   doc: unknown
@@ -107,6 +110,7 @@ export function loadManuscript(db: BetterSQLite3Database): ManuscriptSectionData
     return {
       id: s.id,
       title: s.title,
+      gapId: s.gapId ?? null,
       order: s.order,
       version: latest?.version ?? 0,
       doc,
