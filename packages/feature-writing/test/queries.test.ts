@@ -120,9 +120,11 @@ describe('writing queries', () => {
       papers: unknown[]
       passages: { id: string }[]
       runs: unknown[]
+      proofs: unknown[]
     }
     expect(evidence.papers).toHaveLength(fixtures.papers.length)
     expect(evidence.runs).toHaveLength(fixtures.runs.length)
+    expect(evidence.proofs).toEqual(fixtures.proofs)
     // The hidden passage never comes back, even when a claim cites it.
     expect(evidence.passages.map((p) => p.id)).toEqual([visible?.id])
 

@@ -232,6 +232,19 @@ describe('checkNumbersMatch', () => {
     expect(check.untraced).toEqual([])
   })
 
+  it('traces a number of the method to the setup of our run, and not another one', () => {
+    const run: Run = {
+      ...fixtures.runs[0],
+      setup: { summary: 'Conditions: clean.', scripts: 'p = 59\nshare = 0.25\nlr = 1e-3' },
+    }
+    const claim = makeClaim({
+      text: 'We train on addition mod 59 and hold out 25% of the pairs, not mod 97.',
+      passageIds: [],
+      runIds: [run.id],
+    })
+    expect(checkNumbersMatch(claim, [], [run]).untraced).toEqual(['97'])
+  })
+
   it('leaves the years of citations alone, but not other numbers in brackets', () => {
     const claim = makeClaim({
       text: 'RAG helps (Wang et al. 2026; NYAGAR 2025), as Salim et al. 2024 show (in 2023 runs).',
@@ -260,6 +273,14 @@ describe('checkNumbersMatch', () => {
     const run: Run = { ...fixtures.runs[0], metrics: { mrr: 0.4790459 } }
     const claim = makeClaim({ text: 'MRR is 0.478, about 0.5.', passageIds: [], runIds: [run.id] })
     expect(checkNumbersMatch(claim, [], [run]).untraced).toEqual(['0.478', '0.5'])
+  })
+
+  it('leaves the year alone when the authors are named in the sentence', () => {
+    const claim = makeClaim({
+      text: 'Singavarapu (2025), Power et al. [2022] and López (2026) agree on 77 runs (2024).',
+      passageIds: [],
+    })
+    expect(checkNumbersMatch(claim, [], []).untraced).toEqual(['77', '2024'])
   })
 
   it('fails on untraced number 99.5 and replaces only untraced numbers with [VALUE: verify]', () => {
@@ -311,5 +332,59 @@ describe('checkNumbersMatch', () => {
     const check = checkNumbersMatch(claim, [tablePassage], [])
     expect(check.result.ok).toBe(true)
     expect(check.untraced).toEqual([])
+  })
+})
+
+describe('numbers from the project’s own runs', () => {
+  // The grokking run of December 2026: every number below was shown to the drafter, and every one
+  // of them became "[VALUE: verify]".
+  const run = {
+    id: 'run_11111111-1111-4111-8111-111111111111' as never,
+    setupId: 'setup_1',
+    methodDiff: '',
+    metrics: { delay: 1175, accuracy: 0.9787 },
+    samples: {
+      delay: [1100, 1150, 1175, 1200, 1250],
+      accuracy: [0.9894, 0.9734, 0.984, 0.9681, 0.9787],
+    },
+    kept: true,
+    verdict: 'The difference of -1040 holds up over 5 seeds (95% interval -1100 to -980).',
+    condition: 'Adam (lr=0.03)',
+    logPath: 'log.txt',
+    pythonVersion: '3.12.16',
+    packages: {},
+    startedAt: 0,
+    durationMs: 1,
+  }
+  const claim = (text: string) => ({
+    id: 'clm_11111111-1111-4111-8111-111111111111' as never,
+    sectionId: 'sec_11111111-1111-4111-8111-111111111111' as never,
+    text,
+    passageIds: [],
+    runIds: [run.id],
+    status: 'unchecked' as const,
+  })
+  const check = (text: string) => checkNumbersMatch(claim(text), [], [run])
+
+  it.each([
+    'Plain gradient descent generalised after a delay of 1180 ± 55.9 steps.',
+    'The delay was 1,175 ± 56 steps over 5 seeds (95% interval 1110 to 1240).',
+    'Accuracy reached 97.9% ± 0.8%.',
+    'Accuracy was 0.979 ± 0.008.',
+    'Adam shortened the delay by 1040 steps (95% confidence interval 980 to 1100).',
+    'We ran Adam with a learning rate of 0.03.',
+  ])('keeps what the runs say: %s', (text) => {
+    expect(check(text)).toMatchObject({ untraced: [], sanitizedText: text })
+  })
+
+  it.each([
+    ['The delay was 1190 steps.', '1190'],
+    ['Accuracy reached 95%.', '95%'],
+    ['The spread was 58 steps.', '58'],
+    ['Adam shortened the delay by 1050 steps.', '1050'],
+    // One digit is too loose for a score, though it is normal for a spread.
+    ['Accuracy was 1.', '1'],
+  ])('still stops a number no run measured: %s', (text, number) => {
+    expect(check(text).untraced).toEqual([number])
   })
 })

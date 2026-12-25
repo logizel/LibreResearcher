@@ -26,7 +26,7 @@ export const CLAIM_STATUS_HELP: Record<Claim['status'], string> = {
   supported:
     'Supported: deterministic checks passed and two distinct model families agreed the cited passages support this claim.',
   unsure:
-    'Unsure: two independent model families could not confirm support. Review the check details or model settings.',
+    'Unsure: two independent model families could not confirm support. Change the claim or its source, or read the source yourself and accept the claim with a reason on the Submission screen.',
   failed:
     'Failed: at least one citation, quotation, numerical traceability, or two-model check failed.',
 }

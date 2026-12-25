@@ -1,16 +1,11 @@
-import type {
-  CheckResult,
-  Claim,
-  ClaimId,
-  ModelRegistry,
-  PaperId,
-  Passage,
-  PassageId,
-  Ports,
-  Run,
-} from '@libre/contracts'
+import type { CheckResult, Claim, ClaimId, ModelRegistry, Ports } from '@libre/contracts'
+import { plainText } from '@libre/core'
+import { eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
+import { shortCite } from '../cite'
+import { wr_CheckResults, wr_Claims } from '../db/schema'
 import { type ClaimCheckerRunResult, runClaimChecker } from './claimChecker'
+import { proofAsPassage, runsAsPassages } from './sources'
 import {
   type DeterministicVerificationResult,
   loadClaim,
@@ -18,6 +13,9 @@ import {
   persistClaimChecks,
   verifyClaimDeterministic,
 } from './verifyDeterministic'
+
+/** Runs the two models, or hands back what they said about the same sentence and sources. */
+type AskModels = (ask: () => Promise<ClaimCheckerRunResult>) => Promise<ClaimCheckerRunResult>
 
 export interface VerifyClaimOptions {
   models: ModelRegistry
@@ -42,31 +40,6 @@ export interface FullClaimVerificationResult extends ClaimEvaluationResult {
 }
 
 /**
- * An experiment run as a source the two checker models can read: what changed and what it scored.
- * A claim about the project's own results cites runs, not papers, and is checked against them.
- */
-export function runAsPassage(run: Run): Passage {
-  const metrics = Object.entries(run.metrics)
-    .map(([k, v]) => `${k} = ${v}`)
-    .join(', ')
-  const change = run.methodDiff.trim().slice(0, 2000) || 'none; this is the baseline.'
-  return {
-    id: run.id as unknown as PassageId,
-    paperId: 'experiment' as PaperId,
-    section: 'Experiment run of this project',
-    text: [
-      `An experiment run of this project. The researcher ${run.kept ? 'kept' : 'discarded'} its change.`,
-      `Metrics: ${metrics || 'none'}.`,
-      `Change to the method: ${change}`,
-    ].join('\n'),
-    page: 0,
-    bbox: null,
-    kind: 'text',
-    hiddenTextFlag: false,
-  }
-}
-
-/**
  * Evaluates a claim through deterministic checks and (when citations resolve and accessible
  * passages exist) the two-family AI claim checker, without touching the database.
  */
@@ -74,6 +47,7 @@ export async function evaluateClaim(
   ports: Ports,
   claim: Claim,
   opts: Omit<VerifyClaimOptions, 'now'>,
+  once: AskModels = (ask) => ask(),
 ): Promise<ClaimEvaluationResult> {
   const deterministic = await verifyClaimDeterministic(ports, claim)
   const [citationResult, quoteResult, numbersResult] = deterministic.results
@@ -96,10 +70,11 @@ export async function evaluateClaim(
 
   const deterministicContentOk = quoteResult.ok && numbersResult.ok
 
-  // What the two models read: the cited passages, and the cited runs written out as text.
+  // What the two models read: the cited passages, and the cited runs and theorems as text.
   const sources = [
     ...deterministic.evidence.passages,
-    ...deterministic.evidence.runs.map(runAsPassage),
+    ...runsAsPassages(deterministic.evidence.runs),
+    ...deterministic.evidence.proofs.map(proofAsPassage),
   ]
   if (sources.length === 0) {
     const noPassagesResult: CheckResult = {
@@ -126,14 +101,28 @@ export async function evaluateClaim(
     }
   }
 
-  const ai = await runClaimChecker({
-    claim,
-    passages: sources,
-    models: opts.models,
-    signal: opts.signal,
-    step: opts.step,
-    perModelTimeoutMs: opts.perModelTimeoutMs,
-  })
+  const papers = new Map<string, string>()
+  for (const { paperId } of deterministic.evidence.passages) {
+    const paper = papers.has(paperId) ? null : await ports.papers.getPaper(paperId)
+    if (paper) papers.set(paperId, `${shortCite(paper)}: ${paper.title}`)
+  }
+
+  const said = await once(() =>
+    runClaimChecker({
+      claim,
+      passages: sources,
+      papers,
+      models: opts.models,
+      signal: opts.signal,
+      step: opts.step,
+      perModelTimeoutMs: opts.perModelTimeoutMs,
+    }),
+  )
+  // The verdict may come from the same sentence elsewhere in the paper: it is stored under this one.
+  const ai: ClaimCheckerRunResult = {
+    ...said,
+    output: { ...said.output, result: { ...said.output.result, claimId: claim.id } },
+  }
 
   // Deterministic failures override AI support.
   const status: 'supported' | 'failed' | 'unsure' = !deterministicContentOk
@@ -165,6 +154,69 @@ export async function evaluateClaim(
   }
 }
 
+/** The same words and the same sources: what makes two claims one question for the models. */
+const questionOf = (claim: Claim) =>
+  JSON.stringify([
+    plainText(claim.text),
+    [...claim.passageIds].sort(),
+    [...claim.runIds].sort(),
+    [...(claim.proofIds ?? [])].sort(),
+  ])
+
+const asking = new WeakMap<BetterSQLite3Database, Map<string, Promise<ClaimCheckerRunResult>>>()
+
+/**
+ * A paper often says one thing in several sections. The models would judge each copy anew, and pass
+ * one while failing another. So a claim that was never checked takes the verdict of a claim with the
+ * same words and sources, also one that is being checked right now. Checking a claim again on
+ * purpose always asks the models.
+ */
+function sameQuestionOnce(db: BetterSQLite3Database, claim: Claim): AskModels {
+  return async (ask) => {
+    const question = questionOf(claim)
+    let running = asking.get(db)
+    if (!running) {
+      running = new Map()
+      asking.set(db, running)
+    }
+    const resultOf = (id: string) =>
+      db
+        .select()
+        .from(wr_CheckResults)
+        .where(eq(wr_CheckResults.id, `${id}:claim`))
+        .get()
+    if (!resultOf(claim.id)) {
+      // One that is cancelled or fails must not take this one with it.
+      const before = running.get(question)
+      const other = before ? await before.catch(() => null) : null
+      if (other && other.verdictStatus !== 'unsure') return other
+      for (const row of db.select().from(wr_Claims).all()) {
+        if (row.id === claim.id || questionOf(row) !== question) continue
+        const known = resultOf(row.id)
+        if (known?.verdicts?.length !== 2) continue
+        const [a, b] = known.verdicts
+        if (!a || !b || a.supports !== b.supports) continue
+        return {
+          output: {
+            result: { claimId: claim.id, check: 'claim', ok: known.ok, detail: known.detail },
+            verdicts: known.verdicts,
+          },
+          verdictStatus: known.ok ? 'supported' : 'failed',
+          needsSettings: false,
+          errors: [],
+        }
+      }
+    }
+    const work = ask()
+    running.set(question, work)
+    try {
+      return await work
+    } finally {
+      if (running.get(question) === work) running.delete(question)
+    }
+  }
+}
+
 /**
  * Runs the full verification pipeline for a persisted claim and atomically saves all check
  * results and the updated claim status. All port and model awaits finish before the transaction.
@@ -176,7 +228,7 @@ export async function verifyAndPersistClaim(
   opts: VerifyClaimOptions,
 ): Promise<FullClaimVerificationResult> {
   const claim = loadClaim(db, claimId)
-  const evaluated = await evaluateClaim(ports, claim, opts)
+  const evaluated = await evaluateClaim(ports, claim, opts, sameQuestionOnce(db, claim))
   const checkedAt = (opts.now ?? Date.now)()
 
   persistClaimChecks(db, claim, evaluated.entries, evaluated.status, checkedAt)

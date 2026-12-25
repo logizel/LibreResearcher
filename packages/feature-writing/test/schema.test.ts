@@ -77,6 +77,7 @@ describe('writing database schema', () => {
         text: 'Transformers achieve 28.4 BLEU on WMT14.',
         passageIds: [fixtures.passages[1].id],
         runIds: [fixtures.runs[0].id],
+        proofIds: [fixtures.proofs[0].id],
         status: 'unchecked',
         createdAt: now,
         updatedAt: now,
@@ -146,6 +147,7 @@ describe('writing database schema', () => {
       text: 'Transformers achieve 28.4 BLEU on WMT14.',
       passageIds: [fixtures.passages[1].id],
       runIds: [fixtures.runs[0].id],
+      proofIds: [fixtures.proofs[0].id],
       status: 'unchecked',
     })
 

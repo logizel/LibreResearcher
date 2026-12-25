@@ -79,6 +79,7 @@ export function loadManuscript(db: BetterSQLite3Database): ManuscriptSectionData
           text: c.text,
           passageIds: c.passageIds,
           runIds: c.runIds,
+          proofIds: c.proofIds,
           status: c.status,
         }),
       )

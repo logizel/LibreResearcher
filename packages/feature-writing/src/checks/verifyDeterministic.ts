@@ -12,6 +12,7 @@ import { wr_CheckResults, wr_Claims } from '../db/schema'
 import { type ResolvedClaimEvidence, resolveClaimEvidence } from './citations'
 import { checkNumbersMatch } from './numbersMatch'
 import { checkQuoteMatch } from './quoteMatch'
+import { statementAsPassage } from './sources'
 
 export interface DeterministicVerificationResult {
   results: [CheckResult, CheckResult, CheckResult]
@@ -41,7 +42,11 @@ export async function verifyClaimDeterministic(
 ): Promise<DeterministicVerificationResult> {
   const evidence = await resolveClaimEvidence(ports, claim)
   const quoteResult = checkQuoteMatch(claim, evidence.passages)
-  const numbersOutcome = checkNumbersMatch(claim, evidence.passages, evidence.runs)
+  const numbersOutcome = checkNumbersMatch(
+    claim,
+    [...evidence.passages, ...evidence.proofs.map(statementAsPassage)],
+    evidence.runs,
+  )
   const results: [CheckResult, CheckResult, CheckResult] = [
     evidence.result,
     quoteResult,

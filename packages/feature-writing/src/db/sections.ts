@@ -4,6 +4,7 @@ import {
   GapIdSchema,
   newId,
   PassageIdSchema,
+  ProofIdSchema,
   RunIdSchema,
   type SectionId,
   SectionIdSchema,
@@ -18,6 +19,7 @@ export const SaveClaimInputSchema = z.object({
   text: z.string().trim().min(1),
   passageIds: z.array(PassageIdSchema),
   runIds: z.array(RunIdSchema),
+  proofIds: z.array(ProofIdSchema).optional(),
 })
 
 export const SaveSectionInputSchema = z.object({
@@ -123,6 +125,7 @@ export function writeSection(db: BetterSQLite3Database, input: SaveSectionInput)
 
     for (const item of input.claims) {
       const claimId = item.id ?? ClaimIdSchema.parse(newId('clm'))
+      const proofIds = item.proofIds ?? []
       incomingIds.add(claimId)
       savedClaimIds.push(claimId)
       const existing = existingById.get(claimId)
@@ -136,6 +139,7 @@ export function writeSection(db: BetterSQLite3Database, input: SaveSectionInput)
             text: item.text,
             passageIds: item.passageIds,
             runIds: item.runIds,
+            proofIds,
             status: 'unchecked',
             createdAt: now,
             updatedAt: now,
@@ -147,7 +151,8 @@ export function writeSection(db: BetterSQLite3Database, input: SaveSectionInput)
       const changed =
         existing.text !== item.text ||
         !arraysEqual(existing.passageIds, item.passageIds) ||
-        !arraysEqual(existing.runIds, item.runIds)
+        !arraysEqual(existing.runIds, item.runIds) ||
+        !arraysEqual(existing.proofIds, proofIds)
 
       if (changed) {
         changedClaimIds.push(claimId)
@@ -156,6 +161,7 @@ export function writeSection(db: BetterSQLite3Database, input: SaveSectionInput)
             text: item.text,
             passageIds: item.passageIds,
             runIds: item.runIds,
+            proofIds,
             status: 'unchecked',
             updatedAt: now,
           })
