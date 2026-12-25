@@ -1,6 +1,8 @@
 import type { PlannerInput, PlannerOutput, ResearchBrief } from '@libre/contracts'
+import { coreProject } from '@libre/core'
 import { desc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
+import type { ReviewScope } from '../agents/scope'
 import { lit_Plans } from './schema'
 
 export interface SavePlanInput {
@@ -67,4 +69,37 @@ export function latestApprovedPlan(
     .orderBy(desc(lit_Plans.updatedAt))
     .get()
   return row ?? null
+}
+
+/**
+ * What the review is about, for the agents that judge papers: the newest approved plan, or only the
+ * project's topic before any plan is approved.
+ */
+export function reviewScope(db: BetterSQLite3Database): ReviewScope {
+  const row = db
+    .select({
+      topic: lit_Plans.topic,
+      brief: lit_Plans.brief,
+      subQuestions: lit_Plans.subQuestions,
+    })
+    .from(lit_Plans)
+    .where(eq(lit_Plans.approved, true))
+    .orderBy(desc(lit_Plans.updatedAt))
+    .get()
+  if (row) {
+    return { topic: row.topic, plan: { brief: row.brief, subQuestions: row.subQuestions } }
+  }
+  return { topic: db.select().from(coreProject).get()?.topic ?? '', plan: null }
+}
+
+/** The topic and the searches of the newest approved plan, to rank papers with. */
+export function topicQuery(db: BetterSQLite3Database): { topic: string; queries: string[] } {
+  const row = db
+    .select({ topic: lit_Plans.topic, queries: lit_Plans.queries })
+    .from(lit_Plans)
+    .where(eq(lit_Plans.approved, true))
+    .orderBy(desc(lit_Plans.updatedAt))
+    .get()
+  if (row) return { topic: row.topic, queries: row.queries.map((q) => q.text) }
+  return { topic: db.select().from(coreProject).get()?.topic ?? '', queries: [] }
 }

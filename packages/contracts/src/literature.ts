@@ -82,10 +82,16 @@ export type ScreeningDecision = z.infer<typeof ScreeningDecisionSchema>
 
 export const EvidenceCellSchema = z.object({
   paperId: PaperIdSchema,
-  column: z.enum(['method', 'dataset', 'metric', 'result']),
+  /**
+   * `conditions` is what the result depends on, in the paper's own terms, such as "without explicit
+   * regularization, full-batch gradient descent". A finding quoted without it can say the opposite.
+   */
+  column: z.enum(['method', 'dataset', 'metric', 'result', 'conditions']),
   value: z.string(),
   passageId: PassageIdSchema,
   confirmed: z.boolean(),
+  /** The words of the passage that the value rests on, checked against its text. */
+  quote: z.string().optional(),
 })
 export type EvidenceCell = z.infer<typeof EvidenceCellSchema>
 

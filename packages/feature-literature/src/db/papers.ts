@@ -298,3 +298,8 @@ export function saveCitations(db: BetterSQLite3Database, citations: Citation[]):
   if (citations.length === 0) return
   db.insert(lit_Citations).values(citations).onConflictDoNothing().run()
 }
+
+/** Every citation link between papers of the library. */
+export function listCitations(db: BetterSQLite3Database): Citation[] {
+  return db.select().from(lit_Citations).all()
+}

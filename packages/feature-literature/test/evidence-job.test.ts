@@ -102,7 +102,7 @@ describe('literature.evidence', () => {
 })
 
 describe('evidence queries', () => {
-  it('confirms one cell, then the rest, and removes a cell', async () => {
+  it('confirms one cell, then the row, never the whole table, and removes a cell', async () => {
     const { project, queries } = setup()
     const [a] = savePapers({ db: project.db }, [source('10.1/a', 'A', 'Abstract.')])
     setPaperIncluded(project.db, a.id, true)
@@ -125,7 +125,8 @@ describe('evidence queries', () => {
       ['result', 0],
     ])
     await queries.call('literature', 'evidence.remove', { paperId: a.id, column: 'result' })
-    await queries.call('literature', 'evidence.confirm', {})
+    await expect(queries.call('literature', 'evidence.confirm', {})).rejects.toThrow()
+    await queries.call('literature', 'evidence.confirm', { paperId: a.id })
     expect(cells(project).map((c) => [c.column, c.confirmed])).toEqual([
       ['method', 1],
       ['metric', 1],

@@ -280,6 +280,7 @@ const JOB_TITLES: Record<string, string> = {
   'literature.research': 'Searching scholarly sources',
   'literature.screen': 'Screening the papers',
   'literature.evidence': 'Extracting evidence',
+  'literature.followCitations': 'Following the citations of included papers',
   'literature.process': 'Reading the PDFs',
   'literature.importPapers': 'Importing papers',
   'ideas.findGaps': 'Looking for research gaps',

@@ -43,7 +43,29 @@ export function saveEvidence(db: BetterSQLite3Database, cells: EvidenceCell[]): 
       .values(cell)
       .onConflictDoUpdate({
         target: [lit_Evidence.paperId, lit_Evidence.column],
-        set: { value: cell.value, passageId: cell.passageId, confirmed: cell.confirmed },
+        set: {
+          value: cell.value,
+          passageId: cell.passageId,
+          confirmed: cell.confirmed,
+          quote: cell.quote ?? null,
+        },
+      })
+      .run()
+  }
+}
+
+/**
+ * Save cells an agent suggests. They wait for the researcher, and a cell the researcher already
+ * confirmed is never replaced.
+ */
+export function suggestEvidence(db: BetterSQLite3Database, cells: EvidenceCell[]): void {
+  for (const cell of cells) {
+    db.insert(lit_Evidence)
+      .values({ ...cell, confirmed: false })
+      .onConflictDoUpdate({
+        target: [lit_Evidence.paperId, lit_Evidence.column],
+        set: { value: cell.value, passageId: cell.passageId, quote: cell.quote ?? null },
+        setWhere: eq(lit_Evidence.confirmed, false),
       })
       .run()
   }
@@ -63,6 +85,7 @@ export function listEvidence(db: BetterSQLite3Database, confirmedOnly = false): 
     value: row.value,
     passageId: row.passageId,
     confirmed: row.confirmed,
+    ...(row.quote !== null ? { quote: row.quote } : {}),
   }))
 }
 
@@ -89,15 +112,15 @@ export function dropStaleEvidence(db: BetterSQLite3Database, paperId: PaperId): 
 }
 
 /**
- * The researcher confirms suggested cells: one cell, all cells of a paper, or every cell. Returns
- * how many cells changed.
+ * The researcher confirms suggested cells: one cell, or all cells of one paper. There is no way to
+ * confirm the whole table at once, as nobody reads hundreds of cells in one click. Returns how many
+ * cells changed.
  */
 export function confirmEvidence(
   db: BetterSQLite3Database,
-  where: { paperId?: PaperId; column?: EvidenceCell['column'] } = {},
+  where: { paperId: PaperId; column?: EvidenceCell['column'] },
 ): number {
-  const conditions = [eq(lit_Evidence.confirmed, false)]
-  if (where.paperId) conditions.push(eq(lit_Evidence.paperId, where.paperId))
+  const conditions = [eq(lit_Evidence.confirmed, false), eq(lit_Evidence.paperId, where.paperId)]
   if (where.column) conditions.push(eq(lit_Evidence.column, where.column))
   return db
     .update(lit_Evidence)

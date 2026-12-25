@@ -64,6 +64,7 @@ const JOB_LABELS: Record<string, string> = {
   'literature.process': 'Reading PDFs',
   'literature.screen': 'Screening papers',
   'literature.evidence': 'Extracting evidence',
+  'literature.followCitations': 'Following citations',
   'literature.importPapers': 'Importing papers',
 }
 

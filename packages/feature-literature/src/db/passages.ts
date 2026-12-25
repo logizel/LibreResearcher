@@ -121,6 +121,19 @@ export async function replacePassages(
   return listPassages(ctx.db, paperId)
 }
 
+/** The stored vectors of a paper's passages, by passage id. Passages without one are left out. */
+export function passageVectors(
+  db: BetterSQLite3Database,
+  paperId: PaperId,
+): Map<string, Float32Array> {
+  const rows = db.all<{ id: string; embedding: Uint8Array }>(
+    sql`select p.id as id, v.embedding as embedding from lit_passages p join lit_passage_vec v on v.rowid = p.vec_rowid where p.paper_id = ${paperId}`,
+  )
+  return new Map(
+    rows.map((row) => [row.id, new Float32Array(Uint8Array.from(row.embedding).buffer)]),
+  )
+}
+
 /** The section name of a passage made from a paper's abstract. Such a passage has page 0. */
 export const ABSTRACT_SECTION = 'Abstract'
 

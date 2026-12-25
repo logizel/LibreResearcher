@@ -20,6 +20,8 @@ const passage = (p: Paper, n: number): Passage => ({
   hiddenTextFlag: false,
 })
 
+const scope = { topic: 'Graphs', plan: null }
+
 describe('screeningBatches', () => {
   const papers = Array.from({ length: 200 }, (_, i) => paper(i))
   const passages = new Map(papers.map((p, i) => [p.id, [passage(p, i)]]))
@@ -29,15 +31,15 @@ describe('screeningBatches', () => {
     expect(batches.length).toBeGreaterThan(1)
     expect(batches.flat().map((p) => p.id)).toEqual(papers.map((p) => p.id))
     for (const batch of batches) {
-      expect(screeningPrompt(batch, passages).length).toBeLessThan(26_000)
+      expect(screeningPrompt(batch, passages, scope).length).toBeLessThan(26_000)
     }
   })
 
   it('cuts long texts in the prompt but keeps the passage id', () => {
-    const prompt = screeningPrompt([papers[0] as Paper], passages)
+    const prompt = screeningPrompt([papers[0] as Paper], passages, scope)
     expect(prompt).toContain(passage(papers[0] as Paper, 0).id)
     expect(prompt).not.toContain('p'.repeat(601))
-    expect(prompt).not.toContain('a'.repeat(1501))
+    expect(prompt).not.toContain('a'.repeat(3001))
   })
 
   it('puts a paper alone in a batch when it is larger than the budget', () => {

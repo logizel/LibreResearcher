@@ -140,6 +140,11 @@ export const lit_Evidence = sqliteTable(
     value: text('value').notNull(),
     passageId: text('passage_id').$type<PassageId>().notNull(),
     confirmed: integer('confirmed', { mode: 'boolean' }).notNull().default(false),
+    /**
+     * The words of the passage the value rests on. Set by the evidence job, which read the whole
+     * paper; empty when it had none. Null for a cell suggested from the abstract while screening.
+     */
+    quote: text('quote'),
   },
   (t) => [primaryKey({ columns: [t.paperId, t.column] })],
 )

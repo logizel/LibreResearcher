@@ -219,6 +219,13 @@ test('a real model takes a new project through literature to a checked claim', a
       if (typeof queued === 'string') throw new Error(`literature.screen did not start: ${queued}`)
       await approve('screened_papers', 'literature.screen', 20 * MINUTE)
       await waitForJobs('literature.screen', 5 * MINUTE)
+      // The screening only suggests evidence. The researcher confirms it paper by paper.
+      const table = (await feature('literature', 'evidence.list', {})) as {
+        papers: { paperId: string; cells: unknown[] }[]
+      }
+      for (const paper of table.papers.filter((p) => p.cells.length > 0)) {
+        await feature('literature', 'evidence.confirm', { paperId: paper.paperId })
+      }
       summary.confirmedEvidence = ((await feature('test', 'ports.evidence')) as unknown[]).length
     })
 

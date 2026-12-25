@@ -37,13 +37,15 @@ const SHOWN = 5
 /**
  * `screened_papers` in the Assistant, the Inbox and the activity panel: the screening agent says
  * what it suggests in sentences, lists the papers with reasons, and lets the researcher flip any
- * decision before approving. A flipped decision is sent as an edit.
+ * decision before approving. Approving waits until every row of both lists has been shown. A flipped decision is sent as an edit.
  */
 export function ScreeningApproval({ approval, onRespond, open }: ApprovalViewProps) {
   const { decisions, evidence } = readScreening(approval.payload)
   const [flipped, setFlipped] = useState<Set<string>>(() => new Set())
   const [show, setShow] = useState<'include' | 'exclude' | null>('include')
   const [all, setAll] = useState(false)
+  // The lists whose every row has been on the screen. Approving waits for both.
+  const [seen, setSeen] = useState<Set<'include' | 'exclude'>>(() => new Set())
   const titles = useFeatureCall<Record<string, { title: string; year: number }>>(
     'literature',
     'papers.titles',
@@ -61,6 +63,13 @@ export function ScreeningApproval({ approval, onRespond, open }: ApprovalViewPro
   const evidencePapers = new Set(evidence.map((c) => c.paperId)).size
   const list = show === 'include' ? included : show === 'exclude' ? excluded : []
   const visible = all ? list : list.slice(0, SHOWN)
+  const read = (key: 'include' | 'exclude', count: number) =>
+    count === 0 || seen.has(key) || (show === key && (all || count <= SHOWN))
+  const ready = read('include', included.length) && read('exclude', excluded.length)
+  /** Remembers the open list before another one takes its place. */
+  const remember = () => {
+    if (show && visible.length === list.length) setSeen((s) => new Set(s).add(show))
+  }
 
   const flip = (id: string) =>
     setFlipped((s) => {
@@ -110,7 +119,7 @@ export function ScreeningApproval({ approval, onRespond, open }: ApprovalViewPro
   return (
     <div className="flex flex-col gap-3 text-sm leading-relaxed">
       <p className="m-0">
-        I screened {decisions.length} papers against your criteria. I suggest including{' '}
+        I screened {decisions.length} papers for this review. I suggest including{' '}
         <strong className="font-semibold">{included.length}</strong> and excluding{' '}
         <strong className="font-semibold">{excluded.length}</strong>.
         {evidence.length > 0 && (
@@ -132,6 +141,7 @@ export function ScreeningApproval({ approval, onRespond, open }: ApprovalViewPro
               role="tab"
               aria-selected={show === key}
               onClick={() => {
+                remember()
                 setShow(show === key ? null : key)
                 setAll(false)
               }}
@@ -189,7 +199,10 @@ export function ScreeningApproval({ approval, onRespond, open }: ApprovalViewPro
             <li>
               <button
                 type="button"
-                onClick={() => setAll(!all)}
+                onClick={() => {
+                  remember()
+                  setAll(!all)
+                }}
                 className="text-xs text-muted-foreground hover:text-foreground"
               >
                 {all ? 'Show fewer' : `Show all ${list.length}`}
@@ -200,12 +213,20 @@ export function ScreeningApproval({ approval, onRespond, open }: ApprovalViewPro
       )}
 
       <p className="m-0 text-muted-foreground">
-        Approving applies these decisions
-        {evidence.length > 0 ? ' and confirms the evidence cells' : ''}. You can change any paper
-        later on the Screening screen.
+        Approving applies these decisions.
+        {evidence.length > 0
+          ? ' The evidence cells stay suggestions until you confirm them on the Evidence screen.'
+          : ''}{' '}
+        You can change any paper later on the Screening screen.
       </p>
+      {!ready && (
+        <p className="m-0 text-xs text-warning-text">
+          Look through both lists in full before you approve. The paper's methodology says that a
+          researcher reviewed these decisions.
+        </p>
+      )}
       <div className="flex flex-wrap gap-2">
-        <Button size="sm" variant="primary" onClick={approve}>
+        <Button size="sm" variant="primary" onClick={approve} disabled={!ready}>
           <Icon.Check aria-hidden />
           {flipped.size > 0
             ? `Approve with ${flipped.size} ${flipped.size === 1 ? 'change' : 'changes'}`
