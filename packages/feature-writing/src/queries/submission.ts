@@ -1,10 +1,18 @@
 import type { QueryHandler } from '@libre/contracts'
 import { desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
-import { loadManuscript, loadVenue, projectInfo, saveVenue } from '../db/manuscript'
+import {
+  loadManuscript,
+  loadPaper,
+  loadVenue,
+  projectInfo,
+  savePaper,
+  saveVenue,
+} from '../db/manuscript'
 import { wr_Exports, wr_Reviews } from '../db/schema'
 import { countWords } from '../doc'
-import { latestFinalChecks } from '../jobs/finalChecks'
+import { FIGURE_FILE, storeFigure } from '../export/figures'
+import { acceptOpenItem, latestFinalChecks } from '../jobs/finalChecks'
 import { VenueProfileSchema } from '../venues'
 
 /** What the Writing home and the Submission screen show: the gap, the venue and the draft's size. */
@@ -75,6 +83,54 @@ const finalChecksLatest: QueryHandler<undefined> = {
   run: (ctx) => latestFinalChecks(ctx.db),
 }
 
+/** The researcher accepts what a check left open, with the reason they give for it. */
+const finalChecksAccept: QueryHandler<{
+  check: 'claim' | 'prose' | 'similarity'
+  key: string
+  reason: string
+}> = {
+  input: z.object({
+    check: z.enum(['claim', 'prose', 'similarity']),
+    key: z.string(),
+    reason: z.string().trim().min(10, 'Give a reason of at least 10 characters.').max(2000),
+  }),
+  async run(ctx, input) {
+    const result = await acceptOpenItem(ctx, input)
+    ctx.dataChanged('finalChecks')
+    ctx.dataChanged('sections')
+    return result
+  },
+}
+
+const paperGet: QueryHandler<undefined> = {
+  input: z.undefined(),
+  run: (ctx) => ({ ...loadPaper(ctx.db), projectName: projectInfo(ctx.db).name }),
+}
+
+const paperSave: QueryHandler<{ title: string; authors: string[] }> = {
+  input: z.object({
+    title: z.string().trim().max(500),
+    authors: z.array(z.string().trim().min(1).max(300)).max(200),
+  }),
+  run(ctx, paper) {
+    savePaper(ctx.db, paper)
+    ctx.dataChanged('paper')
+    ctx.dataChanged('finalChecks')
+    return { ok: true }
+  },
+}
+
+/** Stores an image for a figure and returns its path in the project. */
+const figuresAdd: QueryHandler<{ bytes: Uint8Array }> = {
+  input: z.object({ bytes: z.instanceof(Uint8Array) }),
+  run: async (ctx, { bytes }) => ({ file: await storeFigure(ctx.projectDir, bytes) }),
+}
+
+const figuresGet: QueryHandler<{ file: string }> = {
+  input: z.object({ file: z.string().regex(FIGURE_FILE) }),
+  run: async (ctx, { file }) => ({ bytes: await ctx.readFile(file) }),
+}
+
 const exportsList: QueryHandler<undefined> = {
   input: z.undefined(),
   run: (ctx) => ctx.db.select().from(wr_Exports).orderBy(desc(wr_Exports.createdAt)).all(),
@@ -96,6 +152,11 @@ export const submissionQueries = {
   'venue.save': venueSave,
   'reviews.list': reviewsList,
   'finalChecks.latest': finalChecksLatest,
+  'finalChecks.accept': finalChecksAccept,
+  'paper.get': paperGet,
+  'paper.save': paperSave,
+  'figures.add': figuresAdd,
+  'figures.get': figuresGet,
   'exports.list': exportsList,
   'exports.file': exportsFile,
 }

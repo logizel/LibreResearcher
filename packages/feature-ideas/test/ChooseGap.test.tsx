@@ -61,6 +61,20 @@ describe('ChooseGap', () => {
     expect(onRespond).toHaveBeenCalledWith({ decision: 'approved', value: { gapId: G1 } })
   })
 
+  it('says next to a gap that somebody already answered it, or that nobody could check', () => {
+    fakeApp()
+    const novelty = (verdict: string, summary: string) => ({ novelty: { verdict, summary } })
+    const gaps = [
+      { ...payload.gaps[0], ...novelty('answered', 'Already answered by Gromov 2023: “…”') },
+      { ...payload.gaps[1], ...novelty('not_checked', 'Not checked: no source answered.') },
+    ]
+    render(<ChooseGap approval={approval({ gapId: G2, gaps })} onRespond={vi.fn()} />)
+    expect(screen.getByText('Not checked for earlier work')).toBeTruthy()
+    expect(screen.getByText('Not checked: no source answered.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Alternatives (1)' }))
+    expect(screen.getByText(/^Already answered: Results disagree/)).toBeTruthy()
+  })
+
   it('can reject every gap', () => {
     fakeApp()
     const onRespond = vi.fn()

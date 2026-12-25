@@ -21,6 +21,7 @@ import {
 } from '@libre/ui'
 import { useMemo, useState } from 'react'
 import { Link } from 'react-router'
+import { failureLines, sourceHealth } from '../sources/failures'
 import type { PaperListAnswer, PaperListRow } from '../types'
 
 const LIVE = new Set<Job['status']>(['queued', 'running'])
@@ -63,6 +64,7 @@ const JOB_LABELS: Record<string, string> = {
   'literature.process': 'Reading PDFs',
   'literature.screen': 'Screening papers',
   'literature.evidence': 'Extracting evidence',
+  'literature.followCitations': 'Following citations',
   'literature.importPapers': 'Importing papers',
 }
 
@@ -145,6 +147,7 @@ export function Papers() {
   // Papers whose PDF the next run reads: included first, then undecided (see listPapersToProcess).
   const toRead = rows.filter((r) => r.pdfStatus === null || r.pdfStatus === 'pending').length
   const included = counts.included ?? 0
+  const basicReader = rows.filter((r) => r.pdfFallback)
 
   return (
     <section className="lit-papers flex flex-col gap-6">
@@ -212,6 +215,14 @@ export function Papers() {
       )}
 
       {(error ?? actionError) && <Alert variant="error">{error ?? actionError}</Alert>}
+
+      {basicReader.length > 0 && (
+        <Alert variant="warning">
+          {basicReader.length} of {counts.pdf} PDFs were read with the basic reader, which loses
+          tables, headings and formulas, so evidence from them may be thin. Docling said:{' '}
+          {basicReader[0]?.pdfFallback}
+        </Alert>
+      )}
 
       {running.map((job) => (
         <RunningJob key={job.id} job={job} />
@@ -349,28 +360,10 @@ function RunningJob({ job }: { job: Job }) {
 /** The search log, summed up per source, with every query a click away. */
 function SearchLogSummary({ log }: { log: SearchLogEntry[] }) {
   const [open, setOpen] = useState(false)
-  const bySource = new Map<
-    string,
-    { label: string; searches: number; results: number; failed: number; error?: string }
-  >()
-  for (const e of log) {
-    const s = bySource.get(e.source) ?? {
-      label: SOURCE_LABELS[e.source] ?? e.source,
-      searches: 0,
-      results: 0,
-      failed: 0,
-    }
-    s.searches++
-    s.results += e.resultCount
-    if (e.error) {
-      s.failed++
-      s.error = e.error
-    }
-    bySource.set(e.source, s)
-  }
-  const sources = [...bySource.values()].sort((a, b) => b.results - a.results)
+  const sources = sourceHealth(log)
   const queries = new Set(log.map((e) => e.query.toLowerCase())).size
-  const failing = sources.filter((s) => s.failed === s.searches)
+  // Half of its searches: what it would have found is missing from the review.
+  const failing = sources.filter((s) => s.failed * 2 >= s.searches && s.failed > 0)
 
   return (
     <section
@@ -390,10 +383,20 @@ function SearchLogSummary({ log }: { log: SearchLogEntry[] }) {
         <span className="text-sm font-medium">Search log</span>
         <span className="min-w-0 truncate text-xs text-muted-foreground">
           {queries} {queries === 1 ? 'query' : 'queries'} across {sources.length} sources
-          {failing.length > 0 &&
-            ` · ${failing.map((s) => s.label).join(', ')} could not be searched`}
         </span>
       </button>
+      {failing.length > 0 && (
+        <Alert variant="warning">
+          <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+            {failureLines(log.filter((e) => failing.some((s) => s.source === e.source))).map(
+              (line) => (
+                <li key={line}>{line}</li>
+              ),
+            )}
+          </ul>
+          Papers that only these sources have are missing.
+        </Alert>
+      )}
       <div className="flex flex-wrap gap-2">
         {sources.map((s) => (
           <span
@@ -408,7 +411,9 @@ function SearchLogSummary({ log }: { log: SearchLogEntry[] }) {
           >
             <span className="font-medium">{s.label}</span>
             <span className="tabular-nums text-muted-foreground">
-              {s.failed === s.searches ? 'failed' : `${s.results.toLocaleString()} results`}
+              {s.failed === s.searches
+                ? 'failed'
+                : `${s.results.toLocaleString()} results${s.failed > 0 ? `, ${s.failed} of ${s.searches} failed` : ''}`}
             </span>
           </span>
         ))}

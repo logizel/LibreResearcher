@@ -8,7 +8,11 @@ const overview: QueryHandler<undefined> = {
   input: z.undefined(),
   async run(ctx): Promise<IdeasOverview> {
     const gaps = listStoredGaps(ctx.db)
-    const debates = listDebates(ctx.db).map(({ map, priorWork }) => ({ map, priorWork }))
+    const debates = listDebates(ctx.db).map(({ map, priorWork, novelty }) => ({
+      map,
+      priorWork,
+      novelty,
+    }))
     const ids = new Set<PassageId>([
       ...gaps.flatMap((g) => g.evidence),
       ...debates.flatMap((d) => d.map.arguments.flatMap((a) => a.supports)),

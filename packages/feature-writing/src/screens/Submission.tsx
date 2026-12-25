@@ -18,16 +18,23 @@ import {
   useJobs,
 } from '@libre/ui'
 import { useEffect, useState } from 'react'
-import { CITATION_STYLES, type CitationStyle, VENUE_PRESETS, type VenueProfile } from '../venues'
+import {
+  CITATION_STYLES,
+  type CitationStyle,
+  templateNote,
+  VENUE_PRESETS,
+  type VenueProfile,
+} from '../venues'
 import { lastFailed } from './lastFailed'
 import { WritingTabs } from './WritingTabs'
 import './writing.css'
 
 interface FinalCheck {
-  check: 'claim' | 'doi' | 'similarity' | 'venue'
+  check: 'claim' | 'prose' | 'doi' | 'similarity' | 'venue'
   ok: boolean
   detail: string
   items: string[]
+  open?: { key: string; text: string }[]
 }
 
 interface FinalChecksRow {
@@ -48,6 +55,7 @@ interface ExportRow {
 
 const CHECK_LABEL = {
   claim: 'Claims supported',
+  prose: 'Statements have a source',
   doi: 'DOIs real and matching',
   similarity: 'No copied text',
   venue: 'Venue rules',
@@ -196,6 +204,14 @@ function VenueForm() {
         />
         The venue asks for an AI-use statement
       </label>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={form.aiStatementInPaper !== false}
+          onChange={(e) => set('aiStatementInPaper', e.target.checked)}
+        />
+        Print how AI was used in the paper (turn this off only if you tell the venue another way)
+      </label>
       <Label>
         Required sections, one per line
         <Textarea
@@ -223,6 +239,126 @@ function VenueForm() {
   )
 }
 
+interface PaperForm {
+  title: string
+  authors: string[]
+  projectName?: string
+}
+
+/** The paper's own title and authors, which the export prints. */
+function PaperDetailsForm() {
+  const { data, error } = useFeatureCall<PaperForm>('writing', 'paper.get', undefined, {
+    topics: ['paper'],
+  })
+  const [title, setTitle] = useState<string | null>(null)
+  const [authors, setAuthors] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const { error: saveError, act } = useAct()
+  if (error) return <Alert variant="error">{error}</Alert>
+  if (!data) return <LoadingState label="Loading the paper details" timer={false} />
+  const titleNow = title ?? data.title
+  const authorsNow = authors ?? data.authors.join('\n')
+
+  return (
+    <form
+      className="flex max-w-2xl flex-col gap-3"
+      onSubmit={(e) => {
+        e.preventDefault()
+        void act(async () => {
+          await featureCall('writing', 'paper.save', {
+            title: titleNow.trim(),
+            authors: authorsNow
+              .split('\n')
+              .map((line) => line.trim())
+              .filter(Boolean),
+          })
+          setNotice('Saved.')
+        })
+      }}
+    >
+      <Label>
+        Title
+        <Input
+          value={titleNow}
+          placeholder={`The title of the paper, not of the project (${data.projectName ?? ''})`}
+          onChange={(e) => {
+            setNotice(null)
+            setTitle(e.target.value)
+          }}
+        />
+      </Label>
+      <Label>
+        Authors, one per line, such as: Ada Lovelace (Analytical Engines)
+        <Textarea
+          rows={5}
+          value={authorsNow}
+          onChange={(e) => {
+            setNotice(null)
+            setAuthors(e.target.value)
+          }}
+        />
+      </Label>
+      <p className="text-xs text-muted-foreground">
+        For a double-blind venue the export prints &quot;Anonymous authors&quot; instead, and the
+        final checks look for these names in the text.
+      </p>
+      {saveError && <Alert variant="error">{saveError}</Alert>}
+      {notice && <Alert variant="success">{notice}</Alert>}
+      <div>
+        <Button type="submit" variant="primary">
+          Save paper details
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+/** One thing a check left open, which the researcher may accept with a written reason. */
+function OpenItemRow({
+  text,
+  disabled,
+  onAccept,
+}: {
+  text: string
+  disabled: boolean
+  onAccept: (reason: string) => void
+}) {
+  const [writing, setWriting] = useState(false)
+  const [reason, setReason] = useState('')
+  return (
+    <li className="flex flex-col gap-1.5 rounded-md border border-border px-2.5 py-2 text-xs">
+      <span>{text}</span>
+      {writing ? (
+        <>
+          <Label>
+            Why is this right? The reason goes into the project's record.
+            <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
+          </Label>
+          <div className="flex gap-2">
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={disabled || reason.trim().length < 10}
+              onClick={() => onAccept(reason.trim())}
+            >
+              Accept
+            </Button>
+            <Button size="sm" onClick={() => setWriting(false)}>
+              Cancel
+            </Button>
+          </div>
+        </>
+      ) : (
+        <div>
+          <Button size="sm" disabled={disabled} onClick={() => setWriting(true)}>
+            Accept with a reason…
+          </Button>
+        </div>
+      )}
+    </li>
+  )
+}
+
 function FinalChecksPanel() {
   const { data, error } = useFeatureCall<FinalChecksRow | null>(
     'writing',
@@ -238,11 +374,11 @@ function FinalChecksPanel() {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">
-        Before export, every claim must be supported, every cited DOI must lead to the same paper,
-        no sentence may copy a collected paper, and the venue&apos;s rules must be met. Running the
-        checks also writes the search methodology and the AI-use statement from the project&apos;s
-        records. The AI-use statement is not part of the exported paper: copy it from the editor
-        into the venue&apos;s submission form if the venue asks for one.
+        Before export, every claim must be supported, no text outside a claim may state a fact
+        without a source, every AI-drafted text must be accepted or rewritten, every cited DOI must
+        lead to the same paper, no sentence may copy a collected paper, and the venue&apos;s rules
+        must be met. Running the checks also writes the search methodology and the AI-use statement
+        from the project&apos;s records. Both are printed in the paper.
       </p>
       <div>
         <Button
@@ -291,6 +427,26 @@ function FinalChecksPanel() {
                         {r.items.length > 50 && <li>and {r.items.length - 50} more</li>}
                       </ul>
                     )}
+                    {(r.open ?? []).length > 0 && (
+                      <ul className="flex flex-col gap-1.5" aria-label="Yours to decide">
+                        {(r.open ?? []).map((item) => (
+                          <OpenItemRow
+                            key={item.key}
+                            text={item.text}
+                            disabled={data.stale || running}
+                            onAccept={(reason) =>
+                              void act(() =>
+                                featureCall('writing', 'finalChecks.accept', {
+                                  check: r.check,
+                                  key: item.key,
+                                  reason,
+                                }),
+                              )
+                            }
+                          />
+                        ))}
+                      </ul>
+                    )}
                   </div>
                 </Card>
               </li>
@@ -318,6 +474,10 @@ function ExportPanel() {
   const exports = useFeatureCall<ExportRow[]>('writing', 'exports.list', undefined, {
     topics: ['exports'],
   })
+  const venue = useFeatureCall<{ profile: VenueProfile }>('writing', 'venue.get', undefined, {
+    topics: ['venue'],
+  })
+  const layout = venue.data ? templateNote(venue.data.profile) : null
   const jobs = useJobs()
   const approvals = useApprovals()
   const pending = approvals.find((a) => a.status === 'pending' && a.kind === 'submission')
@@ -336,6 +496,7 @@ function ExportPanel() {
           Export opens when the newest final checks pass and the text has not changed since.
         </Alert>
       )}
+      {layout && <Alert variant="warning">{layout}</Alert>}
       <fieldset className="flex flex-wrap gap-4" disabled={!ready || running || Boolean(pending)}>
         {(Object.keys(FORMAT_LABEL) as (keyof typeof FORMAT_LABEL)[]).map((f) => (
           <label key={f} className="flex items-center gap-2 text-sm">
@@ -502,6 +663,7 @@ function ZoteroPanel() {
 }
 
 const TABS = [
+  { id: 'paper', label: 'Paper details' },
   { id: 'checks', label: 'Final checks' },
   { id: 'export', label: 'Export' },
   { id: 'venue', label: 'Venue rules' },
@@ -517,9 +679,10 @@ export function Submission() {
       <PageHeader
         eyebrow="Manuscript"
         title="Submission"
-        description="Final checks, the venue's rules, export to Word, LaTeX and PDF, and Zotero."
+        description="The title and authors, final checks, the venue's rules, export to Word, LaTeX and PDF, and Zotero."
       />
       <Tabs items={TABS} activeId={tab} onChange={setTab} />
+      {tab === 'paper' && <PaperDetailsForm />}
       {tab === 'checks' && <FinalChecksPanel />}
       {tab === 'export' && <ExportPanel />}
       {tab === 'venue' && <VenueForm />}

@@ -55,4 +55,39 @@ describe('searchLibrary', () => {
     expect(hits).toHaveLength(8)
     expect(hits.every((hit) => hit.passage.id.length > 0)).toBe(true)
   })
+
+  it('finds passages of one paper that the whole library would crowd out', async () => {
+    const { project } = setup()
+    // Everything that starts with "graph" is alike; the rest is far from it.
+    const embedder = {
+      dimensions: 384,
+      embed: async (texts: string[]) =>
+        texts.map((text) => {
+          const v = new Float32Array(384)
+          v[text.startsWith('graph') ? 0 : 1] = 1
+          return v
+        }),
+    }
+    const others = 'pap_00000000-0000-4000-8000-000000000003' as PaperId
+    const wanted = 'pap_00000000-0000-4000-8000-000000000004' as PaperId
+    await replacePassages(
+      { db: project.db },
+      others,
+      Array.from({ length: 120 }, () => passage('graph graph graph')),
+      embedder,
+    )
+    // A long passage that says it once ranks below all of the others.
+    const long = passage(`${'words about something else '.repeat(30)} graph`)
+    const filler = Array.from({ length: 3 }, () => passage('unrelated'))
+    const saved = await replacePassages({ db: project.db }, wanted, [...filler, long], embedder)
+
+    const hits = await searchLibrary(
+      { db: project.db },
+      { text: 'graph', paperIds: [wanted] },
+      { embedder },
+    )
+
+    expect(hits.map((h) => h.passage.id)).toContain(saved[3]?.id)
+    expect(hits.every((h) => h.passage.paperId === wanted)).toBe(true)
+  })
 })

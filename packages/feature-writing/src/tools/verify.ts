@@ -3,6 +3,7 @@ import {
   ClaimIdSchema,
   newId,
   PassageIdSchema,
+  ProofIdSchema,
   RunIdSchema,
   SectionIdSchema,
   type ToolContext,
@@ -29,6 +30,10 @@ export const VerifyToolInputSchema = z
       .array(RunIdSchema)
       .optional()
       .describe('Cited experiment run IDs when self-checking inline text.'),
+    proofIds: z
+      .array(ProofIdSchema)
+      .optional()
+      .describe('Cited machine-checked theorem IDs when self-checking inline text.'),
   })
   .refine(
     (value) => value.claimId !== undefined || value.text !== undefined,
@@ -44,7 +49,7 @@ export function createWritingTools(ctx: ToolContext): ToolSet {
   return {
     verify: tool({
       description:
-        'Verify a claim against its cited literature passages and experiment runs (citation existence, exact quotes, numbers match, and two-family claim support).',
+        'Verify a claim against its cited literature passages, experiment runs and machine-checked theorems (citation existence, exact quotes, numbers match, and two-family claim support).',
       inputSchema: VerifyToolInputSchema,
       execute: async (input) => {
         if (input.claimId !== undefined) {
@@ -76,6 +81,7 @@ export function createWritingTools(ctx: ToolContext): ToolSet {
           text: input.text ?? '',
           passageIds: input.passageIds ?? [],
           runIds: input.runIds ?? [],
+          proofIds: input.proofIds ?? [],
           status: 'unchecked',
         }
 

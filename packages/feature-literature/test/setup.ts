@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import type { FeatureModule } from '@libre/contracts'
+import type { FeatureModule, ModelRegistry } from '@libre/contracts'
 import { createFakePorts } from '@libre/contracts/testing'
 import {
   coreMigrationsFolder,
@@ -16,6 +16,11 @@ import {
 import { afterEach } from 'vitest'
 import { migrationsFolder } from '../src/migrations'
 import { literatureModule } from '../src/worker'
+
+// No test may ask a real source: a test that needs an answer brings its own client or fetch.
+globalThis.fetch = async () => {
+  throw new Error('A test tried to reach the internet')
+}
 
 const tmpDirs: string[] = []
 const projects: ProjectHandle[] = []
@@ -47,7 +52,9 @@ afterEach(() => {
 })
 
 /** A new project in a temporary folder, with this module's jobs and queries ready to run. */
-export function setup(opts: { module?: FeatureModule; fakeScript?: string[] } = {}) {
+export function setup(
+  opts: { module?: FeatureModule; fakeScript?: string[]; models?: ModelRegistry } = {},
+) {
   const module = opts.module ?? literatureModule
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'libre-literature-'))
   tmpDirs.push(dir)
@@ -57,12 +64,14 @@ export function setup(opts: { module?: FeatureModule; fakeScript?: string[] } = 
   ])
   projects.push(project)
   const events: RunnerEvent[] = []
-  const models = createModelRegistry({
-    settings: { providers: [], assignments: [] },
-    getKey: () => null,
-    fake: true,
-    fakeScript: opts.fakeScript,
-  })
+  const models =
+    opts.models ??
+    createModelRegistry({
+      settings: { providers: [], assignments: [] },
+      getKey: () => null,
+      fake: true,
+      fakeScript: opts.fakeScript,
+    })
   const shared = {
     project,
     modules: [module],

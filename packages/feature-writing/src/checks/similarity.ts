@@ -1,6 +1,7 @@
 import type { Ports } from '@libre/contracts'
-import type { FinalCheck } from '../db/schema'
+import type { FinalCheck, OpenItem } from '../db/schema'
 import { sentences } from '../doc'
+import { openKey } from './prose'
 
 // The similarity check compares the manuscript with the passages of the collected papers. It is a
 // local check against this project's papers only, not a plagiarism service like iThenticate, and
@@ -61,6 +62,8 @@ export interface SimilarityOptions {
   hits?: number
   /** Called before each sentence, so a long check shows where it is. */
   onSentence?: (done: number, total: number) => void
+  /** What the researcher accepted before: the key of an item, and their reason. */
+  accepted?: ReadonlyMap<string, string>
 }
 
 /**
@@ -72,7 +75,8 @@ export async function similarityCheck(
   sections: { title: string; text: string }[],
   opts: SimilarityOptions = {},
 ): Promise<FinalCheck> {
-  const items: string[] = []
+  const found: OpenItem[] = []
+  let accepted = 0
   let checked = 0
   const titles = new Map<string, string>()
   const paperTitle = async (id: string) => {
@@ -121,17 +125,23 @@ export async function similarityCheck(
         }
       }
     }
-    if (flagged) items.push(`${section.title}: "${sentence.slice(0, 100)}" ${flagged}`)
+    if (!flagged) continue
+    const key = openKey('similarity', sentence, flagged)
+    if (opts.accepted?.has(key)) accepted++
+    else found.push({ key, text: `${section.title}: "${sentence.slice(0, 100)}" ${flagged}` })
   }
   const note =
     'This compares the text only with the papers collected in this project; it is not a plagiarism service such as iThenticate.'
+  const open = [...new Map(found.map((o) => [o.key, o])).values()]
   return {
     check: 'similarity',
-    ok: items.length === 0,
+    ok: open.length === 0,
     detail:
-      items.length === 0
-        ? `No sentence of ${checked} copies or closely paraphrases a collected paper. ${note}`
-        : `${items.length} of ${checked} sentences are too close to a collected paper. Quote them with a citation, or rewrite them. ${note}`,
-    items,
+      open.length === 0
+        ? `No sentence of ${checked} copies or closely paraphrases a collected paper${accepted > 0 ? `, apart from ${accepted} you accepted` : ''}. ${note}`
+        : `${open.length} of ${checked} sentences are too close to a collected paper. Quote them with a citation, rewrite them, or accept one with a reason when the words are common. ${note}`,
+    items: [],
+    open,
+    accepted,
   }
 }

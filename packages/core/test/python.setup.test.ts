@@ -174,6 +174,19 @@ esac
     expect(downloads()).toBe(1)
   })
 
+  it('takes no package newer than a given day', async () => {
+    const { config } = await release()
+    const setup = createPythonSetup(config)
+    const dataDir = tmp()
+    await setup.installPythonPackages(['docling==2.15.0'], { dataDir, before: '2025-02-10' })
+    expect(calls(dataDir).filter((c) => c.startsWith('pip'))[0]).toContain(
+      '--exclude-newer 2025-02-10 docling==2.15.0',
+    )
+    await expect(
+      setup.installPythonPackages(['six==1.17.0'], { dataDir, before: '--index-url=x' }),
+    ).rejects.toThrow(/is not a day/)
+  })
+
   it('refuses a package that is not pinned, before anything is set up', async () => {
     const { config, downloads } = await release()
     const dataDir = tmp()

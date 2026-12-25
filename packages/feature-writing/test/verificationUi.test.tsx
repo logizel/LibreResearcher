@@ -4,6 +4,7 @@ import { fixtures } from '@libre/contracts/testing'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { ClaimInserter } from '../src/editor/ClaimInserter'
 import type { PersistedCheckResult } from '../src/screens/VerificationInspector'
 import { WritingWorkspace } from '../src/screens/WritingWorkspace'
 
@@ -17,6 +18,7 @@ interface TestClaim {
   text: string
   passageIds: string[]
   runIds: string[]
+  proofIds?: string[]
   status: 'unchecked' | 'supported' | 'unsure' | 'failed'
 }
 
@@ -102,6 +104,7 @@ function createFakeEnv(opts: {
                     text: claim.text,
                     passageIds: claim.passageIds,
                     runIds: claim.runIds,
+                    proofIds: claim.proofIds,
                     status: claim.status,
                   },
                 },
@@ -125,6 +128,7 @@ function createFakeEnv(opts: {
           papers: fixtures.papers,
           passages: fixtures.passages.filter((p) => !p.hiddenTextFlag),
           runs: fixtures.runs,
+          proofs: fixtures.proofs,
         }
       default:
         throw new Error(`Unexpected query ${name}`)
@@ -339,6 +343,46 @@ describe('writing verification UI', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove claim' }))
     await waitFor(() => {
       expect(container.querySelector(`.ProseMirror [data-claim-id="${CLM_1}"]`)).toBeNull()
+    })
+  })
+
+  it('names the theorem a claim cites, and says whether Lean proved it', async () => {
+    createFakeEnv({
+      claim: {
+        id: CLM_1,
+        sectionId: SEC_1,
+        text: 'Adding zero changes nothing.',
+        passageIds: [],
+        runIds: [],
+        proofIds: fixtures.proofs.map((p) => p.id),
+        status: 'failed',
+      },
+    })
+    const { container } = renderWorkspace()
+    await waitFor(() => {
+      const editor = container.querySelector('.ProseMirror')
+      expect(editor?.textContent).toContain('Theorem add_zero_right · proved in Lean')
+      expect(editor?.textContent).toContain('Theorem hard · not proved')
+    })
+    expect(container.querySelector('.wr-claim-card')?.textContent).toContain(
+      'Theorem add_zero_right · proved in Lean',
+    )
+  })
+
+  it('lets a new claim cite a proved theorem on its own, and offers no other', async () => {
+    const onInsert = vi.fn()
+    render(
+      <ClaimInserter runs={[]} proofs={fixtures.proofs} disabled={false} onInsert={onInsert} />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Insert claim' }))
+    fireEvent.change(screen.getByLabelText('Claim text'), { target: { value: 'n + 0 is n.' } })
+    const list = within(screen.getByRole('list', { name: 'Theorems' }))
+    expect(list.getAllByRole('checkbox')).toHaveLength(1)
+    fireEvent.click(list.getByRole('checkbox'))
+    fireEvent.click(screen.getByRole('button', { name: 'Insert' }))
+    expect(onInsert.mock.calls[0]?.[0]).toMatchObject({
+      text: 'n + 0 is n.',
+      proofIds: [fixtures.proofs[0]?.id],
     })
   })
 

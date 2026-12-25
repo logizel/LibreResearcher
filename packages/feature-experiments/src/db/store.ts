@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto'
 import { type ModelRef, type Run, type RunId, RunIdSchema } from '@libre/contracts'
+import { describeSummary, summarize } from '@libre/core'
 import { and, asc, desc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
-import type { RunSummary, SetupProposal, SetupSummary } from '../protocol'
+import { type RunSummary, type SetupProposal, type SetupSummary, TEST_PREFIX } from '../protocol'
 import { exp_Runs, exp_Setups } from './schema'
 
 type Db = BetterSQLite3Database
@@ -25,11 +26,11 @@ export function getSetup(db: Db, id: string): SetupRow | null {
   return db.select().from(exp_Setups).where(eq(exp_Setups.id, id)).get() ?? null
 }
 
-/** The newest setup of a gap that is locked and set up. */
 /**
  * The gap's newest setup that another area's job may reuse: ready, and either not run yet or with
  * at least one run that scored. A setup whose every run failed (most often its baseline) would
- * fail again the same way, so a new one is drafted instead.
+ * fail again the same way, so a new one is drafted instead. So is one after a comparison that has
+ * its results: running it again would only find the same runs.
  */
 export function latestReadySetup(db: Db, gapId: string): SetupRow | null {
   const ready = db
@@ -40,10 +41,11 @@ export function latestReadySetup(db: Db, gapId: string): SetupRow | null {
     .all()
   for (const setup of ready) {
     const runs = db
-      .select({ score: exp_Runs.score })
+      .select({ score: exp_Runs.score, purpose: exp_Runs.purpose })
       .from(exp_Runs)
       .where(eq(exp_Runs.setupId, setup.id))
       .all()
+    if (runs.some((r) => r.purpose === 'result')) continue
     if (runs.length === 0 || runs.some((r) => r.score !== null)) return setup
   }
   return null
@@ -95,6 +97,22 @@ export function insertRun(db: Db, row: typeof exp_Runs.$inferInsert): void {
   db.insert(exp_Runs).values(row).onConflictDoNothing().run()
 }
 
+export function updateRunMetrics(
+  db: Db,
+  id: string,
+  metrics: Record<string, number>,
+  samples?: Record<string, number[]>,
+): void {
+  db.update(exp_Runs)
+    .set(samples ? { metrics, samples } : { metrics })
+    .where(eq(exp_Runs.id, id))
+    .run()
+}
+
+export function updateRunVerdict(db: Db, id: string, verdict: string): void {
+  db.update(exp_Runs).set({ verdict }).where(eq(exp_Runs.id, id)).run()
+}
+
 /** The kept run with the best score: the method the next change starts from. */
 export function bestRun(rows: RunRow[], goal: 'maximize' | 'minimize'): RunRow | null {
   let best: RunRow | null = null
@@ -112,7 +130,11 @@ export function toRun(row: RunRow): Run {
     setupId: row.setupId,
     methodDiff: row.methodDiff,
     metrics: row.metrics,
+    ...(row.samples ? { samples: row.samples } : {}),
     kept: row.kept,
+    ...(row.verdict ? { verdict: row.verdict } : {}),
+    ...(row.condition ? { condition: row.condition } : {}),
+    ...(row.purpose ? { purpose: row.purpose } : {}),
     logPath: row.logPath,
     pythonVersion: row.pythonVersion,
     packages: row.packages,
@@ -121,7 +143,14 @@ export function toRun(row: RunRow): Run {
   }
 }
 
-export function toRunSummary(row: RunRow): RunSummary {
+/** A metric of a run with its spread over the seeds, or null when the run has no such metric. */
+export function spreadOf(row: RunRow, metric: string): string | null {
+  const value = row.metrics[metric]
+  if (value === undefined) return null
+  return describeSummary(summarize(row.samples?.[metric] ?? [value]))
+}
+
+export function toRunSummary(row: RunRow, metric?: string): RunSummary {
   return {
     ...toRun(row),
     seq: row.seq,
@@ -129,6 +158,9 @@ export function toRunSummary(row: RunRow): RunSummary {
     error: row.error,
     rationale: row.rationale,
     proposedBy: (row.proposedBy as ModelRef | null) ?? null,
+    ...(row.verdict ? { verdict: row.verdict } : {}),
+    scoreText: metric ? spreadOf(row, metric) : null,
+    testText: metric ? spreadOf(row, `${TEST_PREFIX}${metric}`) : null,
   }
 }
 
@@ -150,6 +182,8 @@ export function listSetupSummaries(db: Db): SetupSummary[] {
       status: setup.status,
       metric: setup.metric,
       goal: setup.goal,
+      ...(proposal.design ? { design: proposal.design } : {}),
+      ...(proposal.question ? { question: proposal.question } : {}),
       limits: proposal.limits,
       network: proposal.network,
       datasetHash: setup.datasetHash,
@@ -160,6 +194,9 @@ export function listSetupSummaries(db: Db): SetupSummary[] {
       createdAt: setup.createdAt,
       runs: runs.length,
       best: best && best.score !== null ? { runId: best.id, value: best.score } : null,
+      bestText: best ? spreadOf(best, setup.metric) : null,
+      test: best?.metrics[`${TEST_PREFIX}${setup.metric}`] ?? null,
+      testText: best ? spreadOf(best, `${TEST_PREFIX}${setup.metric}`) : null,
     }
   })
 }

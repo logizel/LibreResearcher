@@ -28,6 +28,8 @@ export interface ContainerSpec {
   user: string | null
   mounts: Mount[]
   env: Record<string, string>
+  /** The image to run. The experiment image when left out. */
+  image?: string
   command: string[]
 }
 
@@ -44,6 +46,15 @@ export function mountArg(mount: Mount): string {
     field('target', mount.target),
     ...(mount.readonly ? [field('readonly', 'true')] : []),
   ].join(',')
+}
+
+/**
+ * Math libraries start a thread for every core of the computer, also those the container may not use.
+ * The threads then wait for each other, and numpy runs several times slower.
+ */
+const threadLimits = (cpus: number): Record<string, string> => {
+  const threads = String(Math.max(1, Math.floor(cpus)))
+  return { OMP_NUM_THREADS: threads, OPENBLAS_NUM_THREADS: threads, MKL_NUM_THREADS: threads }
 }
 
 /**
@@ -85,8 +96,9 @@ export function runArgs(spec: ContainerSpec): string[] {
   ]
   if (spec.user) args.push('--user', spec.user)
   for (const mount of spec.mounts) args.push('--mount', mountArg(mount))
-  for (const [key, value] of Object.entries(spec.env)) args.push('--env', `${key}=${value}`)
-  args.push(IMAGE_REF, ...spec.command)
+  const env = { ...threadLimits(spec.cpus), ...spec.env }
+  for (const [key, value] of Object.entries(env)) args.push('--env', `${key}=${value}`)
+  args.push(spec.image ?? IMAGE_REF, ...spec.command)
   return args
 }
 

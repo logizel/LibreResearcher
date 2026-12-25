@@ -27,7 +27,11 @@ const source = (doi: string, title: string) => ({
 })
 
 const literature = () =>
-  createLiteratureModule({ screening: { rank: (papers: Paper[]) => papers } })
+  createLiteratureModule({
+    screening: { rank: (papers: Paper[]) => papers },
+    // No test asks a real source.
+    follow: { citationClients: [] },
+  })
 
 const count = (project: ReturnType<typeof setup>['project'], table: string) =>
   (project.sqlite.prepare(`select count(*) c from ${table}`).get() as { c: number }).c
@@ -108,8 +112,9 @@ describe('literature.screen', () => {
       { by: 'agent', c: 2 },
       { by: 'researcher', c: 2 },
     ])
+    // Approving the decisions does not confirm the evidence: that has its own review.
     expect(project.sqlite.prepare('select passage_id, confirmed from lit_evidence').all()).toEqual([
-      { passage_id: saved[0].id, confirmed: 1 },
+      { passage_id: saved[0].id, confirmed: 0 },
     ])
 
     const job = runner.list().find((j) => j.type === 'literature.screen')
@@ -240,5 +245,32 @@ describe('literature.screen', () => {
 
     expect(runner.list().find((j) => j.type === 'literature.screen')?.status).toBe('failed')
     expect(runner.listApprovals('pending')).toHaveLength(0)
+  })
+
+  it('records how many suggestions the researcher changed', async () => {
+    const script: string[] = []
+    const { project, runner } = setup({ module: literature(), fakeScript: script })
+    const [a, b] = savePapers({ db: project.db }, [
+      source('10.1/a', 'Graph methods'),
+      source('10.1/b', 'Protein methods'),
+    ])
+    const decisions = (second: string) => ({
+      decisions: [
+        { paperId: a.id, decision: 'include', reason: 'Graphs', by: 'agent' },
+        { paperId: b.id, decision: second, reason: 'Off topic', by: 'agent' },
+      ],
+      evidence: [],
+    })
+    script.push(JSON.stringify(decisions('exclude')))
+    runner.enqueue('literature', 'literature.screen', {})
+    await runner.tick()
+    const pending = runner.listApprovals('pending')[0]
+    runner.respond(pending.id, { decision: 'edited', value: decisions('include') })
+    await runner.tick()
+
+    const row = project.sqlite
+      .prepare("select detail from core_audit where action = 'screening.approved'")
+      .get() as { detail: string }
+    expect(JSON.parse(row.detail)).toEqual({ decisions: 2, evidence: 0, changed: 1 })
   })
 })

@@ -8,11 +8,19 @@ import {
 } from '@libre/contracts'
 import { generateText, Output } from 'ai'
 import { z } from 'zod'
-import { evidencePassages, evidencePrompt } from '../agents/evidence'
+import {
+  checkCells,
+  EVIDENCE_PASSAGE_CHARS,
+  EVIDENCE_PASSAGES,
+  evidencePassages,
+  evidencePrompt,
+  QUESTIONS,
+} from '../agents/evidence'
 import { SCREENING_BATCH_CHARS, screeningBatches } from '../agents/screening'
 import { getPaper, listStoredPapers } from '../db/papers'
-import { ensureAbstractPassage, getPassage, listPassages } from '../db/passages'
-import { listEvidence, saveEvidence } from '../db/screening'
+import { ensureAbstractPassage, listPassages, passageVectors } from '../db/passages'
+import { reviewScope } from '../db/plans'
+import { listEvidence, suggestEvidence } from '../db/screening'
 import { createTransformersEmbedder, type Embedder } from '../processing/embed'
 import { ScreeningAnswerSchema, toScreeningOutput } from './screen'
 
@@ -42,8 +50,25 @@ const isCancel = (e: unknown, signal: AbortSignal) =>
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
+/** The vectors of the reader's questions, or null when the local model cannot load. */
+async function questionVectors(
+  embedder: Embedder,
+  signal: AbortSignal,
+): Promise<Float32Array[] | null> {
+  try {
+    return await embedder.embed(
+      QUESTIONS.map((q) => q.text),
+      { signal },
+    )
+  } catch {
+    signal.throwIfAborted()
+    // The passages are then chosen by their words alone.
+    return null
+  }
+}
+
 /**
- * Fill the evidence table for included papers. A paper without PDF text gets its abstract as a
+ * Fill the evidence table for included papers, from the whole text of each one. A paper without PDF text gets its abstract as a
  * passage first, so it can be cited. Cells are saved as suggestions, batch by batch, so the table
  * fills while the job runs; the researcher confirms them on the Evidence screen. A cell the
  * researcher already confirmed is never replaced.
@@ -52,13 +77,18 @@ export function createEvidenceJob(deps: EvidenceDeps = {}): JobHandler<EvidenceI
   return {
     type: 'literature.evidence',
     input: EvidenceInputSchema,
-    limits: { maxSteps: 1000, maxMs: 60 * 60_000 },
+    // A free model needs one to four minutes for each batch, and a review has dozens of them.
+    limits: { maxSteps: 1000, maxMs: 6 * 60 * 60_000 },
 
     async run(ctx, input) {
       const checkpoint = ctx.getCheckpoint<EvidenceCheckpoint>() ?? { done: [] }
       const done = new Set(checkpoint.done)
       const existing = listEvidence(ctx.db)
-      const filled = new Set(existing.map((cell) => cell.paperId))
+      // Cells suggested while screening rest on the abstract, and have no quote. Their papers still
+      // have to be read. A paper with a cell the researcher confirmed is left alone.
+      const filled = new Set(
+        existing.filter((c) => c.confirmed || c.quote !== undefined).map((cell) => cell.paperId),
+      )
       const confirmed = new Set(
         existing.filter((cell) => cell.confirmed).map((cell) => `${cell.paperId}:${cell.column}`),
       )
@@ -75,6 +105,7 @@ export function createEvidenceJob(deps: EvidenceDeps = {}): JobHandler<EvidenceI
       // Papers with no text yet get their abstract as a passage.
       const embedder = deps.embedder ?? createTransformersEmbedder({ dataDir: ctx.dataDir })
       const passages = new Map<string, Passage[]>()
+      const questions = await questionVectors(embedder, ctx.signal)
       let index = 0
       for (const paper of todo) {
         ctx.signal.throwIfAborted()
@@ -87,14 +118,28 @@ export function createEvidenceJob(deps: EvidenceDeps = {}): JobHandler<EvidenceI
           })
           list = await ensureAbstractPassage({ db: ctx.db, signal: ctx.signal }, paper, embedder)
         }
-        passages.set(paper.id, evidencePassages(list.filter((p) => !p.hiddenTextFlag)))
+        passages.set(
+          paper.id,
+          evidencePassages(
+            list.filter((p) => !p.hiddenTextFlag),
+            questions ? { questions, passages: passageVectors(ctx.db, paper.id) } : undefined,
+          ),
+        )
       }
 
       const readable = todo.filter((paper) => (passages.get(paper.id) ?? []).length > 0)
       const unreadable = todo.length - readable.length
-      const queue = screeningBatches(readable, passages, SCREENING_BATCH_CHARS, 12)
+      const queue = screeningBatches(
+        readable,
+        passages,
+        SCREENING_BATCH_CHARS,
+        EVIDENCE_PASSAGES,
+        EVIDENCE_PASSAGE_CHARS,
+      )
       const total = readable.length
+      const scope = reviewScope(ctx.db)
       let cells = 0
+      let dropped = 0
       let failuresInRow = 0
       const prompts: string[] = []
 
@@ -104,7 +149,7 @@ export function createEvidenceJob(deps: EvidenceDeps = {}): JobHandler<EvidenceI
           done: readable.filter((p) => done.has(p.id)).length,
           total,
         })
-        const prompt = evidencePrompt(batch, passages)
+        const prompt = evidencePrompt(batch, passages, scope)
         let answer: z.infer<typeof EvidenceAnswerSchema> | undefined
         try {
           const result = await generateText({
@@ -136,20 +181,17 @@ export function createEvidenceJob(deps: EvidenceDeps = {}): JobHandler<EvidenceI
         ctx.step()
 
         const ids = new Set(batch.map((paper) => paper.id))
-        const found: EvidenceCell[] = toScreeningOutput({
-          decisions: [],
-          evidence: answer.evidence,
-        }).evidence.filter((cell) => {
-          if (!ids.has(cell.paperId)) return false
-          if (confirmed.has(`${cell.paperId}:${cell.column}`)) return false
-          // The cited passage must be a visible passage of the same paper.
-          const passage = getPassage(ctx.db, cell.passageId)
-          return passage !== null && passage.paperId === cell.paperId
-        })
-        saveEvidence(
-          ctx.db,
-          found.map((cell) => ({ ...cell, confirmed: false })),
+        const written = toScreeningOutput({ decisions: [], evidence: answer.evidence }).evidence
+        const asked = written.filter(
+          (c) => ids.has(c.paperId) && !confirmed.has(`${c.paperId}:${c.column}`),
         )
+        // Only passages the model was shown count, and their words are checked, not trusted.
+        const found: EvidenceCell[] = checkCells(
+          asked,
+          batch.flatMap((paper) => passages.get(paper.id) ?? []),
+        )
+        dropped += asked.length - found.length
+        suggestEvidence(ctx.db, found)
         cells += found.length
         prompts.push(prompt)
         for (const paper of batch) done.add(paper.id)
@@ -157,6 +199,11 @@ export function createEvidenceJob(deps: EvidenceDeps = {}): JobHandler<EvidenceI
         ctx.dataChanged('evidence')
       }
 
+      if (dropped > 0) {
+        ctx.progress(
+          `${dropped} suggested cells were left out: their quote or their number is not in the paper.`,
+        )
+      }
       if (unreadable > 0) {
         ctx.progress(
           `${unreadable} papers have no PDF text and no abstract, so they have no evidence.`,
@@ -168,7 +215,7 @@ export function createEvidenceJob(deps: EvidenceDeps = {}): JobHandler<EvidenceI
         action: 'evidence.generated',
         model: model.ref,
         promptHash: createHash('sha256').update(prompts.join('\n')).digest('hex'),
-        detail: { papers: total, cells, withoutText: unreadable },
+        detail: { papers: total, cells, dropped, withoutText: unreadable },
       })
       return { papers: total, cells }
     },

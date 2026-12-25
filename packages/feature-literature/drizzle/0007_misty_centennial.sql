@@ -1,0 +1,1 @@
+ALTER TABLE `lit_evidence` ADD `quote` text;

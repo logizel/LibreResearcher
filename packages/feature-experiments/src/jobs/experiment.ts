@@ -9,14 +9,21 @@ import {
   type ModelRef,
   type ProgressData,
 } from '@libre/contracts'
-import { describeModelError, PYTHON_VERSION } from '@libre/core'
+import {
+  describeModelError,
+  describeSummary,
+  PYTHON_VERSION,
+  separates,
+  summarize,
+} from '@libre/core'
 import { z } from 'zod'
 import {
+  askForDraft,
   draftPrompt,
-  draftSetup,
   type HistoryItem,
   proposalPrompt,
   proposeMethod,
+  readDraft,
   sha256,
 } from '../agent'
 import {
@@ -31,10 +38,10 @@ import {
   type SetupRow,
   setupIdFor,
   stableRunId,
+  updateRunMetrics,
   updateSetup,
 } from '../db/store'
 import { unifiedDiff } from '../diff'
-import { envVolume } from '../docker/env'
 import { dockerFailed, exitReason, lastErrorLine } from '../docker/sandbox'
 import {
   copyTree,
@@ -45,22 +52,60 @@ import {
   treeHash,
   writeAtomic,
 } from '../files'
+import { knownSetups } from '../known'
 import {
   DEFAULT_LIMITS,
+  fixesOwnSeed,
+  hasHoldout,
   JOB_TYPES,
+  repeatsFailed,
+  type Setting,
   type SetupProposal,
   SetupProposalSchema,
   type StartInput,
   StartInputSchema,
+  TEST_PREFIX,
 } from '../protocol'
 import { createDockerSandbox, type Sandbox } from '../sandbox'
+import { runComparison, writeVerdicts } from './compare'
+import {
+  addSample,
+  evaluate,
+  executeRun,
+  failsSanity,
+  layout,
+  lockHash,
+  meanOf,
+  problemOf,
+  type RunOutcome,
+  SetupProblem,
+  seedsOf,
+  timeLeft,
+  verifyLocked,
+} from './run'
+import { tryDraft } from './trial'
 
 const ENV_TIMEOUT_MS = 60 * 60_000
 const PREPARE_TIMEOUT_MS = 60 * 60_000
-const MAX_METRICS_BYTES = 64 * 1024
+/** How often the agent may write a setup again before it is shown, when its trial crashes. */
+const TRIAL_TRIES = 3
+/** How often an approved setup that turns out not to work is written again. */
+const SETUP_ROUNDS = 5
 
 interface Checkpoint {
   setupId?: string
+  /** The agent's reason to set nothing up, so a retry does not ask again. */
+  declined?: string
+  /** Why no draft worked, so a retry of the job does not start over. */
+  gaveUp?: string
+  /** 1 for the first setup of this job, 2 for the one written after that failed. */
+  round?: number
+  /** The approved setup that did not work, which the next draft must repair. */
+  broken?: Broken
+  /** The settings of every comparison of this job in which nothing worked. */
+  failedSettings?: Setting[]
+  /** Drafts of this round whose trial crashed. */
+  tries?: { count: number; last: Broken }
   pending?: {
     attempt: number
     seq: number
@@ -69,6 +114,16 @@ interface Checkpoint {
     ref: ModelRef | null
   }
 }
+
+/** Scripts that did not work, and what went wrong. */
+export interface Broken {
+  problem: string
+  scripts: string
+}
+
+/** Changes a part of the checkpoint and keeps the rest. */
+const save = (ctx: JobContext, patch: Partial<Checkpoint>) =>
+  ctx.checkpoint({ ...(ctx.getCheckpoint<Checkpoint>() ?? {}), ...patch } satisfies Checkpoint)
 
 /** One run of the sandbox at a time per setup in this process, so run numbers never collide. */
 const setupQueues = new Map<string, Promise<unknown>>()
@@ -95,26 +150,17 @@ async function exclusive<T>(key: string, signal: AbortSignal, fn: () => Promise<
   }
 }
 
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
+/** What an approval says about an eval.py that cannot score a test split. */
+const FIXED_SEED =
+  'method.py uses randomness but does not read LR_SEED. Every seed would then run the same way, so the loop could not measure the spread, and changes that fix their own seed are not kept.'
 
-/** Folders of one setup inside the project. */
-function layout(projectDir: string, setupId: string) {
-  const rel = (...parts: string[]) => ['experiments', setupId, ...parts].join('/')
-  const abs = (relative: string) => path.join(projectDir, ...relative.split('/'))
-  return {
-    rel,
-    abs,
-    root: abs(rel()),
-    locked: abs(rel('locked')),
-    data: abs(rel('locked', 'data')),
-    evalPy: abs(rel('locked', 'eval.py')),
-    preparePy: abs(rel('locked', 'prepare.py')),
-    requirements: abs(rel('locked', 'requirements.txt')),
-    baseline: rel('baseline', 'method.py'),
-    setupLog: abs(rel('setup.log')),
-    run: (seq: number) => rel('runs', String(seq)),
-  }
-}
+const NO_HOLDOUT =
+  'There is no held-out test: eval.py does not read LR_SPLIT. The best score is then chosen and reported on the same data, so it looks better than it is.'
+
+const declinedError = (reason: string) =>
+  new Error(`No experiment was set up. The agent says this gap cannot be tested here: ${reason}`)
+
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 async function findGap(ctx: JobContext, gapId: string): Promise<Gap> {
   const chosen = await ctx.ports.ideas.getChosenGap()
@@ -142,9 +188,13 @@ function checkEdited(value: unknown, original: SetupProposal): SetupProposal {
 /** Builds the proposal the researcher is asked to approve. Calls a model for an agent draft. */
 async function propose(
   ctx: JobContext,
+  sandbox: Sandbox,
   gap: Gap,
   input: StartInput & { request?: string },
-): Promise<{ proposal: SetupProposal; ref: ModelRef | null; promptHash: string | null }> {
+): Promise<
+  | { proposal: SetupProposal; ref: ModelRef | null; promptHash: string | null }
+  | { cannot: string; ref: ModelRef; promptHash: string }
+> {
   const common = {
     gap: { id: gap.id, description: gap.description },
     python: PYTHON_VERSION,
@@ -157,6 +207,8 @@ async function propose(
       ...folder.warnings,
       ...(folder.ignored.length ? [`Left out of the setup: ${folder.ignored.join(', ')}.`] : []),
       'Set the metric and the goal before approving: they decide which run is kept.',
+      ...(hasHoldout(folder.files['eval.py']) ? [] : [NO_HOLDOUT]),
+      ...(fixesOwnSeed(folder.files['method.py']) ? [FIXED_SEED] : []),
     ].join('\n')
     return {
       proposal: {
@@ -176,26 +228,135 @@ async function propose(
   }
   const [agent] = ctx.models.forAgent('experiment')
   if (!agent) throw new Error('No model is assigned to the experiment agent.')
-  ctx.progress('Drafting the experiment setup', { experiment: 'Setup' } satisfies ProgressData)
-  const prompt = draftPrompt(gap, input.request)
-  const draft = await draftSetup(agent.model, prompt, ctx.signal)
-  ctx.step()
-  return {
-    proposal: {
-      ...common,
-      source: 'agent',
-      metric: draft.metric,
-      goal: draft.goal,
-      requirements: parseRequirements(draft.requirements.join('\n')),
-      network: { prepare: draft.prepare !== null, runs: false },
-      files: { 'method.py': draft.method, 'eval.py': draft.eval, 'prepare.py': draft.prepare },
-      data: { files: [], totalBytes: 0 },
-      notes: draft.notes,
-    },
-    ref: agent.ref,
-    promptHash: sha256(prompt),
+  const progress = (message: string) =>
+    ctx.progress(message, { experiment: 'Setup' } satisfies ProgressData)
+  const { broken, round = 1, failedSettings = [] } = ctx.getCheckpoint<Checkpoint>() ?? {}
+
+  const known = await knownSetups(ctx.ports, gap, ctx.signal)
+
+  // The agent's code runs before the researcher is asked, in the locked sandbox: without network,
+  // for minutes. Most first drafts crash, and the researcher cannot see that by reading them.
+  for (;;) {
+    const tries = ctx.getCheckpoint<Checkpoint>()?.tries
+    const count = (tries?.count ?? 0) + 1
+    if (tries && count > TRIAL_TRIES) {
+      const error = `No experiment was set up. The agent wrote its scripts ${TRIAL_TRIES} times, and each time the trial failed. The last reason: ${tries.last.problem}`
+      save(ctx, { gaveUp: error })
+      throw new Error(error)
+    }
+    progress(
+      count === 1
+        ? 'Drafting the experiment setup'
+        : `Repairing the setup (try ${count} of ${TRIAL_TRIES}): ${oneLine(tries?.last.problem)}`,
+    )
+    const prompt = draftPrompt(gap, input.request, tries?.last ?? broken, known)
+    const promptHash = sha256(prompt)
+    const answer = await askForDraft(agent.model, prompt, ctx.signal)
+    ctx.step()
+
+    const again = (problem: string, scripts: string) => {
+      ctx.audit({
+        actor: 'system',
+        action: 'experiment.trial.failed',
+        model: agent.ref,
+        promptHash,
+        detail: { round, try: count, problem: problem.slice(0, 1000) },
+      })
+      save(ctx, { tries: { count, last: { problem, scripts } } })
+    }
+    let proposal: SetupProposal
+    try {
+      const draft = readDraft(answer)
+      if ('cannot' in draft) return { cannot: draft.cannot, ref: agent.ref, promptHash }
+      const repeated = draft.conditions && repeatsFailed(draft.conditions, failedSettings)
+      if (repeated && count < TRIAL_TRIES) {
+        again(repeated, JSON.stringify(answer, null, 2))
+        continue
+      }
+      const sameAsCheck = draft.conditions && draft.sanity?.metric === draft.metric
+      if (sameAsCheck && !tries) {
+        again(
+          `The metric that decides is “${draft.metric}”, the same one that only checks whether a run worked. The question is: “${draft.question ?? gap.description}” Set "metric" and "goal" to the quantity this question asks about, one that eval.py reports, and keep “${draft.metric}” in "sanity". Keep it only if the question is about ${draft.metric} itself.`,
+          JSON.stringify(answer, null, 2),
+        )
+        continue
+      }
+      proposal = SetupProposalSchema.parse({
+        ...common,
+        source: 'agent',
+        metric: draft.metric,
+        goal: draft.goal,
+        requirements: parseRequirements(draft.requirements.join('\n')),
+        network: { prepare: draft.prepare !== null, runs: false },
+        files: { 'method.py': draft.method, 'eval.py': draft.eval, 'prepare.py': draft.prepare },
+        data: { files: [], totalBytes: 0 },
+        notes: [
+          ...(broken
+            ? [
+                `This is setup ${round} of at most ${SETUP_ROUNDS}. The one before did not work: ${oneLine(broken.problem)}`,
+              ]
+            : []),
+          draft.notes,
+          ...(sameAsCheck
+            ? [
+                `Check that “${draft.metric}” is what the question asks about: it decides the comparison, and it is also the check that a run worked.`,
+              ]
+            : []),
+          ...(hasHoldout(draft.eval) ? [] : [NO_HOLDOUT]),
+          ...(fixesOwnSeed(draft.method) ? [FIXED_SEED] : []),
+        ]
+          .join('\n')
+          .slice(0, 10_000),
+        ...(draft.sanity ? { sanity: draft.sanity } : {}),
+        ...(draft.conditions
+          ? { design: 'compare', question: draft.question, conditions: draft.conditions }
+          : {}),
+      } satisfies SetupProposal)
+    } catch (e) {
+      const problem = e instanceof z.ZodError ? z.prettifyError(e) : messageOf(e)
+      again(`The answer could not be used: ${problem}`, JSON.stringify(answer, null, 2))
+      continue
+    }
+
+    progress('Trying the scripts in the sandbox, without internet')
+    const trial = await tryDraft(
+      ctx,
+      sandbox,
+      proposal,
+      `${ctx.jobId.slice(-12)}-${round}-${count}`,
+    )
+    ctx.step()
+    if (trial.outcome === 'failed' && !(trial.timedOut && count === TRIAL_TRIES)) {
+      again(trial.problem, scriptsOf(proposal))
+      continue
+    }
+    return {
+      proposal: {
+        ...proposal,
+        trial:
+          trial.outcome === 'passed'
+            ? { ok: true, message: 'The scripts ran from start to end in a short trial.' }
+            : {
+                ok: false,
+                message: trial.outcome === 'skipped' ? trial.reason : trial.problem.slice(0, 1000),
+              },
+      },
+      ref: agent.ref,
+      promptHash,
+    }
   }
 }
+
+const oneLine = (text = '') => text.replace(/\s+/g, ' ').trim().slice(0, 300)
+
+/** The scripts as the agent sees them when it repairs them. */
+const scriptsOf = (p: SetupProposal) =>
+  Object.entries(p.files)
+    .filter(([, text]) => text !== null)
+    .map(([name, text]) => `${name}:\n\`\`\`python\n${text}\n\`\`\``)
+    .concat(`requirements: ${p.requirements.join(', ') || 'none'}`)
+    .concat(p.conditions ? `conditions: ${JSON.stringify(p.conditions)}` : [])
+    .join('\n\n')
 
 /** Writes the approved files into the project. Safe to repeat: it replaces what is there. */
 async function writeLocked(
@@ -224,28 +385,6 @@ async function writeLocked(
     }
   } else {
     await fsp.mkdir(dirs.data, { recursive: true })
-  }
-}
-
-async function lockHash(dirs: ReturnType<typeof layout>): Promise<string> {
-  const prepare = await fsp.readFile(dirs.preparePy, 'utf8').catch(() => '')
-  const requirements = await fsp.readFile(dirs.requirements, 'utf8')
-  return sha256(`${prepare}\0${requirements}`)
-}
-
-/** Fails when a locked file changed since the setup was locked. `full` also re-hashes the data. */
-async function verifyLocked(ctx: JobContext, setup: SetupRow, full: boolean): Promise<void> {
-  const dirs = layout(ctx.projectDir, setup.id)
-  const problems: string[] = []
-  if ((await sha256File(dirs.evalPy, ctx.signal)) !== setup.evalScriptHash) problems.push('eval.py')
-  if ((await lockHash(dirs)) !== setup.lockHash) problems.push('prepare.py or requirements.txt')
-  if (full && (await treeHash(dirs.data, ctx.signal)) !== setup.datasetHash)
-    problems.push('the data')
-  if (problems.length > 0) {
-    const error = `Locked files changed since the setup was approved: ${problems.join(', ')}. The setup cannot be used.`
-    updateSetup(ctx.db, setup.id, { status: 'failed', error })
-    ctx.dataChanged('setups')
-    throw new Error(error)
   }
 }
 
@@ -301,9 +440,8 @@ async function prepareSetup(ctx: JobContext, sandbox: Sandbox, setup: SetupRow):
     if (failed || result.code !== 0 || result.timedOut) {
       const why =
         failed ?? exitReason(result, proposal.limits.memoryGb, PREPARE_TIMEOUT_MS / 60_000)
-      throw new Error(
-        `prepare.py failed. ${why}${failed ? '' : lastErrorLine(result)} See ${dirs.rel('setup.log')}.`,
-      )
+      const message = `prepare.py failed. ${why}${failed ? '' : lastErrorLine(result)} See ${dirs.rel('setup.log')}.`
+      throw failed ? new Error(message) : new SetupProblem(message)
     }
   }
 
@@ -334,139 +472,108 @@ async function prepareSetup(ctx: JobContext, sandbox: Sandbox, setup: SetupRow):
   return ready
 }
 
-interface RunOutcome {
-  status: 'succeeded' | 'failed' | 'timed_out'
-  error: string | null
-  metrics: Record<string, number>
-  score: number | null
-}
-
-async function readMetrics(
-  file: string,
-  metric: string,
-): Promise<{ metrics: Record<string, number>; error: string | null }> {
-  const stat = await fsp.stat(file).catch(() => null)
-  if (!stat) return { metrics: {}, error: 'eval.py wrote no metrics file.' }
-  if (stat.size > MAX_METRICS_BYTES) return { metrics: {}, error: 'The metrics file is too large.' }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(await fsp.readFile(file, 'utf8'))
-  } catch {
-    return { metrics: {}, error: 'The metrics file is not JSON.' }
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { metrics: {}, error: 'The metrics file is not a JSON object.' }
-  }
-  const metrics: Record<string, number> = {}
-  for (const [key, value] of Object.entries(parsed)) {
-    if (typeof value === 'number' && Number.isFinite(value)) metrics[key] = value
-  }
-  if (!(metric in metrics))
-    return { metrics, error: `eval.py did not report the metric "${metric}".` }
-  return { metrics, error: null }
-}
-
-/** One run: the method in one container, then eval.py in another that never sees the method. */
-async function executeRun(
-  ctx: JobContext,
-  sandbox: Sandbox,
-  setup: SetupRow,
-  run: { id: string; seq: number; method: string },
-): Promise<RunOutcome & { logPath: string; methodPath: string }> {
-  const proposal = setup.proposal as SetupProposal
+/**
+ * The held-out test: scores the baseline and the best run on the test split, after every change was
+ * chosen on the validation split. It uses the predictions the runs already wrote. The results are
+ * stored next to the run's other metrics as `test_<name>`, and the agent never sees them.
+ */
+async function runHeldOutTest(ctx: JobContext, sandbox: Sandbox, setup: SetupRow): Promise<void> {
+  const compared = (setup.proposal as SetupProposal).design === 'compare'
   const dirs = layout(ctx.projectDir, setup.id)
-  const runRel = dirs.run(run.seq)
-  const runDir = dirs.abs(runRel)
-  await fsp.rm(runDir, { recursive: true, force: true })
-  const predictions = path.join(runDir, 'predictions')
-  const metricsDir = path.join(runDir, 'metrics')
-  const emptyDir = path.join(runDir, 'empty')
-  await Promise.all(
-    [predictions, metricsDir, emptyDir].map((d) => fsp.mkdir(d, { recursive: true })),
-  )
-  const methodFile = path.join(runDir, 'method.py')
-  await writeAtomic(methodFile, run.method)
-  const logFile = path.join(runDir, 'log.txt')
-  const paths = { logPath: `${runRel}/log.txt`, methodPath: `${runRel}/method.py` }
-  const publicData = path.join(dirs.data, 'public')
-  const hasPublic = (await fsp.stat(publicData).catch(() => null))?.isDirectory() ?? false
-  const { limits } = proposal
-  const timeoutMs = limits.minutesPerRun * 60_000
-  const base = {
-    jobId: ctx.jobId,
-    envVolume: setup.envHash ? envVolume(setup.envHash) : '',
-    memoryGb: limits.memoryGb,
-    cpus: limits.cpus,
-    timeoutMs,
-    logFile,
-    signal: ctx.signal,
-  }
-  const fail = (status: RunOutcome['status'], error: string): RunOutcome & typeof paths => ({
-    status,
-    error,
-    metrics: {},
-    score: null,
-    ...paths,
-  })
+  if (!hasHoldout(await fsp.readFile(dirs.evalPy, 'utf8'))) return
+  const rows = runsOf(ctx.db, setup.id)
+  const best = bestRun(rows, setup.goal)
+  const baseline = rows.find((r) => r.seq === 0 && r.status === 'succeeded')
+  const key = `${TEST_PREFIX}${setup.metric}`
+  // Of a comparison, every condition is a result, so every one is scored.
+  const wanted = compared
+    ? rows.filter((r) => r.purpose === 'result' && r.status === 'succeeded')
+    : [baseline, best]
+  const todo = [...new Set(wanted)].filter((r): r is RunRow => !!r && !(key in r.metrics))
+  if (todo.length === 0) return
 
-  await fsp.appendFile(logFile, '== method.py ==\n')
-  const method = await sandbox.runScript({
-    ...base,
-    name: `lr-method-${run.id.slice(-24)}`,
-    script: '/work/method.py',
-    mounts: [
-      { kind: 'bind', source: methodFile, target: '/work/method.py', readonly: true },
-      { kind: 'bind', source: hasPublic ? publicData : emptyDir, target: '/data', readonly: true },
-      { kind: 'bind', source: predictions, target: '/out', readonly: false },
-    ],
-    env: { LR_DATA: '/data', LR_OUTPUT: '/out' },
-    network: proposal.network.runs,
-  })
-  const methodDocker = dockerFailed(method)
-  if (methodDocker) return fail('failed', `The sandbox could not start: ${methodDocker}`)
-  if (method.timedOut || method.code !== 0) {
-    return fail(
-      method.timedOut ? 'timed_out' : 'failed',
-      `method.py failed. ${exitReason(method, limits.memoryGb, limits.minutesPerRun)}${lastErrorLine(method)}`,
-    )
-  }
-
-  await fsp.appendFile(logFile, '\n== eval.py ==\n')
-  const evaluation = await sandbox.runScript({
-    ...base,
-    name: `lr-eval-${run.id.slice(-24)}`,
-    script: '/work/eval.py',
-    mounts: [
-      { kind: 'bind', source: dirs.evalPy, target: '/work/eval.py', readonly: true },
-      { kind: 'bind', source: dirs.data, target: '/data', readonly: true },
-      { kind: 'bind', source: predictions, target: '/predictions', readonly: true },
-      { kind: 'bind', source: metricsDir, target: '/metrics', readonly: false },
-    ],
-    env: { LR_DATA: '/data', LR_PREDICTIONS: '/predictions', LR_METRICS: '/metrics/metrics.json' },
-    network: false,
-  })
-  const evalDocker = dockerFailed(evaluation)
-  if (evalDocker) return fail('failed', `The sandbox could not start: ${evalDocker}`)
-  if (evaluation.timedOut || evaluation.code !== 0) {
-    return fail(
-      evaluation.timedOut ? 'timed_out' : 'failed',
-      `eval.py failed. ${exitReason(evaluation, limits.memoryGb, limits.minutesPerRun)}${lastErrorLine(evaluation)}`,
-    )
-  }
-  const { metrics, error } = await readMetrics(path.join(metricsDir, 'metrics.json'), setup.metric)
-  if (error) return { ...fail('failed', error), metrics }
-  return {
-    status: 'succeeded',
-    error: null,
-    metrics,
-    score: metrics[setup.metric] ?? null,
-    ...paths,
+  await verifyLocked(ctx, setup, true)
+  for (const row of todo) {
+    ctx.signal.throwIfAborted()
+    ctx.progress(`Scoring run ${row.seq} on the held-out test data`, {
+      experiment: 'Held-out test',
+    } satisfies ProgressData)
+    const limits = (setup.proposal as SetupProposal).limits
+    const samples: Record<string, number[]> = {}
+    let error: string | null = null
+    for (const seed of seedsOf(limits)) {
+      const scored = await evaluate(ctx, sandbox, setup, row, 'test', seed)
+      ctx.signal.throwIfAborted()
+      if (scored.error) {
+        error = scored.error
+        break
+      }
+      for (const [name, value] of Object.entries(scored.metrics)) {
+        addSample(samples, `${TEST_PREFIX}${name}`, value)
+      }
+    }
+    const metrics = meanOf(samples)
+    if (!error) {
+      updateRunMetrics(
+        ctx.db,
+        row.id,
+        { ...row.metrics, ...metrics },
+        { ...(row.samples ?? {}), ...samples },
+      )
+    } else {
+      ctx.progress(`The held-out test of run ${row.seq} failed: ${error}`)
+    }
+    ctx.audit({
+      actor: 'system',
+      action: 'experiment.tested',
+      model: null,
+      promptHash: null,
+      detail: {
+        setupId: setup.id,
+        runId: row.id,
+        score: metrics[`${TEST_PREFIX}${setup.metric}`] ?? null,
+        error,
+      },
+    })
+    ctx.step()
+    ctx.dataChanged('runs')
   }
 }
 
-function isBetter(score: number, best: number | null, goal: 'maximize' | 'minimize') {
-  if (best === null) return true
-  return goal === 'maximize' ? score > best : score < best
+/**
+ * Is this run really better than the best so far? Not "did it score higher once": the difference
+ * must be larger than the swing between seeds. The baseline, with nothing to beat, is always kept.
+ */
+function judge(
+  outcome: RunOutcome,
+  best: RunRow | null,
+  goal: 'maximize' | 'minimize',
+  metric: string,
+  method: string,
+): { kept: boolean; verdict: string } {
+  if (outcome.status !== 'succeeded' || outcome.score === null) {
+    return { kept: false, verdict: outcome.error ?? 'The run did not finish.' }
+  }
+  if (!best || best.score === null) {
+    return {
+      kept: true,
+      verdict: 'The first result of this setup: there is nothing to compare it with yet.',
+    }
+  }
+  const candidate = summarize(outcome.samples?.[metric] ?? [outcome.score])
+  const incumbent = summarize(best.samples?.[metric] ?? [best.score])
+  if (!candidate || !incumbent) {
+    return { kept: false, verdict: `The run reported no ${metric}.` }
+  }
+  if (candidate.n > 1 && candidate.sd === 0 && fixesOwnSeed(method)) {
+    return {
+      kept: false,
+      verdict:
+        'method.py uses randomness but does not read LR_SEED, so every seed ran the same way and the spread could not be measured. Not kept.',
+    }
+  }
+  const verdict = separates(candidate, incumbent, goal)
+  return { kept: verdict.real, verdict: verdict.reason }
 }
 
 /** Runs a method, stores the run and audits it. The run id makes it safe to repeat. */
@@ -490,10 +597,7 @@ async function recordRun(
   const outcome = await executeRun(ctx, sandbox, setup, run)
   ctx.signal.throwIfAborted()
   const best = bestRun(runsOf(ctx.db, setup.id), setup.goal)
-  const kept =
-    outcome.status === 'succeeded' &&
-    outcome.score !== null &&
-    isBetter(outcome.score, best?.score ?? null, setup.goal)
+  const { kept, verdict } = judge(outcome, best, setup.goal, setup.metric, run.method)
   insertRun(ctx.db, {
     id: run.id,
     setupId: setup.id,
@@ -506,6 +610,8 @@ async function recordRun(
     methodDiff: run.diff,
     methodPath: outcome.methodPath,
     metrics: outcome.metrics,
+    samples: outcome.samples ?? null,
+    verdict,
     score: outcome.score,
     kept,
     logPath: outcome.logPath,
@@ -527,6 +633,7 @@ async function recordRun(
       status: outcome.status,
       score: outcome.score,
       kept,
+      verdict,
     },
   })
   ctx.step()
@@ -562,10 +669,19 @@ async function runLoop(
       diff: '',
     })
     if (baseline.status !== 'succeeded') {
-      throw new Error(
+      throw problemOf(
         `The baseline failed: ${baseline.error ?? 'no reason'} See ${baseline.logPath}.`,
+        baseline.error,
       )
     }
+  }
+  // Improving a method that never learned anything only finds noise.
+  const first = runsOf(ctx.db, setup.id).find((r) => r.seq === 0 && r.status === 'succeeded')
+  const unlearned = first ? failsSanity(proposal.sanity, first.metrics) : null
+  if (unlearned) {
+    throw new SetupProblem(
+      `The baseline ran, but it did not pass the setup's own check: ${unlearned}. Nothing was tried on top of it.`,
+    )
   }
 
   const models = ctx.models.forAgent('experiment')
@@ -583,8 +699,9 @@ async function runLoop(
     if (!best || best.score === null) {
       // Say why: most often the baseline itself failed, and its error tells the researcher what to fix.
       const baseline = rows.find((r) => r.seq === 0)
-      throw new Error(
+      throw problemOf(
         `No successful run to start from.${baseline?.error ? ` The baseline failed: ${baseline.error}` : ''}`,
+        baseline?.error ?? null,
       )
     }
     const bestMethod = await fsp.readFile(dirs.abs(best.methodPath), 'utf8')
@@ -594,12 +711,17 @@ async function runLoop(
       const agent = models[(attempt - 1) % models.length]
       if (!agent) throw new Error('No model is assigned to the experiment agent.')
       report(`Proposing change ${attempt} of ${total}`, attempt - 1)
+      const spread = (row: RunRow) =>
+        row.score === null
+          ? null
+          : describeSummary(summarize(row.samples?.[setup.metric] ?? [row.score]))
       const history: HistoryItem[] = rows.map((r) => ({
         seq: r.seq,
         rationale: r.rationale,
-        score: r.score,
+        score: spread(r),
         kept: r.kept,
         error: r.error,
+        verdict: r.verdict,
       }))
       const prompt = proposalPrompt({
         gap,
@@ -609,7 +731,7 @@ async function runLoop(
         evalScript,
         dataFiles,
         bestMethod,
-        bestScore: best.score,
+        bestScore: spread(best) ?? String(best.score),
         history,
         attempt,
         attempts: total,
@@ -642,10 +764,14 @@ async function runLoop(
         method: proposed.method,
         ref: agent.ref,
       }
-      ctx.checkpoint({ setupId: setup.id, pending } satisfies Checkpoint)
+      save(ctx, { setupId: setup.id, pending })
     }
 
-    report(`Running change ${attempt} of ${total}`, attempt - 1)
+    const took = rows.filter((r) => r.durationMs > 0).map((r) => r.durationMs)
+    report(
+      `Running change ${attempt} of ${total}${timeLeft(took, total - attempt + 1)}`,
+      attempt - 1,
+    )
     const diff = unifiedDiff(
       bestMethod,
       pending.method,
@@ -716,21 +842,86 @@ async function runExperiment(
     )
   }
 
+  const { declined, gaveUp } = ctx.getCheckpoint<Checkpoint>() ?? {}
+  if (declined) throw declinedError(declined)
+  if (gaveUp) throw new Error(gaveUp)
+
+  for (;;) {
+    const setup = await approvedSetup(ctx, sandbox, gap, input)
+    if (!setup) return { ok: false, setupId: ctx.getCheckpoint<Checkpoint>()?.setupId }
+    try {
+      return await exclusive(setup.id, ctx.signal, () =>
+        runSetup(ctx, sandbox, setup, gap, input.request),
+      )
+    } catch (e) {
+      ctx.signal.throwIfAborted()
+      const round = ctx.getCheckpoint<Checkpoint>()?.round ?? 1
+      const canRepair = e instanceof SetupProblem && setup.source === 'agent'
+      if (!canRepair) throw e
+      // The agent sees what went wrong at full size and writes the setup again. The researcher
+      // approves the new one like the first.
+      updateSetup(ctx.db, setup.id, { status: 'failed', error: e.message })
+      ctx.dataChanged('setups')
+      if (round >= SETUP_ROUNDS) {
+        const error = `${round} setups were tried and none worked. The last reason: ${e.message}`
+        save(ctx, { gaveUp: error })
+        throw new Error(error)
+      }
+      const { conditions = [] } = setup.proposal as SetupProposal
+      ctx.checkpoint({
+        round: round + 1,
+        failedSettings: [
+          ...(ctx.getCheckpoint<Checkpoint>()?.failedSettings ?? []),
+          ...conditions.flatMap((c) => c.settings),
+        ],
+        broken: { problem: e.message, scripts: scriptsOf(setup.proposal as SetupProposal) },
+      } satisfies Checkpoint)
+      ctx.audit({
+        actor: 'system',
+        action: 'experiment.setup.repair',
+        model: null,
+        promptHash: null,
+        detail: { setupId: setup.id, round, problem: e.message },
+      })
+    }
+  }
+}
+
+/** The setup this job works with, approved. Null when the researcher rejected it. */
+async function approvedSetup(
+  ctx: JobContext,
+  sandbox: Sandbox,
+  gap: Gap,
+  input: { request?: string; sourceDir?: string; fresh: boolean },
+): Promise<SetupRow | null> {
   const checkpoint = ctx.getCheckpoint<Checkpoint>() ?? {}
+  const round = checkpoint.round ?? 1
   let setupId = checkpoint.setupId
-  if (!setupId && !input.fresh) {
+  if (!setupId && !input.fresh && round === 1) {
     setupId = latestReadySetup(ctx.db, gap.id)?.id
     // A retry must reuse this setup, and fail with its reason, not draft a new one.
-    if (setupId) ctx.checkpoint({ setupId } satisfies Checkpoint)
+    if (setupId) save(ctx, { setupId })
   }
   if (!setupId) {
-    setupId = setupIdFor(ctx.jobId)
+    setupId = setupIdFor(ctx.jobId) + (round === 1 ? '' : `-${round}`)
     if (!getSetup(ctx.db, setupId)) {
-      const { proposal, ref, promptHash } = await propose(ctx, gap, {
+      const proposed = await propose(ctx, sandbox, gap, {
         gapId: gap.id,
         sourceDir: input.sourceDir,
         request: input.request,
       })
+      if ('cannot' in proposed) {
+        ctx.audit({
+          actor: 'agent',
+          action: 'experiment.declined',
+          model: proposed.ref,
+          promptHash: proposed.promptHash,
+          detail: { gapId: gap.id, reason: proposed.cannot },
+        })
+        save(ctx, { declined: proposed.cannot })
+        throw declinedError(proposed.cannot)
+      }
+      const { proposal, ref, promptHash } = proposed
       insertDraft(ctx.db, { id: setupId, jobId: ctx.jobId, proposal, now: Date.now() })
       ctx.dataChanged('setups')
       ctx.audit({
@@ -738,18 +929,24 @@ async function runExperiment(
         action: 'experiment.setup.proposed',
         model: ref,
         promptHash,
-        detail: { setupId, source: proposal.source },
+        detail: {
+          setupId,
+          source: proposal.source,
+          design: proposal.design ?? 'improve',
+          trial: proposal.trial?.message ?? null,
+        },
       })
     }
-    ctx.checkpoint({ setupId } satisfies Checkpoint)
+    save(ctx, { setupId })
   }
 
-  let setup = getSetup(ctx.db, setupId)
+  const setup = getSetup(ctx.db, setupId)
   if (!setup) throw new Error(`The setup ${setupId} was not found.`)
 
   if (setup.status === 'drafted') {
     const original = setup.proposal as SetupProposal
-    const outcome = ctx.approval<unknown>('setup', 'experiment_setup', original)
+    const key = round === 1 ? 'setup' : `setup#${round}`
+    const outcome = ctx.approval<unknown>(key, 'experiment_setup', original)
     if (outcome.status === 'rejected') {
       updateSetup(ctx.db, setup.id, { status: 'rejected', error: outcome.reason ?? null })
       ctx.dataChanged('setups')
@@ -760,7 +957,7 @@ async function runExperiment(
         promptHash: null,
         detail: { setupId, reason: outcome.reason ?? null },
       })
-      return { ok: false, setupId }
+      return null
     }
     const final = outcome.status === 'edited' ? checkEdited(outcome.value, original) : original
     await writeLocked(ctx, setup, final, input.sourceDir)
@@ -778,41 +975,55 @@ async function runExperiment(
       promptHash: null,
       detail: { setupId, edited: outcome.status === 'edited' },
     })
-    setup = getSetup(ctx.db, setupId) ?? setup
   }
 
-  if (setup.status === 'rejected' || setup.status === 'failed') {
+  const approved = getSetup(ctx.db, setupId) ?? setup
+  if (approved.status === 'rejected' || approved.status === 'failed') {
     throw new Error(
-      `The setup ${setupId} is ${setup.status}${setup.error ? `: ${setup.error}` : ''}.`,
+      `The setup ${setupId} is ${approved.status}${approved.error ? `: ${approved.error}` : ''}.`,
     )
   }
+  return approved
+}
 
-  const ready = setup
-  return exclusive(setupId, ctx.signal, async () => {
-    let current = getSetup(ctx.db, ready.id) ?? ready
-    if (current.status === 'approved') {
-      try {
-        current = await prepareSetup(ctx, sandbox, current)
-      } catch (e) {
-        if (!ctx.signal.aborted) {
-          updateSetup(ctx.db, current.id, { error: messageOf(e) })
-          ctx.dataChanged('setups')
-        }
-        throw e
+/** Prepares and locks an approved setup, then runs it to the end. */
+async function runSetup(
+  ctx: JobContext,
+  sandbox: Sandbox,
+  setup: SetupRow,
+  gap: Gap,
+  request: string | undefined,
+) {
+  let current = getSetup(ctx.db, setup.id) ?? setup
+  if (current.status === 'approved') {
+    try {
+      current = await prepareSetup(ctx, sandbox, current)
+    } catch (e) {
+      if (!ctx.signal.aborted) {
+        updateSetup(ctx.db, current.id, { error: messageOf(e) })
+        ctx.dataChanged('setups')
       }
+      throw e
     }
-    await runLoop(ctx, sandbox, current, gap, input.request)
-    const rows = runsOf(ctx.db, current.id)
-    const best = bestRun(rows, current.goal)
-    ctx.audit({
-      actor: 'system',
-      action: 'experiment.done',
-      model: null,
-      promptHash: null,
-      detail: { setupId: current.id, runs: rows.length, best: best?.score ?? null },
-    })
-    return { ok: true, setupId: current.id, runs: rows.length, best: best?.score ?? null }
+  }
+  if ((current.proposal as SetupProposal).design === 'compare') {
+    await runComparison(ctx, sandbox, current)
+    await runHeldOutTest(ctx, sandbox, current)
+    writeVerdicts(ctx, current)
+  } else {
+    await runLoop(ctx, sandbox, current, gap, request)
+    await runHeldOutTest(ctx, sandbox, current)
+  }
+  const rows = runsOf(ctx.db, current.id)
+  const best = bestRun(rows, current.goal)
+  ctx.audit({
+    actor: 'system',
+    action: 'experiment.done',
+    model: null,
+    promptHash: null,
+    detail: { setupId: current.id, runs: rows.length, best: best?.score ?? null },
   })
+  return { ok: true, setupId: current.id, runs: rows.length, best: best?.score ?? null }
 }
 
 const LIMITS = { maxSteps: 1000, maxMs: 48 * 60 * 60_000 }

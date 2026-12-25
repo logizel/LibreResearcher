@@ -3,18 +3,27 @@ import os from 'node:os'
 import path from 'node:path'
 import type { AuditEntry, Paper } from '@libre/contracts'
 import { createFakePorts, fixtures } from '@libre/contracts/testing'
+import { writeAudit } from '@libre/core'
 import { describe, expect, it } from 'vitest'
 import { checkPaper, doiCheck, titlesMatch } from '../src/checks/doi'
 import { sharedShingle, similarityCheck, withoutQuotes } from '../src/checks/similarity'
 import { venueCheck } from '../src/checks/venueRules'
 import { shortCite } from '../src/cite'
+import { saveVenue } from '../src/db/manuscript'
 import { docFromBlocks, docText, docToMarkdown, sentences } from '../src/doc'
 import { bibEscape, citeKeys, toBibtex, toCslJson } from '../src/export/bibtex'
 import { ensureCsl } from '../src/export/tools'
 import { manuscriptMarkdown } from '../src/jobs/export'
 import { fromZotero, toZotero } from '../src/jobs/zotero'
-import { aiStatementText, methodologyText } from '../src/statements'
-import { presetForVenue, VENUE_PRESETS, type VenueProfile } from '../src/venues'
+import {
+  type AiUseFacts,
+  aiStatementText,
+  type MethodologyFacts,
+  methodologyText,
+  writeStatements,
+} from '../src/statements'
+import { presetForVenue, templateNote, VENUE_PRESETS, type VenueProfile } from '../src/venues'
+import { setup } from './setup'
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -117,7 +126,7 @@ describe('similarity check', () => {
   it('flags a copied sentence and passes original text', async () => {
     const flagged = await similarityCheck(ports, [{ title: 'Results', text: copied }])
     expect(flagged.ok).toBe(false)
-    expect(flagged.items[0]).toMatch(/Attention Is All You Need/)
+    expect(flagged.open?.[0]?.text).toMatch(/Attention Is All You Need/)
     expect(flagged.detail).toMatch(/not a plagiarism service/)
     const quoted = await similarityCheck(ports, [
       { title: 'Results', text: `Vaswani et al. report "${copied}"` },
@@ -195,6 +204,25 @@ describe('venue check', () => {
       statement,
     ])
     expect(result).toMatchObject({ ok: true, items: [] })
+  })
+
+  it('asks for a title, and for authors when the review is not double-blind', () => {
+    const sections = [
+      { title: 'Introduction', text: 'Short.' },
+      { title: 'Method', text: 'Short.' },
+      statement,
+    ]
+    const items = (doubleBlind: boolean, paper: { title: string; authors: string[] }) =>
+      venueCheck({ ...profile, doubleBlind }, sections, { paper }).items.join(' ')
+    expect(items(false, { title: ' ', authors: [] })).toMatch(/no title.*no authors/)
+    expect(items(true, { title: 'A title', authors: [] })).toBe('')
+    expect(items(false, { title: 'A title', authors: ['Ada Lovelace'] })).toBe('')
+  })
+
+  it('says which venues need a style file this app cannot ship', () => {
+    expect(templateNote(VENUE_PRESETS.neurips as VenueProfile)).toMatch(/official NeurIPS/)
+    expect(templateNote(VENUE_PRESETS.acl as VenueProfile)).toMatch(/official ACL/)
+    expect(templateNote(VENUE_PRESETS.ieee as VenueProfile)).toBeNull()
   })
 
   it('picks the preset from the venue name', () => {
@@ -287,39 +315,140 @@ describe('manuscript Markdown', () => {
     expect(md).not.toContain('# Abstract')
   })
 
-  it('leaves the AI-use statement out of the paper', () => {
-    const section = (title: string, text: string) => ({
-      id: title as never,
-      title,
-      order: 1,
-      version: 1,
-      doc: docFromBlocks([{ kind: 'text', text }]),
-      text,
-      claims: [],
-    })
+  const plain = (title: string, text: string) => ({
+    id: title as never,
+    title,
+    order: 1,
+    version: 1,
+    doc: docFromBlocks([{ kind: 'text', text }]),
+    text,
+    claims: [],
+  })
+
+  it('keeps the sources of claims in the abstract, and prints its signs as they are', () => {
+    const abstract = {
+      ...plain('Abstract', ''),
+      doc: docFromBlocks([
+        { kind: 'text', text: 'Runs cost $5 or $9.' },
+        {
+          kind: 'claim',
+          claimId: 'c1' as never,
+          text: 'Prior work uses attention.',
+          passageIds: ['p1' as never],
+          runIds: [],
+        },
+      ]),
+      text: 'Runs cost $5 or $9.\nPrior work uses attention.',
+    }
     const md = manuscriptMarkdown({
+      title: 'From $5 to $9',
+      sections: [abstract],
+      citeKey: () => 'k1',
+      anonymous: false,
+    })
+    // Two backslashes: one for the JSON string, one for Pandoc.
+    expect(md).toContain('title: "From \\\\$5 to \\\\$9"')
+    expect(md).toContain('Runs cost \\\\$5 or \\\\$9.')
+    expect(md).toContain('Prior work uses attention [@k1].')
+  })
+
+  it('prints the AI-use statement in the paper, unless the venue takes it elsewhere', () => {
+    const paper = {
       title: 'Paper',
       sections: [
-        section('Introduction', 'Hello.'),
-        section('AI-use statement', 'The authors used AI models.'),
+        plain('Introduction', 'Hello.'),
+        plain('AI-use statement', 'The authors used AI models.'),
       ],
       citeKey: () => undefined,
       anonymous: false,
-    })
-    expect(md).toContain('# Introduction')
-    expect(md).not.toContain('AI-use statement')
-    expect(md).not.toContain('AI models')
+    }
+    expect(manuscriptMarkdown(paper)).toContain('# AI-use statement\n\nThe authors used AI models.')
+    expect(manuscriptMarkdown({ ...paper, aiStatement: false })).not.toContain('AI models')
+  })
+
+  it('names the authors, but not in a double-blind paper', () => {
+    const paper = {
+      title: 'Paper',
+      authors: ['Ada Lovelace (Analytical Engines)', 'Alan Turing'],
+      sections: [plain('Introduction', 'Hello.')],
+      citeKey: () => undefined,
+    }
+    expect(manuscriptMarkdown({ ...paper, anonymous: false })).toContain(
+      'author:\n  - "Ada Lovelace (Analytical Engines)"\n  - "Alan Turing"',
+    )
+    expect(manuscriptMarkdown({ ...paper, anonymous: true })).not.toContain('Lovelace')
+  })
+
+  it('keeps dollar, at, caret and tilde signs as text', () => {
+    const md = docToMarkdown(
+      docFromBlocks([{ kind: 'text', text: 'Costs $5 to $9, mail @ada, x^2^ and ~y~.' }]),
+      () => undefined,
+    )
+    expect(md).toBe('Costs \\$5 to \\$9, mail \\@ada, x\\^2\\^ and \\~y\\~.')
+  })
+
+  it('writes tables and figures with their captions', () => {
+    const md = docToMarkdown(
+      {
+        type: 'doc',
+        content: [
+          {
+            type: 'tableBlock',
+            attrs: {
+              caption: 'Scores.',
+              rows: [
+                ['Run', 'a|b'],
+                ['Baseline', '0.5'],
+              ],
+              runIds: [],
+            },
+          },
+          { type: 'figureBlock', attrs: { file: 'figures/abc.png', caption: 'A [miner].' } },
+        ],
+      },
+      () => undefined,
+    )
+    expect(md).toBe(
+      '| Run | a\\|b |\n| --- | --- |\n| Baseline | 0.5 |\n\nTable: Scores.\n\n![A \\[miner\\].](figures/abc.png)',
+    )
   })
 })
 
 describe('statements', () => {
+  const ts = Date.UTC(2026, 0, 2)
+  const facts: MethodologyFacts = {
+    searchLog: [{ source: 'openalex', query: 'rag', resultCount: 30, ts }],
+    papers: 30,
+    included: 2,
+    excluded: 1,
+    evidence: { cells: 4, abstractOnly: 0 },
+    citationsFollowed: false,
+    screening: null,
+  }
+  const entry = (over: Partial<AuditEntry>): AuditEntry => ({
+    id: 'a',
+    ts: 1,
+    actor: 'agent',
+    module: 'writing',
+    action: 'draft.section',
+    jobId: null,
+    model: { providerId: 'p', modelId: 'model-x' },
+    promptHash: null,
+    detail: null,
+    ...over,
+  })
+  const use = (over: Partial<AiUseFacts> = {}): AiUseFacts => ({
+    audit: [entry({})],
+    supported: 0,
+    accepted: { claim: 0, prose: 0 },
+    aiTextLeft: 0,
+    ...over,
+  })
+
   it('describes the search from the search log', () => {
     const text = methodologyText({
+      ...facts,
       searchLog: fixtures.searchLog,
-      papers: 3,
-      included: 2,
-      excluded: 1,
-      evidenceCells: 4,
       yearFrom: 2015,
       yearTo: 2024,
     })
@@ -329,72 +458,130 @@ describe('statements', () => {
   })
 
   it('never names a source that failed as searched', () => {
-    const ts = Date.UTC(2026, 0, 2)
     const text = methodologyText({
+      ...facts,
       searchLog: [
-        { source: 'openalex', query: 'rag', resultCount: 30, ts },
+        ...facts.searchLog,
         { source: 'dblp', query: 'rag', resultCount: 0, ts, error: 'dblp sent a web page' },
         { source: 'core', query: 'rag', resultCount: 0, ts, error: 'HTTP 401' },
       ],
-      papers: 30,
-      included: 0,
-      excluded: 0,
-      evidenceCells: 0,
     })
     expect(text).toContain('We searched OpenAlex on 2026-01-02 with 1 distinct queries')
-    expect(text).not.toMatch(/\bAI\b/)
     expect(text).toContain('returned 30 records')
     expect(text).toContain('DBLP and CORE could not be searched')
   })
 
   it('says when some searches of a source failed', () => {
-    const ts = Date.UTC(2026, 0, 2)
     const text = methodologyText({
+      ...facts,
       searchLog: [
-        { source: 'openalex', query: 'rag', resultCount: 30, ts },
+        ...facts.searchLog,
         { source: 'semanticscholar', query: 'rag', resultCount: 5, ts },
         { source: 'semanticscholar', query: 'llm', resultCount: 0, ts, error: 'HTTP 429' },
       ],
-      papers: 30,
-      included: 0,
-      excluded: 0,
-      evidenceCells: 0,
     })
     expect(text).toContain('We searched OpenAlex and Semantic Scholar')
     expect(text).toContain('1 of the searches of Semantic Scholar failed')
   })
 
+  it('mentions the citation search only when it found something, and no year rule', () => {
+    expect(methodologyText(facts)).not.toMatch(/citing papers/)
+    const text = methodologyText({ ...facts, citationsFollowed: true })
+    expect(text).toMatch(/references and citing papers/)
+    expect(text).not.toMatch(/year limit/)
+  })
+
+  it('says that a model proposed the screening, and what the researcher changed', () => {
+    const screening = { models: ['model-x'], criteria: true, reviewed: 100, changed: 3 }
+    expect(methodologyText({ ...facts, screening })).toContain(
+      'An AI model (model-x) suggested a decision for each paper, based on the review questions and criteria; the authors reviewed 100 suggestions and changed 3.',
+    )
+    // An older screening did not record the changes, or was never approved.
+    expect(methodologyText({ ...facts, screening: { ...screening, changed: null } })).toMatch(
+      /the authors reviewed 100 suggestions\./,
+    )
+    expect(
+      methodologyText({ ...facts, screening: { ...screening, reviewed: 0, criteria: false } }),
+    ).toContain('An AI model (model-x) suggested a decision for each paper.')
+  })
+
+  it.each([
+    [undefined, true],
+    [false, false],
+  ])(
+    'names the screening models unless the AI-use statement stays out of the paper (%s)',
+    async (aiStatementInPaper, named) => {
+      const { project, ports } = setup({
+        ports: {
+          papers: {
+            ...createFakePorts().papers,
+            listSearchLog: async () => [{ ts: 1, source: 'arxiv', query: 'q', resultCount: 3 }],
+          },
+        },
+      })
+      writeAudit(project.db, {
+        id: '00000000-0000-4000-8000-0000000000aa',
+        ts: 1,
+        module: 'literature',
+        jobId: null,
+        actor: 'agent',
+        action: 'screening.generated',
+        model: { providerId: 'p', modelId: 'model-x' },
+        promptHash: null,
+        detail: { criteria: true },
+      })
+      saveVenue(project.db, { ...(VENUE_PRESETS.generic as VenueProfile), aiStatementInPaper })
+      const { methodology, aiStatement } = await writeStatements({ db: project.db, ports })
+      expect(methodology).toContain('We searched arXiv')
+      expect(methodology.includes('An AI model (model-x)')).toBe(named)
+      // The author still has the full record, to give to the venue.
+      expect(aiStatement).toContain('suggesting screening decisions')
+      expect(aiStatement).toContain('model-x')
+    },
+  )
+
+  it('says how much of the evidence rests on abstracts alone', () => {
+    const text = methodologyText({ ...facts, evidence: { cells: 358, abstractOnly: 346 } })
+    expect(text).toContain('346 of them rest on the abstract only')
+  })
+
   it('names the models from the audit log and what the researcher approved', () => {
-    const entry = (over: Partial<AuditEntry>): AuditEntry => ({
-      id: 'a',
-      ts: 1,
-      actor: 'agent',
-      module: 'writing',
-      action: 'draft.section',
-      jobId: null,
-      model: { providerId: 'p', modelId: 'model-x' },
-      promptHash: null,
-      detail: null,
-      ...over,
-    })
     const text = aiStatementText(
-      [
-        entry({}),
-        entry({ action: 'review.written', model: { providerId: 'q', modelId: 'model-y' } }),
-        entry({
-          actor: 'researcher',
-          action: 'approval.approved',
-          model: null,
-          detail: { kind: 'chosen_gap' },
-        }),
-      ],
-      5,
+      use({
+        audit: [
+          entry({}),
+          entry({ action: 'review.written', model: { providerId: 'q', modelId: 'model-y' } }),
+          entry({ action: 'evidence.generated' }),
+          entry({
+            actor: 'researcher',
+            action: 'approval.approved',
+            model: null,
+            detail: { kind: 'chosen_gap' },
+          }),
+        ],
+        supported: 5,
+      }),
     )
     expect(text).toContain('drafting sections of the text (model-x)')
     expect(text).toContain('writing mock peer reviews of the draft (model-y)')
-    expect(text).toContain('5 claims were checked')
+    expect(text).toContain('extracting the evidence table')
+    expect(text).toContain('Two AI models of different families checked 5 claims')
     expect(text).toContain('approved the research gap')
-    expect(aiStatementText([], 0)).toBe('No AI model was used for this paper.')
+    expect(text).toContain('accepted or rewrote all AI-drafted text')
+    expect(aiStatementText(use({ audit: [] }))).toBe('No AI model was used for this paper.')
+  })
+
+  it('claims nothing about AI text that is still unaccepted, or about checks that did not pass', () => {
+    const text = aiStatementText(use({ aiTextLeft: 2 }))
+    expect(text).not.toMatch(/accepted or rewrote/)
+    expect(text).not.toMatch(/Two AI models/)
+    expect(text).not.toMatch(/Every claim/)
+  })
+
+  it('counts what the authors accepted themselves', () => {
+    const text = aiStatementText(use({ supported: 5, accepted: { claim: 2, prose: 1 } }))
+    expect(text).toMatch(/2 claims.*did not both confirm/)
+    expect(text).toMatch(/1 statement without a citation/)
   })
 })
 

@@ -107,7 +107,7 @@ describe('literature.process', () => {
   })
 
   it('falls back to PDF.js when Docling fails', async () => {
-    const { project, runner } = setup({
+    const { project, runner, events } = setup({
       module: createLiteratureModule({
         process: {
           download,
@@ -128,9 +128,12 @@ describe('literature.process', () => {
 
     expect(runner.list().find((j) => j.type === 'literature.process')?.status).toBe('succeeded')
     expect(count(project, 'lit_passages')).toBe(1)
-    expect(project.sqlite.prepare('select pdf_status from lit_papers').get()).toEqual({
-      pdf_status: 'ok',
-    })
+    // The researcher is told, and why: the first real run used the basic reader for every paper
+    // without a word about it.
+    expect(project.sqlite.prepare('select pdf_status, pdf_fallback from lit_papers').get()).toEqual(
+      { pdf_status: 'ok', pdf_fallback: 'Docling is not installed' },
+    )
+    expect(JSON.stringify(events)).toContain('1 of 1 papers were read with the basic reader')
   })
 
   it('keeps why a paper failed, and hides only the Docling passage that holds hidden text', async () => {

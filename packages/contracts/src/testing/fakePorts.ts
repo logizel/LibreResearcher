@@ -27,7 +27,7 @@ function hashEmbed(text: string): Float32Array {
 
 /** In-memory ports backed by `fixtures`. Pass overrides to replace individual ports. */
 export function createFakePorts(overrides: Partial<Ports> = {}): Ports {
-  const { papers, passages, runs, evidence, decisions, gaps } = fixtures
+  const { papers, passages, runs, evidence, decisions, gaps, proofs } = fixtures
   const ports: Ports = {
     passages: {
       getPassage: async (id) => {
@@ -73,6 +73,8 @@ export function createFakePorts(overrides: Partial<Ports> = {}): Ports {
     runs: {
       getRun: async (id) => runs.find((r) => r.id === id) ?? null,
       listRuns: async () => runs,
+      getProof: async (id) => proofs.find((p) => p.id === id) ?? null,
+      listProofs: async () => proofs,
     },
     search: {
       searchPapers: async ({ text, yearFrom, yearTo, limit }) => {

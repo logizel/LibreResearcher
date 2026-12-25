@@ -24,6 +24,7 @@ const COLUMNS = [
   ['dataset', 'Dataset'],
   ['metric', 'Metric'],
   ['result', 'Result'],
+  ['conditions', 'Holds when'],
 ] as const
 
 type Column = EvidenceCell['column']
@@ -34,8 +35,8 @@ const PAGE = 40
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 /**
- * The evidence table: one row per included paper, with method, dataset, metric and result. Each
- * cell links to the passage it rests on. The agent suggests cells; the researcher confirms them,
+ * The evidence table: one row per included paper, with method, dataset, metric, result and
+ * the conditions of the result. Each cell links to the passage it rests on. The agent suggests cells; the researcher confirms them,
  * and only confirmed cells reach the Ideas area.
  */
 export function Evidence() {
@@ -67,7 +68,7 @@ export function Evidence() {
     act(() =>
       invoke('jobs:enqueue', { module: 'literature', type: 'literature.evidence', input: {} }),
     )
-  const confirm = (where: { paperId?: string; column?: Column } = {}) =>
+  const confirm = (where: { paperId: string; column?: Column }) =>
     act(() => featureCall('literature', 'evidence.confirm', where))
   const remove = (paperId: string, column: Column) =>
     act(() => featureCall('literature', 'evidence.remove', { paperId, column }))
@@ -77,7 +78,11 @@ export function Evidence() {
   const suggested = cells.filter((c) => !c.confirmed).length
   const confirmed = cells.length - suggested
   const filled = papers.filter((p) => p.cells.length > 0).length
-  const missing = papers.length - filled
+  // Cells suggested while screening rest on the abstract: those papers still have to be read.
+  const missing = papers.filter(
+    (p) => !p.cells.some((c) => c.confirmed || c.quote !== undefined),
+  ).length
+  const abstractOnly = papers.filter((p) => p.cells.length > 0 && p.text === 'abstract').length
 
   return (
     <section className="lit-evidence flex flex-col gap-6">
@@ -86,30 +91,22 @@ export function Evidence() {
         title="Evidence"
         description="What each included paper used and found. Every cell links to the passage it comes from. Confirm the cells you agree with; only confirmed cells reach Ideas."
         actions={
-          <>
-            {suggested > 0 && (
-              <Button onClick={() => void confirm()} disabled={running}>
-                <Icon.CheckCheck aria-hidden />
-                Confirm all {suggested} suggestions
-              </Button>
-            )}
-            {papers.length > 0 && (
-              <Button
-                variant="primary"
-                onClick={() => void extract()}
-                disabled={running || missing === 0}
-              >
-                <Icon.Sparkles aria-hidden />
-                {running
-                  ? 'Extracting…'
-                  : filled === 0
-                    ? 'Extract evidence'
-                    : missing > 0
-                      ? `Extract for ${missing} more papers`
-                      : 'Every paper has evidence'}
-              </Button>
-            )}
-          </>
+          papers.length > 0 && (
+            <Button
+              variant="primary"
+              onClick={() => void extract()}
+              disabled={running || missing === 0}
+            >
+              <Icon.Sparkles aria-hidden />
+              {running
+                ? 'Extracting…'
+                : filled === 0
+                  ? 'Extract evidence'
+                  : missing > 0
+                    ? `Extract for ${missing} more papers`
+                    : 'Every paper has evidence'}
+            </Button>
+          )
         }
       />
 
@@ -156,6 +153,15 @@ export function Evidence() {
         </div>
       )}
 
+      {abstractOnly > 0 && (
+        <Alert variant="warning">
+          {abstractOnly} of {filled} papers with evidence {abstractOnly === 1 ? 'rests' : 'rest'}{' '}
+          only on an abstract. An abstract rarely gives the dataset or the exact result. Add the
+          PDFs of the papers that matter most before you build on them. The paper's methodology
+          section says how many were read in full.
+        </Alert>
+      )}
+
       {!data && loading && <LoadingState label="Loading the evidence table" timer={false} />}
       {data && papers.length === 0 && (
         <EmptyState
@@ -176,15 +182,17 @@ export function Evidence() {
           className="rounded-xl border border-dashed border-border"
         >
           Press Extract evidence. The agent reads each included paper (its PDF, or its abstract when
-          there is no PDF) and suggests a method, dataset, metric and result, each citing a passage.
+          there is no PDF) and suggests a method, dataset, metric, result and the conditions it
+          holds under, each citing a passage.
         </EmptyState>
       )}
 
       {filled > 0 && (
         <div className="overflow-x-auto rounded-xl border border-border bg-card">
-          <table className="w-full min-w-[860px] table-fixed border-collapse text-sm">
+          <table className="w-full min-w-[1040px] table-fixed border-collapse text-sm">
             <colgroup>
               <col className="w-[23%]" />
+              <col />
               <col />
               <col />
               <col />
@@ -243,7 +251,7 @@ function EvidenceRow({
 }: {
   paper: EvidencePaper
   quotes: NonNullable<EvidenceTable['quotes']>
-  onConfirm: (where: { paperId?: string; column?: Column }) => void
+  onConfirm: (where: { paperId: string; column?: Column }) => void
   onRemove: (paperId: string, column: Column) => void
 }) {
   const pending = paper.cells.some((c) => !c.confirmed)
@@ -324,7 +332,7 @@ function EvidenceValue({
       <Tooltip
         side="top"
         content={
-          quote ? (
+          quote && cell.confirmed ? (
             <span className="block text-left">
               <span className="font-semibold">{where}: </span>
               {quote.text}
@@ -340,6 +348,12 @@ function EvidenceValue({
           {cell.value.replace(/\u2011/g, '-')}
         </Link>
       </Tooltip>
+      {!cell.confirmed && quote && (
+        <blockquote className="m-0 border-l-2 border-border pl-2 text-xs leading-snug text-muted-foreground">
+          <span className="font-medium">{where}: </span>
+          {quote.text}
+        </blockquote>
+      )}
       {!cell.confirmed && (
         <div className="flex items-center gap-1">
           <span className="mr-auto text-2xs font-medium text-warning-text">suggested</span>

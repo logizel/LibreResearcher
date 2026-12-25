@@ -42,7 +42,7 @@ describe('model choice', () => {
     expect(assignments.find((a) => a.agentId === 'drafting')?.models).toEqual([gpt])
     // Half a pair is left out, as the claim checker needs two.
     expect(assignments.some((a) => a.agentId === 'claimChecker')).toBe(false)
-    expect(assignments).toHaveLength(8)
+    expect(assignments).toHaveLength(9)
   })
 
   it('round-trips', () => {
@@ -61,6 +61,20 @@ describe('model choice', () => {
     expect(c([gpt, null])).toMatch(/second model/)
     expect(c([gpt, { ...gpt, modelId: 'gpt-5-mini' }])).toMatch(/different families/)
     expect(c([gpt, claude])).toBeNull()
+  })
+
+  it('lets one gateway give both claim checkers, when two makers made them', () => {
+    const kilo: ProviderConfig = {
+      id: 'kilo',
+      kind: 'openai-compatible',
+      baseURL: 'https://api.kilo.ai/api/gateway',
+      family: 'kilo',
+    }
+    const model = (modelId: string) => ({ providerId: 'kilo', modelId })
+    const c = (a: string, b: string) =>
+      checkerProblem({ fallback: null, own: {}, checker: [model(a), model(b)] }, [kilo])
+    expect(c('nvidia/nemotron:free', 'prime-intellect/intellect-4:free')).toBeNull()
+    expect(c('nvidia/nemotron:free', 'nvidia/nemotron-ultra:free')).toMatch(/different families/)
   })
 
   it('finds the preset a provider came from by its address', () => {

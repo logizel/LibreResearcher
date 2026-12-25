@@ -28,7 +28,7 @@ function sha256(text: string): string {
 export const planJob: JobHandler<PlannerInput> = {
   type: 'literature.plan',
   input: PlannerInputSchema,
-  limits: { maxSteps: 50, maxMs: 10 * 60_000 },
+  limits: { maxSteps: 50, maxMs: 45 * 60_000 },
 
   async run(ctx, input) {
     const checkpoint = ctx.getCheckpoint<PlanCheckpoint>()

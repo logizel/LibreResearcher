@@ -44,6 +44,10 @@ describe('ideas jobs', () => {
     })
     const args = (claim: string, attacks?: number) =>
       JSON.stringify({ arguments: [{ claim, supports: [cited, madeUp], attacks }] })
+    // The novelty check runs first for each gap: its searches, then two comparisons, with the
+    // library and with the papers found online.
+    const queries = JSON.stringify({ question: 'q?', queries: ['attention'] })
+    const nothing = JSON.stringify({ matches: [] })
     const models = registry({
       gapFinder: [
         [proposal('Gap from model one'), review],
@@ -51,17 +55,21 @@ describe('ideas jobs', () => {
       ],
       ideaDebate: [
         [
+          queries,
+          nothing,
+          nothing,
           args('It matters'),
           // A small model's answer: the number as text and a placeholder id, which is dropped.
           JSON.stringify({
             arguments: [{ claim: 'Too small', supports: ['pas_...'], attacks: '1' }],
           }),
-          args('Nobody did it'),
+          queries,
+          nothing,
+          nothing,
           args('It matters too'),
           // The second skeptic answers in the wrong shape twice; the debate goes on without it.
           '{}',
           '{"argument": "Still small"}',
-          args('New'),
         ],
       ],
     })
@@ -106,6 +114,102 @@ describe('ideas jobs', () => {
     const port = createPorts(context).ideas
     expect((await port?.getChosenGap())?.id).toBe(pick)
     expect(await port?.listGaps()).toHaveLength(2)
+  })
+
+  it('does not debate or recommend a gap that a paper of the library already answers', async () => {
+    const passage = fixtures.passages.find((p) => p.id === cited)
+    const words = (passage?.text ?? '').split(/\s+/).slice(0, 8).join(' ')
+    const propose = (...descriptions: string[]) =>
+      JSON.stringify({
+        gaps: descriptions.map((d) => ({ kind: 'empty_cell', description: d, evidence: [cited] })),
+      })
+    const review = JSON.stringify({
+      reviews: [1, 2].map((n) => ({ label: `G${n}`, score: 4, reason: 'ok' })),
+    })
+    // The library search finds the cited passage for this exact text.
+    const queries = JSON.stringify({ question: words, queries: [words] })
+    const models = registry({
+      gapFinder: [[propose('Gap A', 'Gap B'), review]],
+      ideaDebate: [
+        [
+          queries,
+          JSON.stringify({ matches: [{ source: 'L1', answers: 'fully', quote: words, why: 'x' }] }),
+          queries,
+          JSON.stringify({ matches: [] }),
+          JSON.stringify({ arguments: [{ claim: 'For' }] }),
+          JSON.stringify({ arguments: [{ claim: 'Against', attacks: 1 }] }),
+        ],
+      ],
+    })
+    const { runner, project } = setup({ models })
+    runner.enqueue('ideas', 'ideas.findGaps', {})
+    await runner.tick()
+    const [approval] = runner.listApprovals('pending')
+    const payload = approval?.payload as {
+      gapId: string
+      gaps: { id: string; novelty: { verdict: string; summary: string } }[]
+    }
+    expect(payload.gaps.map((g) => g.novelty.verdict)).toEqual(['answered', 'not_found'])
+    expect(payload.gaps[0]?.novelty.summary).toMatch(/Already answered by .* in your library/)
+    expect(payload.gapId).toBe(payload.gaps[1]?.id)
+    const maps = project.sqlite.prepare('select map from idea_debates').all() as { map: string }[]
+    const roles = maps.map((m) => JSON.parse(m.map).arguments.map((a: { role: string }) => a.role))
+    expect(roles).toContainEqual(['novelty'])
+    expect(roles).toContainEqual(['advocate', 'skeptic', 'novelty'])
+  })
+
+  it.each([
+    ['was not checked', ['no json', 'still no json'], 'not_checked'],
+    [
+      'a paper may answer in full',
+      [
+        JSON.stringify({
+          matches: [{ source: 'L1', answers: 'fully', quote: 'words that are not there' }],
+        }),
+      ],
+      'partly',
+    ],
+  ])('recommends an open gap over a better scored one that %s', async (_name, first, verdict) => {
+    const words = (fixtures.passages.find((p) => p.id === cited)?.text ?? '')
+      .split(/\s+/)
+      .slice(0, 8)
+      .join(' ')
+    const queries = JSON.stringify({ question: words, queries: [words] })
+    const argue = [
+      JSON.stringify({ arguments: [{ claim: 'For", "supports": ["pas_1"], "attacks": 2}, {' }] }),
+      JSON.stringify({ arguments: [{ claim: 'Against', attacks: 1 }] }),
+    ]
+    const models = registry({
+      gapFinder: [
+        [
+          JSON.stringify({
+            gaps: ['Gap A', 'Gap B'].map((description) => ({
+              kind: 'empty_cell',
+              description,
+              evidence: [cited],
+            })),
+          }),
+          JSON.stringify({
+            reviews: [1, 2].map((n) => ({ label: `G${n}`, score: 6 - n, reason: 'ok' })),
+          }),
+        ],
+      ],
+      ideaDebate: [
+        [queries, ...first, ...argue, queries, JSON.stringify({ matches: [] }), ...argue],
+      ],
+    })
+    const { runner, project } = setup({ models })
+    runner.enqueue('ideas', 'ideas.findGaps', {})
+    await runner.tick()
+    const payload = runner.listApprovals('pending')[0]?.payload as {
+      gapId: string
+      gaps: { id: string; novelty: { verdict: string } }[]
+    }
+    expect(payload.gaps.map((g) => g.novelty.verdict)).toEqual([verdict, 'not_found'])
+    expect(payload.gapId).toBe(payload.gaps[1]?.id)
+    // Leftovers of the model's JSON never reach the researcher.
+    const maps = project.sqlite.prepare('select map from idea_debates').all() as { map: string }[]
+    expect(JSON.parse(maps[0]?.map ?? '{}').arguments[0].claim).toBe('For')
   })
 
   it('fails with a clear message before the evidence table is confirmed', async () => {

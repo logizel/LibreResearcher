@@ -94,7 +94,7 @@ const saveSection: QueryHandler<SaveSectionInput> = {
 }
 
 /**
- * The papers, runs and every passage a claim cites, loaded by id. A blank search finds nothing on
+ * The papers, runs, theorems and every passage a claim cites, loaded by id. A blank search finds nothing on
  * the real port, so claims never linked to the PDF with real data (M2 finding 2).
  */
 const listClaimEvidence: QueryHandler<undefined> = {
@@ -104,9 +104,10 @@ const listClaimEvidence: QueryHandler<undefined> = {
     for (const row of ctx.db.select({ passageIds: wr_Claims.passageIds }).from(wr_Claims).all()) {
       for (const id of row.passageIds) cited.add(id)
     }
-    const [papers, runs] = await Promise.all([
+    const [papers, runs, proofs] = await Promise.all([
       ctx.ports.papers.listPapers(),
       ctx.ports.runs.listRuns(),
+      ctx.ports.runs.listProofs?.() ?? Promise.resolve([]),
     ])
     const passages: Passage[] = []
     for (const id of cited) {
@@ -114,7 +115,7 @@ const listClaimEvidence: QueryHandler<undefined> = {
       const passage = await ctx.ports.passages.getPassage(id)
       if (passage) passages.push(passage)
     }
-    return { papers, passages, runs }
+    return { papers, passages, runs, proofs }
   },
 }
 

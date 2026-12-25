@@ -47,4 +47,38 @@ describe('the evidence table as the gap finder sees it', () => {
     expect(context.text.length).toBeLessThan(24_000)
     expect(context.resolve('E80')).toBe(many[79]?.id)
   })
+
+  it('leaves room for the passages, and drops methods before results', async () => {
+    // 68 papers with five cells each filled the whole prompt: the gap finder saw no passage at all.
+    const paperId = (i: number) =>
+      `pap_00000000-0000-4000-8000-${String(i).padStart(12, '0')}` as typeof cell.paperId
+    const cells = Array.from({ length: 68 }, (_, i) =>
+      (['method', 'dataset', 'metric', 'result', 'conditions'] as const).map((column) => ({
+        ...cell,
+        paperId: paperId(i),
+        column,
+        value: `${column} `.repeat(20),
+      })),
+    ).flat()
+    const { text } = await evidenceContext(ports(cells, [{ ...passage, text: 'The passage.' }]))
+    expect(text.length).toBeLessThan(24_000)
+    expect(text).toContain('The passage.')
+    expect(text).toContain('conditions: ')
+    expect(text).not.toContain('dataset: ')
+  })
+
+  it('shows a passage to its end, and goes on with shorter ones when one does not fit', async () => {
+    const id = (n: number) => `pas_00000000-0000-4000-8000-00000000000${n}` as PassageId
+    const abstract = `We first validate the signal on a toy system. ${'It leads the change by 8,000 steps. '.repeat(65)}On modular addition the result is a clean negative.`
+    const list = [
+      { ...passage, id: id(1), text: abstract },
+      ...[2, 3, 4, 5, 6, 7, 8].map((n) => ({ ...passage, id: id(n), text: 'w'.repeat(2900) })),
+      { ...passage, id: id(9), text: 'A short one.' },
+    ]
+    const cells = list.map((p) => ({ ...cell, passageId: p.id }))
+    const { text } = await evidenceContext(ports(cells, list))
+    expect(text).toContain('the result is a clean negative')
+    expect(text).toContain('A short one.')
+    expect(text.length).toBeLessThan(24_100)
+  })
 })

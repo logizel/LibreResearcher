@@ -103,11 +103,13 @@ describe('evidence screen', () => {
                     value: 'GNN',
                     passageId: 'pas_1',
                     confirmed: false,
+                    quote: 'We train a graph neural network.',
                   },
                 ],
               },
               { paperId: 'pap_2', title: 'B', text: 'none', cells: [] },
             ],
+            quotes: { pas_1: { page: 0, text: 'We train a graph neural network.' } },
           }
         }
         return undefined
@@ -121,7 +123,11 @@ describe('evidence screen', () => {
       </MemoryRouter>,
     )
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm Method: GNN' }))
+    // The passage is on the page, next to the button, and there is no way to confirm it unseen.
+    expect(await screen.findByText(/We train a graph neural network/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /Confirm all/ })).toBeNull()
+    expect(screen.getByText(/1 of 1 papers with evidence rests? only on an abstract/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Method: GNN' }))
     await vi.waitFor(() =>
       expect(calls).toContainEqual([
         'feature:call',

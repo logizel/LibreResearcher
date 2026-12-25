@@ -653,7 +653,10 @@ describe('worker session and servers', () => {
         const [job] = await call<Job[]>(session, 'jobs:list')
         const audit = await call<AuditEntry[]>(session, 'audit:list')
         expect(job).toMatchObject({ status: 'failed' })
-        expect(audit.map((a) => a.action)).toEqual(['model.failed'])
+        // The app writes down a failed call by itself, and the job in this test does too.
+        expect(audit.map((a) => a.action).sort()).toEqual(
+          mode === 'generate' ? ['model.call_failed', 'model.failed'] : ['model.failed'],
+        )
         try {
           await session.close()
         } catch {

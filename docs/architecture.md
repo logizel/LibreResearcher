@@ -68,15 +68,15 @@ The big dashed box is the researcher's computer, and everything inside it runs l
 
 1. **Install and set up.** The researcher downloads the installer from GitHub Releases, opens the app and adds their API keys.
 2. **Start a project.** They type their topic, target venue and time window. The background worker starts the planner, which drafts sub-questions and search queries. The job pauses until the researcher approves them.
-3. **Search.** The research agents use paper search and citation chase to query all eight sources.
+3. **Search.** The research agents use paper search and citation chase to query the sources. CORE needs a key.
 4. **Process the papers.** Each paper's open-access PDF goes to on-device processing. Docling installs itself the first time, the hidden-text check runs, passages are embedded locally, and everything is saved to SQLite. From here on, agents can only cite passages stored there.
-5. **Screen and extract.** The researcher includes or excludes papers while the screening ranker learns from those choices. The screening agent fills the evidence table, and the researcher confirms it.
+5. **Screen and extract.** The researcher includes or excludes papers while the screening ranker learns from those choices. The screening agent fills the evidence table, and the researcher confirms it paper by paper.
 6. **Choose a gap.** The gap finder proposes gaps using several model families, the idea debate stress-tests them, and the researcher picks one.
 7. **Run experiments.** On the first run, the app sets up Docker and Python automatically. The experiment agent changes only the method, runs it in the sandbox, keeps or discards each change, and logs every run.
 8. **Draft.** The drafting agent writes section by section, with every claim tied to a passage and every number tied to a run.
 9. **Check.** Every claim goes through the checks. Failures are highlighted in the editor for the researcher to fix.
 10. **Review.** The mock reviewers critique the draft against the venue's criteria and send weak spots back to earlier steps.
-11. **Final checks and export.** Similarity, venue rules, DOI checks and the AI-use statement run, then Pandoc exports the paper. The exported paper leaves the AI-use statement out, and its search methodology does not mention AI; the researcher copies the statement from the app into the venue's form when the venue asks for one.
+11. **Final checks and export.** Similarity, venue rules, DOI checks and the AI-use statement run, then Pandoc exports the paper. The paper includes the AI-use statement, and its search methodology says that a model proposed the screening. The researcher can leave both out when the venue takes the statement in a form instead.
 
 ---
 
@@ -124,8 +124,10 @@ Export turns the finished, checked manuscript into the files a venue accepts. It
 **As built.** `writing.export` in `feature-writing`.
 
 - It runs only when the newest final checks passed and still match the manuscript (any saved edit makes them stale), and then only after the `submission` approval, where the researcher confirms they read the manuscript and take responsibility for it.
-- Pandoc 3.14 and, for PDF, Typst 0.15.1 are downloaded on the first export into the app's data folder, pinned by version, size and SHA-256 (`src/export/tools.ts`). PDF goes through Typst, so no LaTeX install is needed. Word uses citeproc with the venue's CSL style (six styles, pinned to one commit of the CSL repository). LaTeX uses the venue's document class with natbib and a `.bib` file.
-- References are made only from paper records (`src/export/bibtex.ts`), for the papers that the claims' passages belong to. A double-blind paper gets "Anonymous authors".
+- Pandoc 3.14 and, for PDF, Typst 0.15.1 are downloaded on the first export into the app's data folder, pinned by version, size and SHA-256 (`src/export/tools.ts`). For a PDF, Pandoc writes `paper.typ` and Typst turns that into the PDF, so no LaTeX install is needed. Word uses citeproc with the venue's CSL style (six styles, pinned to one commit of the CSL repository). LaTeX uses the venue's document class with natbib and a `.bib` file. NeurIPS, ACL and similar venues have their own style files, which the app does not include: they get the `article` class, and the app says so before the export.
+- References are made only from paper records (`src/export/bibtex.ts`), for the papers that the claims' passages belong to. The title and the authors come from "Paper details" on the Submission screen. A double-blind paper gets "Anonymous authors".
+- Tables and figures are blocks in the editor (`ExhibitInserter`). A table can be made from logged runs. Figures are PNG or JPEG files, stored in the project's `figures/` folder and copied next to the exported paper.
+- `test/export.real.test.ts` writes all three formats with the real Pandoc and Typst (opt-in: `LR_EXPORT_REAL=1`).
 - Files go to `exports/<date>-<format>/` in the project folder, with the Markdown source, `.bib`, CSL JSON and the style next to the output. The Submission screen saves them where the researcher wants.
 - Zotero (`writing.zotero`): push adds the cited (or all included) papers to the researcher's library, skipping those already there by DOI or title, in batches of 50 with a write token so a restart never adds twice; pull imports the library's items through `literature.importPapers`, which processes their PDFs. The key goes only into the `Zotero-API-Key` header.
 - Not tried with real Pandoc output yet: the tests use a stand-in for Pandoc.
@@ -171,6 +173,7 @@ Before every model call, the worker also assembles the agent's context from the 
 
 - The queue, approvals, retries, limits and progress all exist and are tested. The worker is an Electron `utilityProcess`.
 - Up to 3 jobs run at the same time, in one thread. The researcher sets 1 to 8 in Settings (`jobConcurrency`). Rules for handlers are in `CLAUDE.md`.
+- One call to a model may take 20 minutes. From 2 minutes on, the job's message says that it waits for the model. A retry says why the last try stopped, also in the audit log (`job.retry`). Calls use their own connection (`models/patientFetch.ts`), because the one built into Node gives up when a model has sent nothing for 5 minutes. Each call that failed is in the audit log too (`model.call_failed`, with the reason and the seconds it took), also when the next try worked.
 - Retries: 3 attempts, waiting 0.5 s, then 1 s. Default limits: 200 steps per job (counted across retries and replays) and 30 minutes per run.
 - A handler is run again from the start after each approval.
 - Context assembly is `assembleContext` in `@libre/core`.
@@ -194,7 +197,9 @@ Two limits: Docker can't use the GPU on macOS, and large experiments may need a 
 - Docker: detected on the Experiments screen (missing, stopped, no permission, ready). On macOS and Windows a job downloads Docker Desktop, checks it is signed by Docker Inc and installs it after the researcher accepts Docker's terms. Windows installs for the account only, so no admin prompt. This has only been tested with fakes on Linux, not on a real Mac or Windows computer. On Linux the screen shows install steps per distribution.
 - uv + Python: uv in the experiment image installs the exact Python and the pinned packages into a Docker volume per package set. The versions are recorded on every run.
 - Sandbox rules: as described in experiments.md (no network unless allowed, memory, CPU, process and time limits, read-only system, no capabilities). `eval.py` runs in a second container that never sees the method. The data, `eval.py` and the metric are hashed at approval and checked before every run.
-- Tried with real Docker on Linux: `test/docker.real.test.ts` runs a whole experiment through the job runner.
+- A better score must be real: each method runs on several seeds, and a change is kept only when the difference is larger than the swing between them (`packages/core/src/stats.ts`).
+- Proofs, which the PDF does not have: `experiments.prove` has a model write a proof in Lean 4, and Lean's kernel decides whether it holds. See [experiments.md](experiments.md#proofs).
+- Tried with real Docker on Linux: `test/docker.real.test.ts` runs a whole experiment through the job runner, and `test/lean.real.test.ts` attacks the proof check in real Lean.
 
 ## 6. Agents
 
@@ -217,13 +222,22 @@ The agents do the work that needs judgment. Each one is a prompt plus a Zod outp
 
 - Gap finder: every model assigned to `gapFinder` proposes gaps from the confirmed evidence table, citing passage ids; ids the model was not shown are dropped, and a gap with no evidence left is dropped. Then each model scores the gaps under shuffled labels (G1, G2…), so no model knows which gaps are its own. The top three go to the debate.
 - Idea debate: an advocate, a skeptic (who attacks the advocate's points) and a novelty checker, who searches the sources again for prior work. The result is an argument map per gap; the researcher picks a gap through the `chosen_gap` approval or later on the Ideas screen.
-- Drafting writes the venue's sections as blocks: a "claim" must cite passage or run ids, connecting "text" may not contain numbers. Unshown ids are dropped, untraced numbers become `[VALUE: verify]`, the text stays highlighted as AI text until accepted, and every claim is checked.
+- Novelty (`jobs/novelty.ts`) runs before the debate: 3 to 5 short searches, the library first and then the sources. A paper counts as an answer only with a quote that is really in its text. The outcome is answered, partly answered, "nothing found by these searches", or "not checked" when searches failed. It never says that an idea is new. A gap that is already answered is not debated. The check always looks inside the papers the gap itself cites, and the library and the papers online are compared in two separate calls, so one unusable answer leaves the other. The gap offered first is never one that was not checked, or that a paper may answer in full, while another is open.
+- Drafting writes the venue's sections as blocks: a "claim" must cite passage or run ids, connecting "text" may not contain numbers. A "text" block that cites a source becomes a claim. Unshown ids are dropped, untraced numbers become `[VALUE: verify]`, the text stays highlighted as AI text until accepted, and every claim is checked.
+- Numbers in PDFs: Docling moves the point of a decimal in a formula behind its digits ("0 976 ." for 0.976; 6,734 numbers in 80 papers), and PDF.js splits it ("0 . 976"). `processing/decimals.ts` puts it back before the text is saved, because the quote and number checks compare text.
+- Our own method: a `Run` from the port carries `setup`, made from the approved proposal (`describe.ts` in `feature-experiments`): the question, conditions, check and versions in words, and the scripts that ran. The drafter sees the words in every section and the scripts in the sections on the method; the claim checkers and the numbers check read both. Before this, the drafter copied the modulus of a cited paper into our own method.
+- Seeds that never got there: an experiment gives them the last step, so they cannot look fast. `limitNote` (`packages/core/src/stats.ts`) finds them by a metric named `max_…` and says so to the drafter and to the checks, so a mean over them is not reported as a measured time.
+- Passages and abstracts are shown whole up to 3,000 characters, to the evidence agent, the gap finder and the drafter. They were cut at 600 or 900, and an abstract states its finding last: a paper that tested early-warning signals on modular addition, and found none, was read as a test on a toy system only, and the gap built on that was false.
+- Claim checker: each model has five minutes, a verdict without a reason is asked for once more, and a setup shared by several cited runs is sent once. A claim that stays "unsure" says why.
+- Drafting: one section at a time, in about 18,000 characters: the brief, the runs, at most 6,000 characters of the evidence table (the papers nearest to the section first, with a line that says how many are not shown), and then source passages, each with the name of its paper. The table has its own limit because a long one once pushed out every passage, and the model wrote from 140-character summaries only.
 - Mock reviewers: at least three reviewers (by persona, or by model when more are assigned) and an area chair. The researcher picks points through a `generic` approval; each goes to `literature.research`, `experiments.experiment` or `writing.draft`.
 - In fake mode the models answer plain text, so these agents fail with a clear error; their tests use scripted fakes.
 - Small free models often answer in a slightly wrong shape. So the schema a model answers is loose (plain strings for ids, kinds and routes, such as `"attacks": "1"` or `"Include"`), and the job keeps only what makes sense: ids it showed, known kinds, at most so many items. A call whose answer still has the wrong shape is asked once more (`retryOnBadShape` in `@libre/core`). After that: a screening batch splits in half and a single paper that still fails stays undecided; a debater that still fails is left out of that gap's map. A failed job's error names the field that was wrong (`describeModelError`), such as `arguments: expected array, received undefined`, and never quotes the model's text.
-- Screening takes the 100 most relevant undecided papers per run (`SCREEN_PER_RUN`) and says how many wait for the next run.
+- Screening and evidence prompts carry the approved plan's topic, sub-questions and criteria (`agents/scope.ts`). Approving the screening includes or excludes papers; it never confirms evidence cells. The researcher confirms those on the Evidence screen, one paper at a time, next to the passage each cell came from.
+- Screening takes the first 100 undecided papers per run (`SCREEN_PER_RUN`), in the order of `search/topic.ts`: words of the topic and the approved searches, a rare word counting more than a common one, plus being cited by other papers of the library. From 20 decisions on, the ranker that learns from the researcher's choices is mixed in. The weights were set on one topic (grokking), so they are a guess for others. The approval says how many papers were not screened and how many of them mention the topic's key word.
+- After an approved screening, `literature.followCitations` looks up what up to 25 included papers cite and who cites them. New papers wait, undecided, for the next screening.
 
-Contracts has an input and output schema for each one (`agents.ts`), and an agent id for each. Contracts has an input and output schema for each one (`agents.ts`), and an agent id for each. There is a ninth id, `claimChecker`, because the claim checker needs its own model assignment. The approval kinds are `plan`, `screened_papers`, `chosen_gap`, `experiment_setup`, `submission` and `generic`.
+Contracts has an input and output schema for each one (`agents.ts`), and an agent id for each. There is a ninth id, `claimChecker`, because the claim checker needs its own model assignment, and a tenth, `prover`, which writes proofs in Lean. A project whose settings are older than the prover uses the experiment agent's model for it. The approval kinds are `plan`, `screened_papers`, `chosen_gap`, `experiment_setup`, `theorem`, `submission` and `generic`.
 
 ## 7. Checks
 
@@ -233,9 +247,9 @@ The checks are the quality gate between the agents and the manuscript. Anything 
 
 Run on every claim, and again after every edit:
 
-- **Claim checker.** Every cited ID must exist. Then two API models from different families each judge whether the passage supports the claim. Both must agree; otherwise the claim is flagged "unsure." A claim about the project's own results cites experiment runs; the two models then read each run written out as text (its metrics and its change to the method), as `runAsPassage` in `checks/verifyClaim.ts` does.
+- **Claim checker.** Every cited ID must exist. Then two API models from different families each judge whether the passage supports the claim. Both must agree; otherwise the claim is flagged "unsure." A claim about the project's own results cites experiment runs; the two models then read each run written out as text (its metrics and its change to the method), as `runAsPassage` in `checks/sources.ts` does. A claim may also cite a theorem. It fails when Lean did not accept a proof; otherwise the two models judge only whether the sentence says what the Lean statement says.
 - **Quote match.** Quoted text must match the source exactly, character for character.
-- **Numbers match.** Every number must trace to a logged run or to a passage containing it. Otherwise it becomes a placeholder like `[VALUE: verify]`.
+- **Numbers match.** Every number must trace to a logged run, a cited theorem's statement or a passage containing it. Otherwise it becomes a placeholder like `[VALUE: verify]`.
 
 Run before export:
 
@@ -245,9 +259,12 @@ Run before export:
 
 **As built.** All six are built in `feature-writing`.
 
-- Claim, quote and numbers checks run as `writing.verifyClaim` after every save and every draft. The claim checker needs two models of different families (`ModelAssignmentsSchema` refuses one family); with one model, a fake, or a disagreement, the claim is "unsure".
+- Claim, quote and numbers checks run as `writing.verifyClaim` after every save and every draft. The claim checker needs two models of different families (`ModelAssignmentsSchema` refuses one family). One gateway (OpenRouter, Kilo, Groq) can give both if they come from two makers (`differentFamilies`). With one model, a fake, or a disagreement, the claim is "unsure".
 - Each claim-checker model answers `{"supports": false, "rationale": "..."}`. A clear word counts too ("yes", "unsupported", or the field named `supported` or `verdict`), but a verdict with no reason does not: that model's answer is then unclear and the claim stays unsure. Each try gets 60 seconds. A rate limit waits as long as the server asks, or 15, 30, then 60 seconds (`waitOnRateLimit` in `@libre/core`), because free tiers allow only a few calls a minute and three claims are checked at once. Every model call that asks for JSON says "JSON" in its prompt (`jsonHint` in the model registry), since Groq refuses JSON mode otherwise.
-- `writing.finalChecks` runs the claim check over the whole manuscript (every claim must be supported), the DOI check (Crossref `/works/<doi>`, title and year must match, year off by one allowed; a DOI unknown to Crossref is checked at doi.org; a paper without a DOI is searched by title, and an arXiv or PubMed paper without one passes with a note), similarity (shared 8-word runs outside quotation marks, and embeddings with cosine at least 0.9 plus half the words shared) and the venue rules (required sections, word limit, estimated pages, double-blind wording, the AI-use statement, leftover `[VALUE: verify]`).
+- The text outside claims is checked too (`checks/prose.ts`). Numbers and quotes of five or more words are flagged by rule. Both claim-checker models are asked which other sentences need a source, and one of them is enough to flag a sentence. A sentence that no model could read stays open. AI text that nobody accepted fails the check.
+- The researcher can accept an "unsure" claim, a flagged sentence or a similar passage with a written reason (`finalChecks.accept`). It is stored, and the AI-use statement counts accepted claims separately. A claim that **failed** cannot be accepted.
+- The search methodology and the AI-use statement are written from the records only (`statements.ts`).
+- `writing.finalChecks` runs the claim check over the whole manuscript (there must be at least one claim, and each must be supported or accepted), the check of the other text, the DOI check (Crossref `/works/<doi>`, title and year must match, year off by one allowed; a DOI unknown to Crossref is checked at doi.org; a paper without a DOI is searched by title, and an arXiv or PubMed paper without one passes with a note, as does a report that no index knows when its title is on page 1 of the PDF the app read), similarity (shared 8-word runs outside quotation marks, and embeddings with cosine at least 0.9 plus half the words shared) and the venue rules (a title, authors unless double-blind, required sections, word limit, estimated pages, double-blind wording, the AI-use statement, leftover `[VALUE: verify]`).
 - References come only from cited passages, so every reference is cited by construction.
 - The citation style is applied by the export, not checked. The page count is estimated from words per page of the template; the screen says to check the exported PDF.
 - `test/citation-accuracy.test.ts` is a fixed set of cases the checks must answer correctly. CI runs it as its own step.
@@ -258,8 +275,8 @@ Run before export:
 
 These are the agents' only way to reach data. They're ordinary TypeScript functions the agents call through the Vercel AI SDK, with no MCP and no separate server. All the safety rules live inside them.
 
-- **Paper search.** Searches all eight sources in parallel, merges duplicates, and saves every paper with an ID before any agent can use it. It also applies rate limits and caching, and logs every query.
-- **Citation chase.** Fetches what a paper cites and what cites it, through Semantic Scholar and OpenAlex. The year filter doesn't apply here, so foundational older papers are found.
+- **Paper search.** Searches every source that has a search and the key it needs, in parallel, merges duplicates, and saves every paper with an ID before any agent can use it. It also applies rate limits and caching, and logs every query.
+- **Citation chase.** Fetches what a paper cites and what cites it, through Semantic Scholar and OpenAlex. The approved years apply here too.
 - **Library search.** Searches stored passages using keyword search (SQLite FTS5) plus meaning search (sqlite-vec), then reranks. Each result carries its passage ID, so agents can only cite what they were shown.
 - **Verify.** Runs the claim checker on one claim. Agents check their own work with it, and the editor runs it when the researcher edits a claim.
 
@@ -290,7 +307,7 @@ How fetching works, in five stages:
 4. Get the full text legally, trying arXiv, PubMed Central, Unpaywall, Semantic Scholar and OpenAlex links, then CORE.
 5. Process the PDF on the laptop and store its passages.
 
-**As built.** All eight clients are in `feature-literature/src/sources/`, with rate limits, a ten-minute cache and up to two retries after HTTP 429 or 503 (`http.ts`; it waits as long as Retry-After asks, up to 10 seconds). A source that fails is named in the job's progress and in the `research.done` audit entry, such as "dblp sent a web page instead of search results; it may be blocking automated searches" or "core refused the request (HTTP 401). Check its key in Settings". Papers outside the approved years, and papers with no year when a range is set, are dropped, from the search and from the citation chase. The chase keeps, per paper, the 15 references and 15 citing papers that best match the sub-question. `paperDedupKey()` implements the merge rule of stage 2. Papers the researcher already has (such as their Zotero library) come in through `literature.importPapers`.
+**As built.** All eight clients are in `feature-literature/src/sources/`, with rate limits, a ten-minute cache and up to two retries after HTTP 429 or 503 (`http.ts`; it waits as long as Retry-After asks, up to 10 seconds). A source that fails is named in the job's progress and in the `research.done` audit entry, such as "dblp sent a web page instead of search results; it may be blocking automated searches" (in December 2026 DBLP did this for every search we tried) or "core refused the request (HTTP 401). Check its key in Settings". CORE needs a key: without one it is skipped, the progress says so, and the search log does not list it. All jobs share one queue per source (`sourceHttp`), so jobs side by side keep to its rate limit. Papers outside the approved years, and papers with no year when a range is set, are dropped, from the search and from the citation chase. The chase keeps, per paper, the 15 references and 15 citing papers that best match the sub-question. `paperDedupKey()` implements the merge rule of stage 2. Papers the researcher already has (such as their Zotero library) come in through `literature.importPapers`. The end of a search job, and a warning on the Papers screen, count the failed searches of each source with the most common reason.
 
 ## 10. On-device processing
 
@@ -311,6 +328,8 @@ This turns downloaded papers into citable passages on the laptop. No paper text 
 
 - "Process PDFs" takes the most relevant papers that have not been tried. A paper with no free PDF stays failed and is not tried again, so each run moves on; adding its PDF by hand processes it.
 - Docling 2.15 installs once per data folder before the first paper (on Linux with the CPU-only torch, so no CUDA libraries), outside each paper's time limit. Each paper gets 5 minutes in Docling and then falls back to PDF.js. The job may run 2 hours. Why a paper failed is kept on the paper (`pdf_error`), without URLs.
+- Docling's own packages are pinned next to it, and nothing newer than February 2025 is installed with it: with newer versions it fails on every paper. Its models (about 360 MB) are downloaded in the install step, into the app's data folder.
+- When PDF.js had to read a paper, the reason is stored (`lit_papers.pdf_fallback`). The job's last message and the Papers screen say for how many papers, and why. A PDF without text is a scan, so Docling reads it once more as pictures.
 - The hidden-text check reads each glyph's drawing state from PDF.js: invisible render modes, white or near-background colour, tiny size, and text off the page. A passage is hidden when its box overlaps hidden text, or when it repeats four hidden words in a row. An image page whose text is all invisible is treated as an OCR text layer, not planted text. The passages port never returns a flagged passage.
 - The embedder and reranker run through transformers.js in their own worker thread (`localModelThread`), so screens stay responsive. The reranker scores 8 pairs per call.
 - Not re-measured on a real library since the hidden-text fixes.
@@ -330,7 +349,7 @@ This holds the whole project, and it's also the agents' shared memory. Models re
 
 **As built.**
 
-- A project is a folder: `project.sqlite`, `pdfs/` and `experiments/`.
+- A project is a folder: `project.sqlite`, `pdfs/`, `experiments/` and `proofs/`.
 - The sqlite-vec extension is loaded when a project opens.
 - Table names carry a prefix per package (`core_`, `lit_`, `idea_`, `wr_`, `exp_`), with no foreign keys between prefixes.
 - The audit log is `core_audit`. Read it with `listAudit` from `@libre/core`. The job runner also audits the researcher's approvals and cancellations.
@@ -353,8 +372,8 @@ Unsigned installers work but show a warning. SignPath Foundation offers free Win
 - `release.yml` runs on a tag such as `v0.1.0`. It checks the tag matches the app version, runs the same checks, then builds installers into one **draft** release. A person publishes the draft by hand.
 - Installers: NSIS (Windows), two dmgs (macOS: Apple silicon and Intel, each on its own runner), AppImage and deb (Linux).
 - Signing runs only when its secrets exist: Developer ID signing and notarization on macOS, SignPath on Windows (then `scripts/update-latest-yml.mjs` fixes the updater's hash).
-- None of the GitHub workflows has run on GitHub yet.
-- `experiment-image.yml` publishes the experiment image to the container registry (amd64 and arm64). It has not run on GitHub yet. The package must be made public once after the first publish.
+- `ci.yml` runs on GitHub and passes on all three systems.
+- `experiment-image.yml` publishes the experiment image to the container registry (amd64 and arm64). It has run once on GitHub. `lean-image.yml` does the same for the Lean image and has not run yet. `release.yml` has not run yet. The package must be made public once after the first publish.
 
 ---
 
@@ -365,13 +384,13 @@ Unsigned installers work but show a warning. SignPath Foundation offers free Win
 3. **Plan.** The planner writes the brief and queries, and the researcher approves.
 4. **Search.** The research agents search all sources and chase citations.
 5. **Process.** PDFs are downloaded, Docling splits them into passages, the hidden-text check runs, and embeddings are stored.
-6. **Screen.** The researcher includes or excludes papers, and the screening agent fills the evidence table for the researcher to confirm.
+6. **Screen.** The researcher includes or excludes papers, and the screening agent fills the evidence table for the researcher to confirm paper by paper.
 7. **Choose a gap.** The gap finder proposes gaps, the idea debate tests them, and the researcher picks one.
-8. **Experiment.** Docker and uv set up on the first run, and the experiment agent runs and logs method changes.
+8. **Experiment.** Docker and uv set up on the first run, and the experiment agent runs and logs method changes, then the best one is scored once on held-out test data. If the gap cannot be tested here, the agent says so.
 9. **Draft.** The drafting agent writes sections with every claim and number tied to its source.
 10. **Check.** Claims, quotes and numbers are verified, and failures are highlighted.
 11. **Review.** The mock reviewers critique the draft, and weak points loop back to earlier agents.
-12. **Final checks.** Similarity, DOI and venue rules run, and the AI-use statement is generated.
+12. **Final checks.** Claims, the text outside them, similarity, DOI and venue rules run, and the AI-use statement is generated.
 13. **Export.** Pandoc produces the final file, and references sync to Zotero.
 
 **As built.** Every step has code and tests with fake models and fake ports, and the e2e tests run the areas together on real ports. Still to do before calling it finished: a full run with real keys (the last real-key run stopped at step 5 before finding 9 was fixed), trying the installers, Docker and keyrings on real Macs and Windows computers, a real export through Pandoc, and signing (which needs the certificates).

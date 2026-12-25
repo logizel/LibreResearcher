@@ -1,6 +1,7 @@
 import {
   type AgentId,
   AgentIdSchema,
+  differentFamilies,
   type ModelAssignment,
   type ModelRef,
   type ProviderConfig,
@@ -20,6 +21,7 @@ export const AGENT_JOBS: Record<AgentId, string> = {
   drafting: 'Writes sections of the paper',
   mockReviewer: 'Reviews the draft like a venue reviewer',
   claimChecker: 'Checks that every claim matches its source',
+  prover: 'Writes Lean proofs; Lean itself decides whether they hold',
 }
 
 export type Slot = ModelRef | null
@@ -29,7 +31,7 @@ export interface ModelChoice {
   fallback: Slot
   /** Agents with their own models. The gap finder may list several. */
   own: Partial<Record<AgentId, Slot[]>>
-  /** Two models from providers of different families. */
+  /** Two models of different families. */
   checker: [Slot, Slot]
 }
 
@@ -81,9 +83,8 @@ export function checkerProblem(choice: ModelChoice, providers: ProviderConfig[])
   const both = filled(choice.checker)
   if (both.length === 0) return null
   if (both.length === 1) return 'Pick a second model, or the claim checker cannot run.'
-  const family = (m: ModelRef) => providers.find((p) => p.id === m.providerId)?.family
-  if (family(both[0] as ModelRef) === family(both[1] as ModelRef)) {
-    return 'The two models must come from providers of different families, such as gpt and claude.'
+  if (!differentFamilies(both[0] as ModelRef, both[1] as ModelRef, providers)) {
+    return 'The two models must be of different families, such as gpt and claude. On OpenRouter, Kilo or Groq, pick models of two makers.'
   }
   return null
 }

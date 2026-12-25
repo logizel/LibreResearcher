@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
   type Claim,
+  type GapId,
   type Paper,
   type PaperId,
   type PassageId,
@@ -12,7 +13,7 @@ import { asc, desc, eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { docText } from '../doc'
 import { presetForVenue, type VenueProfile, VenueProfileSchema } from '../venues'
-import { wr_Claims, wr_Sections, wr_SectionVersions, wr_Venue } from './schema'
+import { wr_Claims, wr_Paper, wr_Sections, wr_SectionVersions, wr_Venue } from './schema'
 
 /** The project's name, topic and venue, as the researcher typed them. Read-only for this area. */
 export function projectInfo(db: BetterSQLite3Database): {
@@ -42,9 +43,31 @@ export function saveVenue(db: BetterSQLite3Database, profile: VenueProfile): voi
     .run()
 }
 
+/** The paper's own title and authors. Both are empty until the researcher writes them. */
+export interface PaperDetails {
+  title: string
+  /** One entry per author, as printed, such as "Ada Lovelace (Analytical Engines)". */
+  authors: string[]
+}
+
+export function loadPaper(db: BetterSQLite3Database): PaperDetails {
+  const row = db.select().from(wr_Paper).where(eq(wr_Paper.id, 'current')).get()
+  return { title: row?.title ?? '', authors: row?.authors ?? [] }
+}
+
+export function savePaper(db: BetterSQLite3Database, paper: PaperDetails): void {
+  const set = { ...paper, updatedAt: Date.now() }
+  db.insert(wr_Paper)
+    .values({ id: 'current', ...set })
+    .onConflictDoUpdate({ target: wr_Paper.id, set })
+    .run()
+}
+
 export interface ManuscriptSectionData {
   id: Claim['sectionId']
   title: string
+  /** The gap it was drafted for, or null for one the researcher added. */
+  gapId?: GapId | null
   order: number
   version: number
   doc: unknown
@@ -79,6 +102,7 @@ export function loadManuscript(db: BetterSQLite3Database): ManuscriptSectionData
           text: c.text,
           passageIds: c.passageIds,
           runIds: c.runIds,
+          proofIds: c.proofIds,
           status: c.status,
         }),
       )
@@ -86,6 +110,7 @@ export function loadManuscript(db: BetterSQLite3Database): ManuscriptSectionData
     return {
       id: s.id,
       title: s.title,
+      gapId: s.gapId ?? null,
       order: s.order,
       version: latest?.version ?? 0,
       doc,
@@ -96,8 +121,10 @@ export function loadManuscript(db: BetterSQLite3Database): ManuscriptSectionData
 }
 
 /** A fingerprint of the manuscript: any saved edit changes it, so old final checks go stale. */
-export function manuscriptHash(sections: ManuscriptSectionData[]): string {
+export function manuscriptHash(db: BetterSQLite3Database): string {
   const h = createHash('sha256')
+  const sections = loadManuscript(db)
+  h.update(`${JSON.stringify(loadPaper(db))}\n`)
   for (const s of sections) {
     h.update(`${s.id}:${s.version}:${s.title}\n`)
     for (const c of s.claims) h.update(`${c.id}:${c.status}\n`)

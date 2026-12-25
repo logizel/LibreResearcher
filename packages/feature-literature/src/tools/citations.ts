@@ -1,6 +1,6 @@
 import { type Citation, type Paper, paperDedupKey, type SourceId } from '@libre/contracts'
 import { type StoredPaper, saveCitations, savePapers } from '../db/papers'
-import { createSourceHttp } from '../sources/http'
+import { sourceHttp } from '../sources/http'
 import { openAlexClient } from '../sources/openalex'
 import { semanticScholarClient } from '../sources/semanticscholar'
 import type { SourceClient, SourceContext, SourcePaper } from '../sources/types'
@@ -16,6 +16,8 @@ export interface CitationFilter {
   yearTo?: number
   /** Words of the review question: a linked paper must share some of them. */
   topic?: string
+  /** Scores a linked paper instead of `topic`; one with 0 is left out. */
+  score?(paper: SourcePaper): number
   /** At most this many per direction, best matches first. */
   max?: number
 }
@@ -43,7 +45,7 @@ export async function chaseCitations(
     (client): client is SourceClient & Required<Pick<SourceClient, 'citations'>> =>
       typeof client.citations === 'function',
   )
-  const http = createSourceHttp()
+  const http = sourceHttp()
   const sourceCtx: SourceContext = {
     http,
     secret: ctx.secret,
@@ -82,11 +84,11 @@ export async function chaseCitations(
 
   // A well-known paper has thousands of links: keep the few that fit the review, scored like
   // search results, so they rank and screen like the rest.
-  const score = (p: SourcePaper) => (filter.topic ? relevanceScore(p, filter.topic) : 0)
+  const scored = filter.score !== undefined || filter.topic !== undefined
+  const score = (p: SourcePaper) =>
+    filter.score ? filter.score(p) : filter.topic ? relevanceScore(p, filter.topic) : 0
   const keep = (list: SourcePaper[]) => {
-    const fitting = list.filter(
-      (p) => inYears(p, filter) && (filter.topic === undefined || score(p) > 0),
-    )
+    const fitting = list.filter((p) => inYears(p, filter) && (!scored || score(p) > 0))
     fitting.sort((a, b) => score(b) - score(a))
     return filter.max === undefined ? fitting : fitting.slice(0, filter.max)
   }
@@ -94,7 +96,7 @@ export async function chaseCitations(
   const saved = savePapers(
     { db: ctx.db, signal: ctx.signal },
     kept,
-    filter.topic ? { relevance: score } : undefined,
+    scored ? { relevance: score } : undefined,
   )
   const byKey = new Map(saved.map((savedPaper) => [paperDedupKey(savedPaper), savedPaper]))
   const citations: Citation[] = []

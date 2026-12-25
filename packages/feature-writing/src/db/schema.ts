@@ -5,6 +5,7 @@ import type {
   ClaimId,
   GapId,
   PassageId,
+  ProofId,
   RunId,
   SectionId,
 } from '@libre/contracts'
@@ -51,8 +52,8 @@ export const wr_SectionVersions = sqliteTable(
 )
 
 /**
- * Claims embedded in a section, linked to cited passage IDs (`lit_`) and experiment run IDs
- * (`exp_`) by ID only (no cross-package foreign keys). Mirrors `Claim` in contracts.
+ * Claims embedded in a section, linked to cited passage IDs (`lit_`), experiment run IDs and proof
+ * IDs (`exp_`) by ID only (no cross-package foreign keys). Mirrors `Claim` in contracts.
  */
 export const wr_Claims = sqliteTable(
   'wr_claims',
@@ -65,6 +66,7 @@ export const wr_Claims = sqliteTable(
     text: text('text').notNull(),
     passageIds: text('passage_ids', { mode: 'json' }).$type<PassageId[]>().notNull(),
     runIds: text('run_ids', { mode: 'json' }).$type<RunId[]>().notNull(),
+    proofIds: text('proof_ids', { mode: 'json' }).$type<ProofId[]>().notNull().default([]),
     status: text('status').$type<Claim['status']>().notNull(),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
@@ -138,13 +140,42 @@ export const wr_Reviews = sqliteTable(
   (t) => [index('wr_reviews_job_idx').on(t.jobId)],
 )
 
+/** Something a check could not settle. The researcher may accept it with a written reason. */
+export interface OpenItem {
+  /** Made from the text in question, so any edit to it asks again. */
+  key: string
+  text: string
+}
+
 /** One check of the final checks, with the places that failed. */
 export interface FinalCheck {
-  check: 'claim' | 'doi' | 'similarity' | 'venue'
+  check: 'claim' | 'prose' | 'doi' | 'similarity' | 'venue'
   ok: boolean
   detail: string
+  /** What must be fixed in the paper. */
   items: string[]
+  /** What the researcher may also accept, with a reason. */
+  open?: OpenItem[]
+  /** How many items the researcher accepted. */
+  accepted?: number
 }
+
+/** What the researcher accepted in the final checks, and why. */
+export const wr_Signoffs = sqliteTable('wr_signoffs', {
+  key: text('key').primaryKey(),
+  check: text('check_type').$type<FinalCheck['check']>().notNull(),
+  text: text('text').notNull(),
+  reason: text('reason').notNull(),
+  createdAt: integer('created_at').notNull(),
+})
+
+/** The paper's own title and authors. One row: `current`. */
+export const wr_Paper = sqliteTable('wr_paper', {
+  id: text('id').$type<'current'>().primaryKey(),
+  title: text('title').notNull(),
+  authors: text('authors', { mode: 'json' }).$type<string[]>().notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
 
 /** Each run of the final checks before export. The newest one decides whether export may run. */
 export const wr_FinalChecks = sqliteTable('wr_final_checks', {

@@ -136,6 +136,19 @@ export const COMMANDS: AssistantCommand[] = [
     },
   },
   {
+    id: 'prove',
+    label: 'Prove a theorem',
+    description: 'Write a sentence in Lean, look for a proof, and have Lean check it',
+    argHint: '[what to prove]',
+    action: {
+      kind: 'job',
+      build: (arg) =>
+        arg
+          ? { module: 'experiments', type: 'experiments.prove', input: { claim: arg } }
+          : 'Say what to prove, such as: /prove for all real a and b, 2ab is at most a² + b².',
+    },
+  },
+  {
     id: 'review',
     label: 'Mock review',
     description: 'Reviewers and an area chair read the draft',
@@ -280,12 +293,14 @@ const JOB_TITLES: Record<string, string> = {
   'literature.research': 'Searching scholarly sources',
   'literature.screen': 'Screening the papers',
   'literature.evidence': 'Extracting evidence',
+  'literature.followCitations': 'Following the citations of included papers',
   'literature.process': 'Reading the PDFs',
   'literature.importPapers': 'Importing papers',
   'ideas.findGaps': 'Looking for research gaps',
   'ideas.debate': 'Debating the ideas',
   'experiments.start': 'Setting up an experiment',
   'experiments.experiment': 'Running an experiment',
+  'experiments.prove': 'Proving a theorem',
   'experiments.installDocker': 'Installing Docker',
   'writing.draft': 'Drafting the paper',
   'writing.verifyClaim': 'Checking a claim',
@@ -413,6 +428,7 @@ export const APPROVAL_TITLES: Record<Approval['kind'], string> = {
   screened_papers: 'the screening',
   chosen_gap: 'the gap to work on',
   experiment_setup: 'the experiment setup',
+  theorem: 'the theorem to prove',
   submission: 'the submission',
   generic: 'the reviewers’ points',
 }

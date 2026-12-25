@@ -1,0 +1,1 @@
+ALTER TABLE `wr_claims` ADD `proof_ids` text DEFAULT '[]' NOT NULL;

@@ -29,28 +29,12 @@ import {
   JOB_TYPES,
   type RunSummary,
   type SetupSummary,
+  TEST_PREFIX,
 } from '../protocol'
+import { Proofs } from './Proofs'
+import { useAction } from './useAction'
 
 const FINISHED = new Set(['succeeded', 'failed', 'cancelled'])
-const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
-
-function useAction() {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const run = async (action: () => Promise<unknown>) => {
-    setBusy(true)
-    setError(null)
-    try {
-      await action()
-    } catch (e) {
-      setError(messageOf(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-  return { busy, error, run }
-}
-
 function Commands({ lines }: { lines: string[] }) {
   if (lines.length === 0) return null
   return (
@@ -344,6 +328,9 @@ function Runs({ setup }: { setup: SetupSummary }) {
                   {run.rationale}
                 </button>
                 {run.error && <p className="m-0 mt-1 text-xs text-danger">{run.error}</p>}
+                {!run.error && run.verdict && (run.seq > 0 || run.purpose) && (
+                  <p className="m-0 mt-1 text-xs text-muted-foreground">{run.verdict}</p>
+                )}
                 {open === run.id && (
                   <div className="mt-2 space-y-2">
                     {run.methodDiff && (
@@ -359,19 +346,26 @@ function Runs({ setup }: { setup: SetupSummary }) {
                 )}
               </td>
               <td className="px-3 py-2 font-mono tabular-nums">
-                {run.metrics[setup.metric] ?? '—'}
+                {run.scoreText ?? run.metrics[setup.metric] ?? '—'}
+                {run.metrics[`${TEST_PREFIX}${setup.metric}`] !== undefined && (
+                  <div className="text-xs text-muted-foreground">
+                    test {run.testText ?? run.metrics[`${TEST_PREFIX}${setup.metric}`]}
+                  </div>
+                )}
               </td>
               <td className="px-3 py-2">
                 <Badge
                   variant={run.kept ? 'success' : run.status === 'succeeded' ? 'muted' : 'danger'}
                 >
-                  {run.kept
-                    ? 'kept'
-                    : run.status === 'succeeded'
-                      ? 'discarded'
-                      : run.status === 'timed_out'
-                        ? 'timed out'
-                        : 'failed'}
+                  {run.status === 'succeeded' && run.purpose
+                    ? run.purpose
+                    : run.kept
+                      ? 'kept'
+                      : run.status === 'succeeded'
+                        ? 'discarded'
+                        : run.status === 'timed_out'
+                          ? 'timed out'
+                          : 'failed'}
                 </Badge>
               </td>
               <td className="px-3 py-2 text-right tabular-nums text-muted-foreground">
@@ -408,8 +402,16 @@ function SetupCard({ setup, dockerReady }: { setup: SetupSummary; dockerReady: b
         <Badge variant={variant}>{setup.status}</Badge>
       </header>
       <p className="m-0 text-sm text-muted-foreground">
-        {setup.goal === 'maximize' ? 'Maximize' : 'Minimize'} {setup.metric}
-        {setup.best ? ` · best ${setup.best.value}` : ''} · {setup.limits.runs} changes per job,{' '}
+        {setup.design === 'compare'
+          ? `Comparison${setup.question ? `: ${setup.question}` : ''} · ${setup.metric}`
+          : `${setup.goal === 'maximize' ? 'Maximize' : 'Minimize'} ${setup.metric}`}
+        {setup.best ? ` · best ${setup.bestText ?? setup.best.value}` : ''}
+        {typeof setup.test === 'number'
+          ? ` (${setup.testText ?? setup.test} on the held-out test)`
+          : setup.best
+            ? ' (no held-out test)'
+            : ''}{' '}
+        · {setup.design === 'compare' ? '' : `${setup.limits.runs} changes per job, `}
         {setup.limits.minutesPerRun} min, {setup.limits.memoryGb} GB, {setup.limits.cpus} CPUs ·
         network during runs {setup.network.runs ? 'on' : 'off'}
         {setup.pythonVersion ? ` · Python ${setup.pythonVersion}` : ''}
@@ -426,7 +428,7 @@ function SetupCard({ setup, dockerReady }: { setup: SetupSummary; dockerReady: b
         </p>
       )}
       <Runs setup={setup} />
-      {setup.status === 'ready' && (
+      {setup.status === 'ready' && setup.design !== 'compare' && (
         <Button disabled={!dockerReady || busy} onClick={more}>
           <Icon.Play aria-hidden />
           Try more changes
@@ -541,6 +543,7 @@ export function Home() {
           <SetupCard key={setup.id} setup={setup} dockerReady={dockerReady} />
         ))}
       </section>
+      <Proofs dockerReady={dockerReady} />
       <p className="m-0 text-xs text-muted-foreground">
         Runs have no GPU: Docker cannot use the GPU on macOS, and large experiments may need a GPU
         this computer lacks.

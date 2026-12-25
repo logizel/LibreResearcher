@@ -1,5 +1,7 @@
 /// <reference path="../pdfjs-worker.d.ts" />
+
 import type { TextItem, TextMarkedContent } from 'pdfjs-dist/types/src/display/api'
+import { joinSpacedDecimals } from './decimals'
 import { flagsForRuns, type HiddenText, isInvisibleOnly, type StyledRun } from './hidden'
 import type { ExtractedText } from './types'
 
@@ -142,7 +144,7 @@ function pagePassages(
   let group: Line | null = null
   const flush = () => {
     if (!group) return
-    const text = group.text.trim()
+    const text = joinSpacedDecimals(group.text).trim()
     if (text) passages.push({ text, page, bbox: group.bbox, hidden: group.hidden, kind: 'text' })
     group = null
   }

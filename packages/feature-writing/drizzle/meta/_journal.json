@@ -36,6 +36,20 @@
       "when": 1796623211779,
       "tag": "0004_slow_absorbing_man",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797787994856,
+      "tag": "0005_optimal_sunspot",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1797997726393,
+      "tag": "0006_dry_karen_page",
+      "breakpoints": true
     }
   ]
 }

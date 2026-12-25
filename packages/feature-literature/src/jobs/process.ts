@@ -16,6 +16,7 @@ import {
 } from '../processing/download'
 import { createTransformersEmbedder, type Embedder } from '../processing/embed'
 import { coversHiddenText, type HiddenText } from '../processing/hidden'
+import { joinShortPassages } from '../processing/join'
 import { extractPdf, hiddenText } from '../processing/pdfjs'
 import type { ExtractedText } from '../processing/types'
 
@@ -39,6 +40,8 @@ interface ProcessCheckpoint {
   done: string[]
   /** The papers this run reads, chosen once, so a resumed run reads the same papers. */
   paperIds?: string[]
+  /** Papers that the basic reader read, and why, for the last message. */
+  basic?: Record<string, string>
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -78,7 +81,8 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
       const papers = paperIds
         .map((id) => getStoredPaper(ctx.db, id))
         .filter((paper): paper is StoredPaper => paper !== null)
-      const save = () => ctx.checkpoint({ done: [...done], paperIds })
+      const basic: Record<string, string> = { ...checkpoint.basic }
+      const save = () => ctx.checkpoint({ done: [...done], paperIds, basic })
       if (!checkpoint.paperIds && !input.paperIds) save()
 
       const stats = { papers: 0, passages: 0, failed: 0 }
@@ -91,7 +95,7 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
 
       // Docling installs once, before the first paper, so the install is not part of any paper's
       // own time limit. A failed install leaves every paper to PDF.js.
-      let doclingReady = true
+      let noDocling: string | null = null
       if (papers.some((paper) => !done.has(paper.id))) {
         try {
           // A test that brings its own Docling needs no install.
@@ -104,13 +108,13 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
           })
         } catch (e) {
           ctx.signal.throwIfAborted()
-          doclingReady = false
+          noDocling = safeReason(messageOf(e))
           ctx.audit({
             actor: 'system',
             action: 'process.docling_unavailable',
             model: null,
             promptHash: null,
-            detail: { reason: safeReason(messageOf(e)) },
+            detail: { reason: noDocling },
           })
         }
       }
@@ -160,22 +164,37 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
 
         try {
           const bytes = await fsp.readFile(path.join(ctx.projectDir, result.path))
-          let extracted = doclingReady ? await readWithDocling(deps, result.path, ctx, bytes) : null
+          let fallback = noDocling
+          let extracted: ExtractedText[] | null = null
+          if (fallback === null) {
+            try {
+              extracted = await readWithDocling(deps, result.path, ctx, bytes)
+            } catch (e) {
+              ctx.signal.throwIfAborted()
+              fallback = safeReason(messageOf(e))
+            }
+          }
           if (!extracted) {
             const extract = deps.extractPdfjs ?? extractPdf
             extracted = await extract(bytes, { signal: ctx.signal })
           }
+          if (fallback !== null) basic[paper.id] = fallback
           const passages = await replacePassages(
             { db: ctx.db, signal: ctx.signal },
             paper.id,
-            extracted,
+            joinShortPassages(extracted),
             embedder,
           )
           // Cells that cited the old passages, such as the abstract, now point at nothing.
           dropStaleEvidence(ctx.db, paper.id)
           ctx.db
             .update(lit_Papers)
-            .set({ pdfStatus: 'ok', pdfError: null, updatedAt: Date.now() })
+            .set({
+              pdfStatus: 'ok',
+              pdfError: null,
+              pdfFallback: fallback,
+              updatedAt: Date.now(),
+            })
             .where(eq(lit_Papers.id, paper.id))
             .run()
           stats.papers++
@@ -190,6 +209,13 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
         ctx.step()
       }
 
+      const byBasic = Object.values(basic)
+      if (byBasic.length > 0) {
+        ctx.progress(
+          `${byBasic.length} of ${papers.length} papers were read with the basic reader, which loses tables, headings and formulas. Docling said: ${mostCommon(byBasic)}`,
+          { done: papers.length, total: papers.length } satisfies ProgressData,
+        )
+      }
       ctx.dataChanged('papers')
       ctx.audit({
         actor: 'system',
@@ -197,7 +223,12 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
         model: null,
         promptHash: null,
         // Only the reasons of this run, which are short and hold no address.
-        detail: { ...stats, failures: failures.slice(0, 50) },
+        detail: {
+          ...stats,
+          failures: failures.slice(0, 50),
+          basicReader: byBasic.length,
+          ...(byBasic.length > 0 ? { basicReaderReason: mostCommon(byBasic) } : {}),
+        },
       })
       return stats
     },
@@ -206,8 +237,8 @@ export function createProcessJob(deps: ProcessDeps = {}): JobHandler<ProcessInpu
 
 /**
  * Docling's text, with each passage that holds hidden text marked. Only those passages are hidden,
- * not their whole page (M2 finding 8). Returns null when Docling or the hidden check fails, or
- * Docling takes too long, so the caller falls back to PDF.js.
+ * not their whole page (M2 finding 8). Throws when Docling or the hidden check fails, or Docling
+ * takes too long: the caller falls back to PDF.js and says why.
  */
 async function readWithDocling(
   deps: ProcessDeps,
@@ -219,21 +250,23 @@ async function readWithDocling(
     progress(message: string): void
   },
   bytes: Uint8Array,
-): Promise<ExtractedText[] | null> {
+): Promise<ExtractedText[]> {
   const extract = deps.extractDocling ?? extractWithDocling
-  try {
-    const extracted = await extract(path.join(ctx.projectDir, pdfPath), {
-      projectDir: ctx.projectDir,
-      dataDir: ctx.dataDir,
-      signal: ctx.signal,
-      progress: (message) => ctx.progress(message),
-    })
-    const hidden = await (deps.hiddenText ?? hiddenText)(bytes, { signal: ctx.signal })
-    return extracted.map((passage) =>
-      coversHiddenText(passage, hidden) ? { ...passage, hidden: true } : passage,
-    )
-  } catch {
-    ctx.signal.throwIfAborted()
-    return null
-  }
+  const extracted = await extract(path.join(ctx.projectDir, pdfPath), {
+    projectDir: ctx.projectDir,
+    dataDir: ctx.dataDir,
+    signal: ctx.signal,
+    progress: (message) => ctx.progress(message),
+  })
+  const hidden = await (deps.hiddenText ?? hiddenText)(bytes, { signal: ctx.signal })
+  return extracted.map((passage) =>
+    coversHiddenText(passage, hidden) ? { ...passage, hidden: true } : passage,
+  )
+}
+
+/** The reason that most papers share. */
+export function mostCommon(reasons: string[]): string {
+  const counts = new Map<string, number>()
+  for (const r of reasons) counts.set(r, (counts.get(r) ?? 0) + 1)
+  return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? ''
 }

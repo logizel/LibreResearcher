@@ -15,7 +15,7 @@ const proposal: SetupProposal = {
   goal: 'maximize',
   python: '3.12.16',
   requirements: ['numpy==2.3.5'],
-  limits: { runs: 5, minutesPerRun: 10, memoryGb: 4, cpus: 2 },
+  limits: { runs: 5, repeats: 5, minutesPerRun: 10, memoryGb: 4, cpus: 2 },
   network: { prepare: true, runs: false },
   files: { 'method.py': 'def run():\n    return 1\n', 'eval.py': 'print(1)\n', 'prepare.py': null },
   data: { files: [{ path: 'train.csv', bytes: 2048 }], totalBytes: 2048 },
@@ -51,6 +51,32 @@ describe('SetupReview', () => {
     expect(screen.getByText(/Scores each run/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Approve and run the baseline' }))
     expect(onRespond).toHaveBeenCalledWith({ decision: 'approved' })
+  })
+
+  it('shows the conditions of a comparison, its check, and that the scripts were not tried', () => {
+    const settings = (...lrs: number[]) => lrs.map((lr) => ({ lr }))
+    render(
+      <SetupReview
+        approval={approval({
+          ...proposal,
+          design: 'compare',
+          question: 'Does Adam shorten the delay?',
+          conditions: [
+            { name: 'GD', settings: settings(1, 10) },
+            { name: 'Adam', settings: settings(0.01, 0.03) },
+          ],
+          sanity: { metric: 'val_accuracy', op: '>=', value: 0.9 },
+          trial: { ok: false, message: 'The scripts were not tried.' },
+        } satisfies SetupProposal)}
+        onRespond={vi.fn()}
+      />,
+    )
+    expect(screen.getByText('Does Adam shorten the delay?')).toBeTruthy()
+    expect(screen.getByText(/lr=0.01.*lr=0.03/)).toBeTruthy()
+    expect(screen.getByText('val_accuracy >= 0.9')).toBeTruthy()
+    expect(screen.getByText('The scripts were not tried.')).toBeTruthy()
+    expect(screen.queryByText('Changes per job')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Approve and run the comparison' })).toBeTruthy()
   })
 
   it('rejects with the researcher’s reason', () => {

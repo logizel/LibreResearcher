@@ -84,13 +84,21 @@ export async function withRetry<T>(
     maxAttempts = 3,
     baseMs = 500,
     sleep = defaultSleep,
-  }: { maxAttempts?: number; baseMs?: number; sleep?: (ms: number) => Promise<void> } = {},
+    onRetry,
+  }: {
+    maxAttempts?: number
+    baseMs?: number
+    sleep?: (ms: number) => Promise<void>
+    /** Called before each wait, with the error that ended the attempt. */
+    onRetry?: (e: unknown) => void
+  } = {},
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fn(attempt)
     } catch (e) {
       if (!isRetryable(e) || attempt + 1 >= maxAttempts) throw e
+      onRetry?.(e)
       await sleep(baseMs * 2 ** attempt)
     }
   }

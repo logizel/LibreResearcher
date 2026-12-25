@@ -36,6 +36,7 @@ function toPaper(work: CoreWork): SourcePaper | null {
 
 export const coreClient: SourceClient = {
   id: 'core',
+  needsKey: 'core',
 
   async search(req: SearchRequest, ctx: SourceContext): Promise<SourcePaper[]> {
     const key = ctx.secret('core')

@@ -27,6 +27,11 @@ const PLACE: Partial<Record<Approval['kind'], { path: string; label: string; tex
     label: 'Review in Experiments',
     text: 'The experiment agent proposes a setup: code, data and how it runs. Check it before it runs.',
   },
+  theorem: {
+    path: '/experiments',
+    label: 'Review in Experiments',
+    text: 'Lean will check a proof of exactly this statement. Read whether it says what you mean.',
+  },
   submission: {
     path: '/writing/submission',
     label: 'Sign off in Submission',

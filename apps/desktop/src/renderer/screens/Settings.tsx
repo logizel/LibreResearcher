@@ -316,8 +316,8 @@ export function Settings() {
           <fieldset aria-label="Claim checker models">
             <legend>{AGENT_LABELS.claimChecker}</legend>
             <p className="app-muted">
-              {AGENT_JOBS.claimChecker}. It asks two models from providers of different families,
-              such as an OpenAI model and a Claude model, and keeps a claim only when both agree.
+              {AGENT_JOBS.claimChecker}. It asks two models of different families, such as an OpenAI
+              model and a Claude model, and keeps a claim only when both agree.
             </p>
             {[0, 1].map((i) => (
               <ModelPicker

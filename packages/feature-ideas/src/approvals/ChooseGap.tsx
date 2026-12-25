@@ -1,13 +1,14 @@
 import type { ApprovalViewProps, GapId } from '@libre/contracts'
 import {
   Button,
+  cn,
   RecommendationCard,
   type RecommendationOption,
   signalOf,
   useFeatureCall,
   ValuePill,
 } from '@libre/ui'
-import type { IdeasOverview } from '../types'
+import { type IdeasOverview, NOVELTY_LABEL, type Novelty } from '../types'
 
 const KIND_LABEL = {
   empty_cell: 'Empty cell',
@@ -17,11 +18,17 @@ const KIND_LABEL = {
 
 const ROLE_LABEL = { advocate: 'For', skeptic: 'Against', novelty: 'Novelty' } as const
 
+const pillTone = (verdict: Novelty['verdict']) => {
+  const { tone } = NOVELTY_LABEL[verdict]
+  return tone === 'muted' ? undefined : tone
+}
+
 interface PayloadGap {
   id: GapId
   kind: keyof typeof KIND_LABEL
   description: string
   score: number | null
+  novelty?: { verdict: Novelty['verdict']; summary: string }
 }
 
 /** What `ideas.debate` sends with `chosen_gap`: the best gap and all of them. */
@@ -37,6 +44,9 @@ export function readGapPayload(payload: unknown): { gapId: string | null; gaps: 
             kind: x.kind && x.kind in KIND_LABEL ? x.kind : 'empty_cell',
             description: x.description,
             score: typeof x.score === 'number' ? x.score : null,
+            ...(x.novelty && x.novelty.verdict in NOVELTY_LABEL
+              ? { novelty: { verdict: x.novelty.verdict, summary: String(x.novelty.summary) } }
+              : {}),
           },
         ]
       })
@@ -61,17 +71,27 @@ export function ChooseGap({ approval, onRespond, open }: ApprovalViewProps) {
     const first = (role: keyof typeof ROLE_LABEL) =>
       debate?.map.arguments.find((a) => a.role === role)?.claim
     const lines = (Object.keys(ROLE_LABEL) as (keyof typeof ROLE_LABEL)[]).flatMap((role) => {
-      const claim = first(role)
+      const claim = role === 'novelty' && g.novelty ? g.novelty.summary : first(role)
       return claim ? [{ role, claim }] : []
     })
     return {
       key: g.id,
-      short: g.description,
+      // The list of alternatives shows only this line, so an answered gap says so here too.
+      short:
+        g.novelty?.verdict === 'answered'
+          ? `${NOVELTY_LABEL.answered.text}: ${g.description}`
+          : g.description,
       signal: signalOf(g.score === null ? null : g.score / 5),
       label: g.score === null ? 'Not scored' : `Score ${g.score.toFixed(1)} of 5`,
       body: (
         <>
-          <ValuePill className="ml-0">{KIND_LABEL[g.kind]}</ValuePill> {g.description}
+          <ValuePill className="ml-0">{KIND_LABEL[g.kind]}</ValuePill>{' '}
+          {g.novelty && (
+            <ValuePill className="ml-0" tone={pillTone(g.novelty.verdict)}>
+              {NOVELTY_LABEL[g.novelty.verdict].text}
+            </ValuePill>
+          )}{' '}
+          {g.description}
         </>
       ),
       detail:
@@ -82,7 +102,9 @@ export function ChooseGap({ approval, onRespond, open }: ApprovalViewProps) {
                 <span className="w-14 shrink-0 font-medium text-muted-foreground">
                   {ROLE_LABEL[l.role]}
                 </span>
-                <span className="line-clamp-2 text-foreground/90">{l.claim}</span>
+                <span className={cn('text-foreground/90', l.role !== 'novelty' && 'line-clamp-2')}>
+                  {l.claim}
+                </span>
               </li>
             ))}
           </ul>

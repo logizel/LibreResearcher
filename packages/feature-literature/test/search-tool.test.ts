@@ -1,7 +1,8 @@
 import type { SourceId } from '@libre/contracts'
 import { describe, expect, it, vi } from 'vitest'
+import { sourceHttp } from '../src/sources/http'
 import type { SourceClient, SourcePaper } from '../src/sources/types'
-import { searchSources } from '../src/tools/search'
+import { defaultSearchClients, searchSources } from '../src/tools/search'
 import { setup } from './setup'
 
 const paper = (doi: string, title: string, source: SourceId): SourcePaper => ({
@@ -60,5 +61,32 @@ describe('searchSources', () => {
     expect(result.searchLog).toContainEqual(
       expect.objectContaining({ source: 'arxiv', resultCount: 0 }),
     )
+  })
+
+  it('does not count a source without its key as searched', async () => {
+    const { project } = setup()
+    const progress = vi.fn()
+    const search = vi.fn(async () => [])
+    const run = (key: string | null) =>
+      searchSources(
+        { db: project.db, secret: () => key, settings: {}, progress, jobId: `job_${key}` },
+        { text: 'graph' },
+        { clients: [{ id: 'core', needsKey: 'core', search }] },
+      )
+
+    expect((await run(null)).searchLog).toEqual([])
+    expect(search).not.toHaveBeenCalled()
+    expect(progress).toHaveBeenCalledWith(expect.stringMatching(/core was not searched.*key/i), {
+      source: 'core',
+    })
+    expect((await run('k')).searchLog).toMatchObject([{ source: 'core', resultCount: 0 }])
+  })
+
+  it('needs a key for CORE, the one source that refuses searches without it', () => {
+    expect(defaultSearchClients.filter((c) => c.needsKey).map((c) => c.id)).toEqual(['core'])
+  })
+
+  it('shares one request queue between searches that run side by side', () => {
+    expect(sourceHttp()).toBe(sourceHttp())
   })
 })

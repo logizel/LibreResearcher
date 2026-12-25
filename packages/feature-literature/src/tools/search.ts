@@ -7,6 +7,7 @@ import type {
   SecretId,
   SourceId,
 } from '@libre/contracts'
+import { sql } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { savePapers } from '../db/papers'
 import { lit_SearchLog } from '../db/schema'
@@ -15,7 +16,7 @@ import { arxivClient } from '../sources/arxiv'
 import { coreClient } from '../sources/core'
 import { crossrefClient } from '../sources/crossref'
 import { dblpClient } from '../sources/dblp'
-import { createSourceHttp } from '../sources/http'
+import { createSourceHttp, sourceHttp } from '../sources/http'
 import { openAlexClient } from '../sources/openalex'
 import { pubmedClient } from '../sources/pubmed'
 import { semanticScholarClient } from '../sources/semanticscholar'
@@ -116,9 +117,20 @@ export async function searchSources(
   req: SearchToolRequest,
   deps: SearchDeps = {},
 ): Promise<SearchToolResult> {
-  const clients = deps.clients ?? defaultSearchClients
+  // A source without its key was not searched, so it must not be logged as searched with 0 results.
+  const clients = (deps.clients ?? defaultSearchClients).filter((client) => {
+    if (!client.needsKey || ctx.secret(client.needsKey)) return true
+    ctx.progress?.(
+      `${client.id} was not searched: it needs a key. Add one in Settings, under Scholarly sources.`,
+      { source: client.id },
+    )
+    return false
+  })
   const http =
-    deps.http ?? createSourceHttp({ fetch: deps.fetch, sleep: deps.sleep, now: deps.now })
+    deps.http ??
+    (deps.fetch || deps.sleep || deps.now
+      ? createSourceHttp({ fetch: deps.fetch, sleep: deps.sleep, now: deps.now })
+      : sourceHttp())
   const jobId = req.jobId ?? ctx.jobId
   const sourceCtx: SourceContext = {
     http,
@@ -196,7 +208,15 @@ export async function searchSources(
           error: entry.error ?? null,
         })),
       )
-      .onConflictDoNothing()
+      .onConflictDoUpdate({
+        target: lit_SearchLog.id,
+        // The same search again, because the source was busy: what it said last is what counts.
+        set: {
+          resultCount: sql`excluded.result_count`,
+          ts: sql`excluded.ts`,
+          error: sql`excluded.error`,
+        },
+      })
       .run()
   }
 

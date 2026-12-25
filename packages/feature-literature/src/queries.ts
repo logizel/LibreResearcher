@@ -1,5 +1,6 @@
 import {
   type EvidenceCell,
+  EvidenceCellSchema,
   type PaperId,
   PaperIdSchema,
   type Passage,
@@ -32,7 +33,7 @@ import type {
   PdfAnswer,
 } from './types'
 
-const ColumnSchema = z.enum(['method', 'dataset', 'metric', 'result'])
+const ColumnSchema = EvidenceCellSchema.shape.column
 
 const cut = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text)
 
@@ -83,7 +84,8 @@ const papersList: QueryHandler<Record<string, never>> = {
       .select()
       .from(lit_SearchLog)
       .orderBy(desc(lit_SearchLog.ts))
-      .limit(50)
+      // Enough for every search of a review: the screen counts failures per source from this.
+      .limit(1000)
       .all()
       .reverse()
       .map((row) => ({
@@ -101,6 +103,7 @@ const papersList: QueryHandler<Record<string, never>> = {
         included: row.included,
         pdfStatus: row.pdfStatus ?? null,
         pdfError: row.pdfError ?? null,
+        ...(row.pdfFallback ? { pdfFallback: row.pdfFallback } : {}),
         ...decisions.get(row.id),
       })),
       searchLog,
@@ -156,6 +159,7 @@ const evidenceList: QueryHandler<Record<string, never>> = {
         value: row.value,
         passageId: row.passageId,
         confirmed: row.confirmed,
+        ...(row.quote !== null ? { quote: row.quote } : {}),
       })
       cells.set(row.paperId, list)
       const passage = ctx.db
@@ -179,12 +183,12 @@ const evidenceList: QueryHandler<Record<string, never>> = {
   },
 }
 
-/** The researcher confirms suggested cells: one cell, a paper's cells, or all of them. */
+/** The researcher confirms suggested cells: one cell, or the cells of one paper. */
 const evidenceConfirm: QueryHandler<{
-  paperId?: PaperId
+  paperId: PaperId
   column?: z.infer<typeof ColumnSchema>
 }> = {
-  input: z.object({ paperId: PaperIdSchema.optional(), column: ColumnSchema.optional() }),
+  input: z.object({ paperId: PaperIdSchema, column: ColumnSchema.optional() }),
   run(ctx, where) {
     const changed = confirmEvidence(ctx.db, where)
     ctx.audit({
@@ -192,7 +196,7 @@ const evidenceConfirm: QueryHandler<{
       action: 'evidence.confirmed',
       model: null,
       promptHash: null,
-      detail: { cells: changed, paperId: where.paperId ?? null, column: where.column ?? null },
+      detail: { cells: changed, paperId: where.paperId, column: where.column ?? null },
     })
     ctx.dataChanged('evidence')
     return { confirmed: changed }

@@ -1,6 +1,7 @@
 import type { ArgumentMap, Gap, GapId } from '@libre/contracts'
 import { desc, eq, inArray } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
+import type { Novelty } from '../types'
 import { type GapReview, idea_Choice, idea_Debates, idea_Gaps } from './schema'
 
 export type StoredGap = Gap & { score: number | null; reviews: GapReview[]; jobId: string }
@@ -64,17 +65,18 @@ export function saveDebate(
   db: BetterSQLite3Database,
   jobId: string,
   map: ArgumentMap,
-  priorWork: string[],
+  novelty: Novelty,
 ): void {
+  const priorWork = novelty.matches.map((m) => (m.cite ? `${m.title} (${m.cite})` : m.title))
   db.insert(idea_Debates)
-    .values({ gapId: map.gapId, map, priorWork, jobId, createdAt: Date.now() })
-    .onConflictDoUpdate({ target: idea_Debates.gapId, set: { map, priorWork, jobId } })
+    .values({ gapId: map.gapId, map, priorWork, novelty, jobId, createdAt: Date.now() })
+    .onConflictDoUpdate({ target: idea_Debates.gapId, set: { map, priorWork, novelty, jobId } })
     .run()
 }
 
 export function listDebates(
   db: BetterSQLite3Database,
-): { map: ArgumentMap; priorWork: string[]; jobId: string }[] {
+): { map: ArgumentMap; priorWork: string[]; novelty: Novelty | null; jobId: string }[] {
   return db.select().from(idea_Debates).all()
 }
 

@@ -31,6 +31,18 @@ describe('source http', () => {
     expect(waits).not.toContain(3000)
   })
 
+  it('spaces out requests that start at the same moment', async () => {
+    const waits: number[] = []
+    const http = createSourceHttp({
+      fetch: async () => json({}),
+      now: () => 0,
+      sleep: async (ms) => void waits.push(ms),
+      rateLimits: { openalex: 100 },
+    })
+    await Promise.all(['a', 'b', 'c'].map((x) => http.get('openalex', `https://x/${x}`)))
+    expect(waits).toEqual([100, 200])
+  })
+
   it('retries once after a 429 and then succeeds', async () => {
     const fetch = vi
       .fn()

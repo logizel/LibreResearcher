@@ -18,7 +18,9 @@ import { eq } from 'drizzle-orm'
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3'
 import { describe, expect, it, vi } from 'vitest'
 import { buildClaimCheckPrompt, runClaimChecker } from '../src/checks/claimChecker'
-import { runAsPassage, verifyAndPersistClaim } from '../src/checks/verifyClaim'
+import { runAsPassage } from '../src/checks/sources'
+import { verifyAndPersistClaim } from '../src/checks/verifyClaim'
+import { shortCite } from '../src/cite'
 import { wr_CheckResults, wr_Claims, wr_Sections } from '../src/db/schema'
 import { setup } from './setup'
 
@@ -119,6 +121,82 @@ function seedSectionAndClaim(
 
   return { sectionId, claimId }
 }
+
+describe('conditions a claim leaves out', () => {
+  // From the grokking run: the source says "without explicit regularization", the paper dropped it,
+  // and the same sentence passed four times and failed twice.
+  const slingshot = {
+    ...fixtures.passages[1],
+    text: 'Without explicit regularization, grokking almost exclusively happens at the onset of Slingshots.',
+  }
+  const claim = makeClaim({
+    text: 'Grokking almost exclusively happens at the onset of Slingshots.',
+  })
+  const run = (first: unknown, second: unknown, c = claim) =>
+    runClaimChecker({
+      claim: c,
+      passages: [slingshot],
+      models: twoFamilyRegistry([
+        { ref: OA_REF, model: jsonModel(OA_REF, first) },
+        { ref: AN_REF, model: jsonModel(AN_REF, second) },
+      ]),
+    })
+  const dropped = {
+    supports: true,
+    rationale: 'The passage says so.',
+    missingConditions: ['Without explicit regularization'],
+  }
+
+  it('fails a claim when the models name a condition of the source that it leaves out', async () => {
+    const outcome = await run(dropped, dropped)
+    expect(outcome.verdictStatus).toBe('failed')
+    expect(outcome.output.result.detail).toContain('Without explicit regularization')
+    expect(outcome.output.verdicts[0]).toMatchObject({ supports: false })
+  })
+
+  it('is unsure, and says which condition, when only one model sees it', async () => {
+    const outcome = await run(dropped, {
+      supports: true,
+      rationale: 'Fine.',
+      missingConditions: [],
+    })
+    expect(outcome.verdictStatus).toBe('unsure')
+    expect(outcome.output.result.detail).toContain('Without explicit regularization')
+  })
+
+  it('ignores a condition the source does not state, or that the claim does state', async () => {
+    const invented = { ...dropped, missingConditions: ['only with the Adam optimizer'] }
+    expect((await run(invented, invented)).verdictStatus).toBe('supported')
+    const honest = makeClaim({
+      text: 'Without explicit regularization, grokking happens at the onset of Slingshots.',
+    })
+    expect((await run(dropped, dropped, honest)).verdictStatus).toBe('supported')
+  })
+
+  it('gives the same sentence with the same sources the same verdict, and asks once', async () => {
+    const { project } = setup()
+    const text = 'Attention reaches 28.4 BLEU.'
+    const a = seedSectionAndClaim(project.db, { text })
+    const b = seedSectionAndClaim(project.db, { text: 'attention reaches 28.4 BLEU' })
+    const c = seedSectionAndClaim(project.db, { text })
+    const calls: string[] = []
+    const yes = { supports: true, rationale: 'Yes.' }
+    const models = twoFamilyRegistry([
+      { ref: OA_REF, model: jsonModel(OA_REF, yes, (p) => calls.push(p)) },
+      { ref: AN_REF, model: jsonModel(AN_REF, yes) },
+    ])
+    const ports = createFakePorts()
+    const check = (id: ClaimId) => verifyAndPersistClaim(project.db, ports, id, { models })
+    // Two at the same time, as the job runner does, and one later.
+    const results = await Promise.all([check(a.claimId), check(b.claimId)])
+    results.push(await check(c.claimId))
+    expect(results.map((r) => r.status)).toEqual(['supported', 'supported', 'supported'])
+    expect(calls).toHaveLength(1)
+    // Checking a claim again on purpose asks the models again.
+    await check(a.claimId)
+    expect(calls).toHaveLength(2)
+  })
+})
 
 describe('runClaimChecker', () => {
   it('marks supported when both configured models support the claim and attaches actual ModelRefs', async () => {
@@ -255,7 +333,7 @@ describe('runClaimChecker', () => {
     const models = twoFamilyRegistry([
       {
         ref: OA_REF,
-        model: jsonModel(OA_REF, { supports: 'yes', rationale: '' }),
+        model: jsonModel(OA_REF, { supports: 'perhaps', rationale: 'It may.' }),
       },
       {
         ref: AN_REF,
@@ -274,6 +352,35 @@ describe('runClaimChecker', () => {
     expect(outcome.output.verdicts).toEqual([
       { model: AN_REF, supports: true, rationale: 'Valid verdict.' },
     ])
+  })
+
+  it('asks again when a checker gives no reason for its verdict', async () => {
+    let calls = 0
+    const forgetful = new MockLanguageModelV4({
+      provider: OA_REF.providerId,
+      modelId: OA_REF.modelId,
+      doGenerate: async () => ({
+        content: [
+          {
+            type: 'text',
+            text: JSON.stringify({ supports: true, rationale: ++calls === 1 ? '' : 'Passage 2.' }),
+          },
+        ],
+        finishReason,
+        usage,
+        warnings: [],
+      }),
+    })
+    const outcome = await runClaimChecker({
+      claim: makeClaim(),
+      passages: [fixtures.passages[1]],
+      models: twoFamilyRegistry([
+        { ref: OA_REF, model: forgetful },
+        { ref: AN_REF, model: jsonModel(AN_REF, { supports: true, rationale: 'Valid.' }) },
+      ]),
+    })
+    expect(outcome.verdictStatus).toBe('supported')
+    expect(calls).toBe(2)
   })
 
   it('returns unsure on fake response and never marks fake models supported', async () => {
@@ -540,6 +647,54 @@ describe('verifyAndPersistClaim', () => {
     expect(claimRow?.verdicts).toBeNull()
   })
 
+  it('tells the checkers which paper a passage is from', async () => {
+    // "Singavarapu (2025) trained 155 networks" was unsure: the passage did not name its author.
+    const { project } = setup()
+    const passage = fixtures.passages[1]
+    const paper = fixtures.papers.find((p) => p.id === passage.paperId)
+    if (!paper) throw new Error('no paper')
+    const { claimId } = seedSectionAndClaim(project.db, { passageIds: [passage.id] })
+    const prompts: string[] = []
+    const says = { supports: true, rationale: 'It says so.' }
+    await verifyAndPersistClaim(project.db, createFakePorts(), claimId, {
+      models: twoFamilyRegistry([
+        { ref: OA_REF, model: jsonModel(OA_REF, says, (p) => prompts.push(p)) },
+        { ref: AN_REF, model: jsonModel(AN_REF, says) },
+      ]),
+    })
+    expect(prompts[0]).toContain(shortCite(paper))
+    expect(prompts[0]).toContain(paper.title)
+  })
+
+  it('shows the setup that several cited runs share only once', async () => {
+    // Three copies of the scripts made the request larger than a free plan takes.
+    const { project } = setup()
+    const setupText = { summary: 'Question: does noise matter?', scripts: 'p = 59' }
+    const runs = [1, 2, 3].map((n) => ({
+      ...(fixtures.runs[0] as (typeof fixtures.runs)[0]),
+      id: `run_00000000-0000-4000-8000-00000000000${n}` as (typeof fixtures.runs)[0]['id'],
+      setupId: n === 3 ? 'other' : 'shared',
+      setup: setupText,
+    }))
+    const ports = createFakePorts()
+    ports.runs.getRun = async (id) => runs.find((r) => r.id === id) ?? null
+    const { claimId } = seedSectionAndClaim(project.db, {
+      text: 'Noise matters.',
+      passageIds: [],
+      runIds: runs.map((r) => r.id),
+    })
+    const prompts: string[] = []
+    const says = { supports: true, rationale: 'The runs say so.' }
+    await verifyAndPersistClaim(project.db, ports, claimId, {
+      models: twoFamilyRegistry([
+        { ref: OA_REF, model: jsonModel(OA_REF, says, (p) => prompts.push(p)) },
+        { ref: AN_REF, model: jsonModel(AN_REF, says) },
+      ]),
+    })
+    // Once for each setup: the shared one and the other one.
+    expect(prompts[0]?.split('p = 59')).toHaveLength(3)
+  })
+
   it('checks a run-only claim against the run, with both models', async () => {
     const { project } = setup()
     const ports = createFakePorts()
@@ -573,6 +728,60 @@ describe('verifyAndPersistClaim', () => {
     const res3 = await verifyAndPersistClaim(project.db, ports, okRunClaim, { models })
     expect(res3.status).toBe('supported')
     expect(runAsPassage(run).text).toContain('28.9')
+    // The loop compares scores and decides. The researcher does not, so the text must not say so.
+    expect(runAsPassage(run).text).not.toMatch(/researcher/i)
+  })
+
+  it('tells the claim checkers what the seeds showed, and what they did not', async () => {
+    const base = fixtures.runs[0] as (typeof fixtures.runs)[0]
+    const measured = {
+      ...base,
+      metrics: { accuracy: 0.9787 },
+      samples: { accuracy: [0.9894, 0.9734, 0.984, 0.9681, 0.9787] },
+      kept: false,
+    }
+    const text = runAsPassage(measured).text
+    // The spread is shown, so a model cannot read a mean as a precise result.
+    expect(text).toContain('5 seeds')
+    expect(text).toMatch(/0\.979 ± 0\.00/)
+    // And the loop's own verdict: this change was not an improvement.
+    expect(text).toMatch(/discarded/)
+
+    // A run measured once must say so rather than imply a spread it never measured.
+    const once = runAsPassage({ ...base, metrics: { accuracy: 0.98 }, samples: undefined })
+    expect(once.text).toContain('measured once')
+    expect(once.text).not.toContain('seeds')
+  })
+
+  it('shows the claim checkers a comparison as one condition and its tested difference', () => {
+    const text = runAsPassage({
+      ...(fixtures.runs[0] as (typeof fixtures.runs)[0]),
+      condition: 'Adam (lr=0.03)',
+      purpose: 'result',
+      verdict: 'Compared with SGD (lr=3): the difference of -15 is within the spread.',
+    }).text
+    expect(text).toContain('Adam (lr=0.03)')
+    expect(text).toContain('within the spread')
+    expect(text).not.toMatch(/kept|discarded/)
+  })
+
+  it('shows the claim checkers how the experiment was set up', () => {
+    const text = runAsPassage({
+      ...(fixtures.runs[0] as (typeof fixtures.runs)[0]),
+      setup: { summary: 'Question: does noise matter?', scripts: 'p = 59' },
+    }).text
+    expect(text).toContain('Question: does noise matter?')
+    expect(text).toContain('p = 59')
+  })
+
+  it('tells the claim checkers when a mean holds seeds that never got there', () => {
+    const text = runAsPassage({
+      ...(fixtures.runs[0] as (typeof fixtures.runs)[0]),
+      condition: 'noise 0.05',
+      metrics: { grok_step: 7950, max_steps: 10_000 },
+      samples: { grok_step: [5900, 10_000], max_steps: [10_000, 10_000] },
+    }).text
+    expect(text).toContain('grok_step stopped at the limit (10000) on 1 of 2 seeds')
   })
 
   it('updates existing rows idempotently on rerun and recovers after fixing claim', async () => {

@@ -6,6 +6,8 @@ import {
   PaperIdSchema,
   type Passage,
   PassageIdSchema,
+  type Proof,
+  ProofIdSchema,
   type ResearchBrief,
   type Run,
   RunIdSchema,
@@ -20,6 +22,9 @@ const passageId = (n: number) =>
   PassageIdSchema.parse(`pas_00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
 const runId = (n: number) =>
   RunIdSchema.parse(`run_00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
+
+const proofId = (n: number) =>
+  ProofIdSchema.parse(`prf_00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
 
 const gapId = (n: number) =>
   GapIdSchema.parse(`gap_00000000-0000-4000-8000-${String(n).padStart(12, '0')}`)
@@ -252,4 +257,47 @@ const searchLog: SearchLogEntry[] = [
   },
 ]
 
-export const fixtures = { papers, passages, runs, evidence, decisions, gaps, brief, searchLog }
+/** One theorem the kernel accepted, and one it never got a proof for. */
+const proofs: Proof[] = [
+  {
+    id: proofId(1),
+    statement: 'theorem add_zero_right (n : ℕ) : n + 0 = n',
+    theorem: 'add_zero_right',
+    statementHash: 'a'.repeat(64),
+    status: 'verified',
+    proof: 'by simp',
+    axioms: [],
+    reason: null,
+    leanVersion: '4.37.1',
+    mathlibVersion: 'v4.37.1',
+    attempts: 1,
+    checkedAt: 1_700_000_000_000,
+  },
+  {
+    id: proofId(2),
+    statement:
+      'theorem hard (n : ℕ) (h : 2 < n) : ¬ ∃ a b c : ℕ, 0 < a ∧ 0 < b ∧ a ^ n + b ^ n = c ^ n',
+    theorem: 'hard',
+    statementHash: 'b'.repeat(64),
+    status: 'unproven',
+    proof: null,
+    axioms: [],
+    reason: 'No attempt was accepted by the kernel in 8 tries.',
+    leanVersion: '4.37.1',
+    mathlibVersion: 'v4.37.1',
+    attempts: 8,
+    checkedAt: 1_700_000_000_000,
+  },
+]
+
+export const fixtures = {
+  papers,
+  passages,
+  runs,
+  evidence,
+  decisions,
+  gaps,
+  brief,
+  searchLog,
+  proofs,
+}

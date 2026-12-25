@@ -83,3 +83,13 @@ export {
   type QueryRunner,
   type QueryRunnerOptions,
 } from './queries'
+export {
+  compareMeans,
+  describeSummary,
+  limitNote,
+  separates,
+  summarize,
+  tCritical,
+  type Verdict,
+} from './stats'
+export { cosine, plainText, quoteIsIn } from './text'

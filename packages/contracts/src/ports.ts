@@ -1,7 +1,14 @@
-import type { Run } from './experiments'
+import type { Proof, Run } from './experiments'
 import type { Gap } from './ideas'
-import type { PaperId, PassageId, RunId } from './ids'
-import type { EvidenceCell, Paper, Passage, PassageHit, SearchLogEntry } from './literature'
+import type { PaperId, PassageId, ProofId, RunId } from './ids'
+import type {
+  EvidenceCell,
+  Paper,
+  Passage,
+  PassageHit,
+  SearchLogEntry,
+  SourceId,
+} from './literature'
 import type { ResearchBrief } from './project'
 
 /**
@@ -47,6 +54,9 @@ export interface EvidencePort {
 export interface RunsPort {
   getRun(id: RunId): Promise<Run | null>
   listRuns(): Promise<Run[]>
+  /** A theorem and its machine-checked proof, if the experiments area has it. */
+  getProof?(id: ProofId): Promise<Proof | null>
+  listProofs?(): Promise<Proof[]>
 }
 
 /** Provided by ideas, used by writing and experiments. */
@@ -54,6 +64,15 @@ export interface IdeasPort {
   /** The gap the researcher chose, or null while none is chosen. */
   getChosenGap(): Promise<Gap | null>
   listGaps(): Promise<Gap[]>
+}
+
+/** What a search found, and which sources could not answer. */
+export interface SearchReport {
+  papers: Paper[]
+  /** The sources that answered, also with nothing. */
+  searched: SourceId[]
+  /** The sources that failed. `message` holds no address and no key. */
+  failed: { source: SourceId; message: string }[]
 }
 
 /** Provided by literature, used by the idea debate's novelty checker. */
@@ -64,6 +83,17 @@ export interface SearchPort {
     yearTo?: number
     limit?: number
   }): Promise<Paper[]>
+  /**
+   * The same search, and which sources failed. "Nothing found" and "nobody answered" mean different
+   * things to a novelty check. Added later, so it is optional: check that it is there.
+   */
+  searchReport?(q: {
+    text: string
+    yearFrom?: number
+    yearTo?: number
+    limit?: number
+    signal?: AbortSignal
+  }): Promise<SearchReport>
 }
 
 /** Provided by literature, used by the similarity check. */

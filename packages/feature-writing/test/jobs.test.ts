@@ -1,10 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import type { AgentId, ModelRegistry, PassageId } from '@libre/contracts'
-import { fixtures } from '@libre/contracts/testing'
+import type { AgentId, ClaimId, GapId, ModelRegistry, PassageId, Run } from '@libre/contracts'
+import { createFakePorts, fixtures } from '@libre/contracts/testing'
 import { createFakeModel, listAudit } from '@libre/core'
 import { describe, expect, it } from 'vitest'
-import { loadManuscript, saveVenue } from '../src/db/manuscript'
+import { loadManuscript, savePaper, saveVenue } from '../src/db/manuscript'
 import { wr_Claims, wr_Exports, wr_FinalChecks, wr_Reviews } from '../src/db/schema'
 import { writeSection } from '../src/db/sections'
 import { docFromBlocks } from '../src/doc'
@@ -109,6 +109,145 @@ describe('writing.draft', () => {
     expect(claim?.text).not.toContain('R1')
     expect(claim?.text).not.toContain('[VALUE: verify]')
   })
+
+  it('starts afresh when the paper so far was about another gap', async () => {
+    const section = JSON.stringify({ blocks: [{ kind: 'text', text: 'New prose.' }] })
+    const models = registry({ drafting: [[section]] })
+    const { runner, project } = setup({ models })
+    saveVenue(project.db, {
+      ...(VENUE_PRESETS.generic as VenueProfile),
+      requiredSections: ['Results'],
+    })
+    const old = (title: string, n: number) =>
+      writeSection(project.db, {
+        title,
+        order: n,
+        gapId: 'gap_00000000-0000-4000-8000-000000000009' as GapId,
+        doc: docFromBlocks([{ kind: 'text', text: `Old prose of ${title}.` }]),
+        claims: [
+          {
+            id: `clm_00000000-0000-4000-8000-00000000000${n}` as ClaimId,
+            text: `Old claim of ${title}.`,
+            passageIds: [],
+            runIds: [],
+            proofIds: [],
+          },
+        ],
+      })
+    old('Introduction', 1)
+    old('Results', 2)
+    runner.enqueue('writing', 'writing.draft', { gapId: gap.id, request: 'Fix the Results' })
+    await runner.tick()
+    expect(runner.list().find((j) => j.type === 'writing.draft')?.status).toBe('succeeded')
+    const [model] = models.forAgent('drafting')
+    const prompt = JSON.stringify(
+      (model?.model as { doGenerateCalls?: unknown } | undefined)?.doGenerateCalls,
+    )
+    expect(prompt).toContain('Fix the Results')
+    expect(prompt).not.toMatch(/Old (prose|claim)/)
+  })
+
+  it('looks up passages for each point of the request', async () => {
+    const section = JSON.stringify({ blocks: [{ kind: 'text', text: 'Prose.' }] })
+    const models = registry({ drafting: [[section]] })
+    const { passages } = createFakePorts()
+    const asked: string[] = []
+    const { runner, project } = setup({
+      models,
+      ports: {
+        passages: {
+          ...passages,
+          searchPassages: async (q) => {
+            asked.push(q.text)
+            return passages.searchPassages(q)
+          },
+        },
+      },
+    })
+    saveVenue(project.db, {
+      ...(VENUE_PRESETS.generic as VenueProfile),
+      requiredSections: ['Related Work'],
+    })
+    runner.enqueue('writing', 'writing.draft', {
+      gapId: gap.id,
+      request: '- Related Work: cite GLUE\n- Related Work: cite BLEU',
+    })
+    await runner.tick()
+    expect(asked).toContain('Related Work: cite GLUE')
+    expect(asked).toContain('Related Work: cite BLEU')
+  })
+
+  it('gives each section only the points about it, and the points about no section', async () => {
+    const section = JSON.stringify({ blocks: [{ kind: 'text', text: 'Prose.' }] })
+    const models = registry({ drafting: [[section, section]] })
+    const { runner, project } = setup({ models })
+    saveVenue(project.db, {
+      ...(VENUE_PRESETS.generic as VenueProfile),
+      requiredSections: ['Method', 'Results'],
+    })
+    runner.enqueue('writing', 'writing.draft', {
+      gapId: gap.id,
+      request: '- Method: say the seeds\n- Results: give the interval\n- Write shorter sentences',
+    })
+    await runner.tick()
+    const [model] = models.forAgent('drafting')
+    const calls = (model?.model as { doGenerateCalls?: { prompt: unknown }[] } | undefined)
+      ?.doGenerateCalls
+    const [method, results] = (calls ?? []).map((call) => JSON.stringify(call.prompt))
+    expect(method).toContain('say the seeds')
+    expect(method).not.toContain('give the interval')
+    expect(results).toContain('give the interval')
+    expect(results).not.toContain('say the seeds')
+    for (const prompt of [method, results]) expect(prompt).toContain('Write shorter sentences')
+  })
+
+  it('uses only the experiments of its own gap', async () => {
+    const run = fixtures.runs[0]
+    const [other, own] = [
+      {
+        ...run,
+        id: 'run_00000000-0000-4000-8000-000000000001',
+        gapId: 'gap_00000000-0000-4000-8000-000000000009',
+      },
+      { ...run, id: 'run_00000000-0000-4000-8000-000000000002', gapId: gap.id },
+    ] as Run[]
+    const section = JSON.stringify({
+      blocks: [{ kind: 'claim', text: 'Our method works [R1, R2].', runIds: ['R1', 'R2'] }],
+    })
+    const models = registry({ drafting: [[section]] })
+    const { runs } = createFakePorts()
+    const { runner, project } = setup({
+      models,
+      ports: { runs: { ...runs, listRuns: async () => [other, own] as Run[] } },
+    })
+    saveVenue(project.db, {
+      ...(VENUE_PRESETS.generic as VenueProfile),
+      requiredSections: ['Results'],
+    })
+    runner.enqueue('writing', 'writing.draft', { gapId: gap.id })
+    await runner.tick()
+    const [claim] = loadManuscript(project.db).flatMap((s) => s.claims)
+    expect(claim?.runIds).toEqual([own?.id])
+  })
+})
+
+describe('a draft block that cites a source', () => {
+  it('becomes a claim, whatever the model calls it', async () => {
+    const section = JSON.stringify({
+      blocks: [{ kind: 'text', text: 'The big model works well [P1].', passageIds: ['P1'] }],
+    })
+    const models = registry({ drafting: [[section]] })
+    const { runner, project } = setup({ models })
+    saveVenue(project.db, {
+      ...(VENUE_PRESETS.generic as VenueProfile),
+      requiredSections: ['Results'],
+    })
+    runner.enqueue('writing', 'writing.draft', { gapId: gap.id })
+    await runner.tick()
+    const [claim] = loadManuscript(project.db).flatMap((s) => s.claims)
+    expect(claim?.text).toBe('The big model works well.')
+    expect(claim?.passageIds).toHaveLength(1)
+  })
 })
 
 describe('writing.review', () => {
@@ -211,19 +350,27 @@ function seedFinishedPaper(db: Parameters<typeof writeSection>[0]) {
     requiredSections: ['Introduction'],
     doubleBlind: false,
   })
+  savePaper(db, { title: 'A study of attention', authors: ['Ada Lovelace'] })
+  const doc = docFromBlocks([
+    {
+      kind: 'claim',
+      claimId: 'clm_00000000-0000-4000-8000-000000000001' as never,
+      text: 'Prior work relies on self-attention.',
+      passageIds: [p1?.id as PassageId],
+      runIds: [],
+    },
+  ])
+  // The researcher's own sentence: it carries no AI mark.
+  doc.content?.unshift({
+    type: 'paragraph',
+    content: [
+      { type: 'text', text: 'We study how attention models are built and compared today.' },
+    ],
+  })
   const saved = writeSection(db, {
     title: 'Introduction',
     order: 1,
-    doc: docFromBlocks([
-      { kind: 'text', text: 'We study how attention models are built and compared today.' },
-      {
-        kind: 'claim',
-        claimId: 'clm_00000000-0000-4000-8000-000000000001' as never,
-        text: 'Prior work relies on self-attention.',
-        passageIds: [p1?.id as PassageId],
-        runIds: [],
-      },
-    ]),
+    doc,
     claims: [
       {
         id: 'clm_00000000-0000-4000-8000-000000000001' as never,
@@ -234,6 +381,12 @@ function seedFinishedPaper(db: Parameters<typeof writeSection>[0]) {
     ],
   })
   return saved
+}
+
+/** Both claim checkers say that no sentence outside the claims needs a source. */
+const proseOk = () => {
+  const answers = Array.from({ length: 4 }, () => JSON.stringify({ needsSource: [] }))
+  return registry({ claimChecker: [answers, answers] })
 }
 
 const crossrefOk = (async (url: string) => {
@@ -248,7 +401,7 @@ const crossrefOk = (async (url: string) => {
 describe('final checks and export', () => {
   it('fails while a claim is unchecked, passes once supported, and goes stale after an edit', async () => {
     const finalChecks = createFinalChecksJob({ doi: { fetch: crossrefOk, gapMs: 0 } })
-    const { runner, project } = setup({ jobs: [finalChecks] })
+    const { runner, project } = setup({ jobs: [finalChecks], models: proseOk() })
     seedFinishedPaper(project.db)
 
     runner.enqueue('writing', 'writing.finalChecks', {})
@@ -289,14 +442,14 @@ describe('final checks and export', () => {
       },
       run: async (file, args, opts) => {
         calls.push({ file, args, cwd: opts?.cwd })
-        const out = args[args.indexOf('-o') + 1] as string
+        const out = (args.includes('-o') ? args[args.indexOf('-o') + 1] : args.at(-1)) as string
         fs.writeFileSync(path.join(opts?.cwd ?? '.', out), 'output')
         return { code: 0, stdout: '', stderr: '' }
       },
       now: () => new Date('2026-12-07T10:00:00Z'),
     })
     const finalChecks = createFinalChecksJob({ doi: { fetch: crossrefOk, gapMs: 0 } })
-    const { runner, project, dir } = setup({ jobs: [exportJob, finalChecks] })
+    const { runner, project, dir } = setup({ jobs: [exportJob, finalChecks], models: proseOk() })
     seedFinishedPaper(project.db)
 
     runner.enqueue('writing', 'writing.export', { formats: ['docx', 'latex', 'pdf'] })
@@ -318,6 +471,9 @@ describe('final checks and export', () => {
     const docxDir = path.join(dir, 'exports', '2026-12-07-10-00-00-docx')
     expect(fs.existsSync(path.join(docxDir, 'paper.docx'))).toBe(true)
     const md = fs.readFileSync(path.join(docxDir, 'manuscript.md'), 'utf8')
+    expect(md).toContain('title: "A study of attention"')
+    expect(md).toContain('- "Ada Lovelace"')
+    expect(md).toContain('# AI-use statement')
     expect(md).toContain('# Introduction')
     expect(md).toContain('[@vaswani2017attention]')
     expect(md).toContain('::: {#refs}')
@@ -327,9 +483,11 @@ describe('final checks and export', () => {
 
     const latex = calls.find((c) => c.args.includes('--natbib'))
     expect(latex?.args).toContain('documentclass=article')
-    const pdf = calls.find((c) => c.args.some((a) => a.startsWith('--pdf-engine=')))
-    expect(pdf?.args).toContain('--pdf-engine=/tools/typst')
-    expect(calls.every((c) => c.file === '/tools/pandoc')).toBe(true)
+    // Pandoc's own PDF step moves figures out of Typst's reach, so the PDF takes two steps.
+    const pdf = calls.filter((c) => c.cwd?.endsWith('-pdf'))
+    expect(pdf.map((c) => c.file)).toEqual(['/tools/pandoc', '/tools/typst'])
+    expect(pdf[0]?.args).toEqual(expect.arrayContaining(['-s', '-o', 'paper.typ']))
+    expect(pdf[1]?.args).toEqual(['compile', 'paper.typ', 'paper.pdf'])
   })
 })
 

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import {
+  type Citation,
   type EvidenceCell,
+  EvidenceCellSchema,
   type JobHandler,
   type Paper,
   PaperIdSchema,
@@ -15,14 +17,17 @@ import { z } from 'zod'
 import { screeningBatches, screeningPrompt } from '../agents/screening'
 import {
   getStoredPaper,
+  listCitations,
   listDecidedPapers,
   listUndecidedPapers,
   type StoredPaper,
   setPaperIncluded,
 } from '../db/papers'
 import { getPassage, listPassages } from '../db/passages'
-import { saveEvidence, saveScreeningDecisions } from '../db/screening'
-import { rankPapers } from '../search/ranker'
+import { reviewScope, topicQuery } from '../db/plans'
+import { saveScreeningDecisions, suggestEvidence } from '../db/screening'
+import { rankPapers, tokenize } from '../search/ranker'
+import { mergeOrders, rankByTopic, type TopicQuery, topicScorer } from '../search/topic'
 
 export const ScreenInputSchema = z.object({
   paperIds: z.array(PaperIdSchema).optional(),
@@ -66,13 +71,14 @@ export const ScreeningAnswerSchema = z.object({
         column: z.string(),
         value: z.union([z.string(), z.number()]),
         passageId: z.string(),
+        quote: z.string().nullable().optional(),
       }),
     )
     .optional(),
 })
 export type ScreeningAnswer = z.infer<typeof ScreeningAnswerSchema>
 
-const COLUMNS = new Set(['method', 'dataset', 'metric', 'result'])
+const COLUMNS = new Set<string>(EvidenceCellSchema.shape.column.options)
 
 /** The strict shape, keeping only entries that make sense. Unknown ids are dropped by `clean`. */
 export function toScreeningOutput(answer: ScreeningAnswer): ScreeningOutput {
@@ -103,10 +109,34 @@ export function toScreeningOutput(answer: ScreeningAnswer): ScreeningOutput {
         value,
         passageId: passageId.data,
         confirmed: false,
+        ...(cell.quote?.trim() ? { quote: cell.quote.trim() } : {}),
       },
     ]
   })
   return { decisions, evidence }
+}
+
+/** From this many decisions on, with both kinds, the researcher's choices help to order the rest. */
+const LEARN_FROM = 20
+
+/**
+ * The papers in the order they are screened: by the topic, and once the researcher has decided on
+ * enough papers, also by how much a paper is like the included ones.
+ */
+export function orderForScreening(
+  papers: StoredPaper[],
+  library: Paper[],
+  decided: { paper: Paper; included: boolean }[],
+  query: TopicQuery,
+  citations: Citation[],
+): StoredPaper[] {
+  const byTopic = rankByTopic(papers, library, query, citations)
+  const both = decided.some((d) => d.included) && decided.some((d) => !d.included)
+  if (query.topic === '' && query.queries.length === 0) {
+    return rankPapers(papers, decided) as StoredPaper[]
+  }
+  if (decided.length < LEARN_FROM || !both) return byTopic
+  return mergeOrders(byTopic, rankPapers(byTopic, decided) as StoredPaper[])
 }
 
 const isCancel = (e: unknown, signal: AbortSignal) =>
@@ -148,7 +178,8 @@ function clean(
 
 /**
  * Screen the papers the researcher has not decided on. The model suggests decisions and evidence
- * cells; one `screened_papers` approval confirms both. A rejected answer changes nothing. Finished
+ * cells. One `screened_papers` approval settles the decisions; the cells stay suggestions until the
+ * researcher confirms them on the Evidence screen. A rejected answer changes nothing. Finished
  * work goes into the checkpoint, so a re-run after approval does not call the model again.
  */
 export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInput> {
@@ -156,7 +187,8 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
     type: 'literature.screen',
     input: ScreenInputSchema,
     // One step per batch of papers; a large library has many batches.
-    limits: { maxSteps: 1000, maxMs: 60 * 60_000 },
+    // A free model needs one to four minutes for each batch, and a review has dozens of them.
+    limits: { maxSteps: 1000, maxMs: 6 * 60 * 60_000 },
 
     async run(ctx, input) {
       const checkpoint = ctx.getCheckpoint<ScreenCheckpoint>()
@@ -178,7 +210,12 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
         return { decisions: 0, evidence: 0 }
       }
 
-      const ranked = (deps.rank ?? rankPapers)(papers, listDecidedPapers(ctx.db))
+      const decided = listDecidedPapers(ctx.db)
+      const library = [...papers, ...decided.map((d) => d.paper)]
+      const query = topicQuery(ctx.db)
+      const ranked = deps.rank
+        ? deps.rank(papers, decided)
+        : orderForScreening(papers, library, decided, query, listCitations(ctx.db))
       let draft = checkpoint?.draft
 
       if (!draft) {
@@ -190,6 +227,7 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
             listPassages(ctx.db, paper.id).filter((passage) => !passage.hiddenTextFlag),
           ]),
         )
+        const scope = reviewScope(ctx.db)
         // One call per batch, so no prompt grows past a model's context. Each answered batch goes
         // into the checkpoint, so a retry goes on with the next one. A batch the model cannot
         // answer is split in two; a single paper it still cannot answer stays undecided.
@@ -203,7 +241,7 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
         let failuresInRow = 0
         while (queue.length > 0) {
           const batch = queue.shift() as Paper[]
-          const prompt = screeningPrompt(batch, passages)
+          const prompt = screeningPrompt(batch, passages, scope)
           ctx.progress(`Screening the ${round.length} most relevant papers`, {
             done: done.size,
             total: round.length,
@@ -247,12 +285,32 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
           prompts.push(prompt)
           ctx.checkpoint({ partial })
         }
-        const remaining = ranked.length - round.length
+        const waiting = ranked.slice(round.length)
+        const remaining = waiting.length
+        const { keyWord } = topicScorer(library, query)
+        const onTopic = keyWord
+          ? waiting.filter((p) => tokenize(`${p.title} ${p.abstract ?? ''}`).includes(keyWord))
+              .length
+          : 0
+        const included = new Set(
+          partial.decisions.filter((d) => d.decision === 'include').map((d) => d.paperId),
+        )
+        // The least relevant papers of this round: if many of them fit, so will the next ones.
+        const tail = round.slice(-25)
+        const tailIncluded = tail.filter((p) => included.has(p.id)).length
         if (remaining > 0 || skipped.length > 0) {
           ctx.progress(
             [
               remaining > 0
-                ? `${remaining} less relevant papers wait for the next screening run.`
+                ? [
+                    `${remaining} papers were not screened.`,
+                    onTopic > 0 ? `${onTopic} of them mention “${keyWord}”.` : '',
+                    onTopic > 0 || tailIncluded * 4 >= tail.length
+                      ? `${tailIncluded} of the last ${tail.length} screened fit the review, so run screening again after this.`
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')
                 : '',
               skipped.length > 0
                 ? `${skipped.length} papers stay undecided; screen them by hand.`
@@ -265,10 +323,7 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
         const prompt = prompts.join('\n')
         draft = { decisions: partial.decisions, evidence: partial.evidence }
         saveScreeningDecisions(ctx.db, draft.decisions)
-        saveEvidence(
-          ctx.db,
-          draft.evidence.map((cell) => ({ ...cell, confirmed: false })),
-        )
+        suggestEvidence(ctx.db, draft.evidence)
         ctx.dataChanged('screening')
         ctx.audit({
           actor: 'agent',
@@ -277,7 +332,10 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
           promptHash: sha256(prompt),
           detail: {
             papers: Math.min(ranked.length, SCREEN_PER_RUN),
-            waiting: Math.max(0, ranked.length - SCREEN_PER_RUN),
+            waiting: remaining,
+            waitingOnTopic: onTopic,
+            /** Whether the model was given approved questions and criteria, or only a topic. */
+            criteria: scope.plan !== null,
             ...counts(draft),
           },
         })
@@ -305,6 +363,8 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
         final = clean(ctx.db, ranked, edited.data)
       }
 
+      const suggested = new Map(draft.decisions.map((d) => [d.paperId, d.decision]))
+      const changed = final.decisions.filter((d) => suggested.get(d.paperId) !== d.decision).length
       for (const decision of final.decisions) {
         setPaperIncluded(ctx.db, decision.paperId, decision.decision === 'include')
       }
@@ -312,10 +372,9 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
         ctx.db,
         final.decisions.map((decision) => ({ ...decision, by: 'researcher' })),
       )
-      saveEvidence(
-        ctx.db,
-        final.evidence.map((cell) => ({ ...cell, confirmed: true })),
-      )
+      // The researcher approved decisions here, not evidence. Cells stay suggestions until they are
+      // confirmed next to their passage on the Evidence screen.
+      suggestEvidence(ctx.db, final.evidence)
       ctx.dataChanged('papers')
       ctx.dataChanged('evidence')
       ctx.audit({
@@ -323,9 +382,17 @@ export function createScreenJob(deps: ScreeningDeps = {}): JobHandler<ScreenInpu
         action: 'screening.approved',
         model: null,
         promptHash: null,
-        detail: counts(final),
+        detail: { ...counts(final), changed },
       })
       ctx.checkpoint({ draft: final, approved: true })
+      // What the included papers cite, and who cites them, for the next screening.
+      if (final.decisions.some((d) => d.decision === 'include')) {
+        ctx.enqueue('follow', {
+          module: 'literature',
+          type: 'literature.followCitations',
+          input: {},
+        })
+      }
       return counts(final)
     },
   }
