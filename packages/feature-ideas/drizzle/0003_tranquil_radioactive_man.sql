@@ -1,0 +1,1 @@
+ALTER TABLE `idea_debates` ADD `novelty` text;

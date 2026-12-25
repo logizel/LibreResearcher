@@ -8,6 +8,8 @@ export function shortCite(paper: Pick<Paper, 'authors' | 'year' | 'title'>): str
 }
 
 const PASSAGE_ID = /\[?pas_[0-9a-f-]{36}\]?/g
+/** A small model sometimes writes the rest of its JSON into the text itself. */
+const JSON_REST = /[\s,.;]*\\?"?[\s,]*\\?"?(supports|attacks)\\?"\s*:[\s\S]*$/
 const LABEL = /\[?\b(E\d+)\b\]?/g
 
 /**
@@ -16,6 +18,7 @@ const LABEL = /\[?\b(E\d+)\b\]?/g
  */
 export function readableCitations(text: string, citeOf: (token: string) => string | undefined) {
   return text
+    .replace(JSON_REST, '')
     .replace(PASSAGE_ID, (m) => {
       const cite = citeOf(m.replace(/^\[|\]$/g, ''))
       return cite ? `(${cite})` : ''

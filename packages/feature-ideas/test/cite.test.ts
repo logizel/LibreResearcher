@@ -24,4 +24,13 @@ describe('citations people can read', () => {
       'As shown.',
     )
   })
+
+  it('drops JSON that a model wrote into its text', () => {
+    const cite = () => undefined
+    const text = 'It does not transfer. supports\\": [\\"(Hung 2026)\\"], \\"attacks\\": 2}, {'
+    expect(readableCitations(text, cite)).toBe('It does not transfer')
+    expect(readableCitations('The data supports: a lower delay.', cite)).toBe(
+      'The data supports: a lower delay.',
+    )
+  })
 })

@@ -1,5 +1,5 @@
 import type { ArgumentMap, DebateArgument } from '@libre/contracts'
-import type { IdeasOverview } from '../types'
+import type { IdeasOverview, Novelty } from '../types'
 import { Evidence } from './Evidence'
 
 const ROLE = {
@@ -15,10 +15,12 @@ const ROLE = {
 export function ArgumentMapView({
   map,
   priorWork,
+  novelty,
   passages,
 }: {
   map: ArgumentMap
   priorWork: string[]
+  novelty?: Novelty | null
   passages: IdeasOverview['passages']
 }) {
   const roots = map.arguments
@@ -43,6 +45,21 @@ export function ArgumentMapView({
               <li key={title}>{title}</li>
             ))}
           </ul>
+        </details>
+      )}
+      {novelty && (
+        <details className="text-xs text-muted-foreground">
+          <summary>How it was checked</summary>
+          <p className="m-0 mt-1">
+            Compared with {novelty.library} passages of your library and {novelty.online.papers}{' '}
+            papers found by searching for: {novelty.queries.map((q) => `“${q}”`).join(', ')}.
+          </p>
+          {novelty.online.failed.length > 0 && (
+            <p className="m-0 mt-1 text-warning-text">
+              Did not answer:{' '}
+              {novelty.online.failed.map((f) => `${f.source} (${f.message})`).join('; ')}
+            </p>
+          )}
         </details>
       )}
     </section>

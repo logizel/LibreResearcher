@@ -21,8 +21,11 @@ import { saveGaps } from '../db/store'
 import { stableGapId } from '../ids'
 import { evidenceContext } from './context'
 
-/** How many of the best-reviewed gaps go on to the idea debate. */
-export const DEBATE_TOP = 3
+/**
+ * How many of the best-reviewed gaps go on to the idea debate. It debates three that are still
+ * open: the others stand in for gaps that turn out to be answered already.
+ */
+export const DEBATE_TOP = 5
 
 type Proposal = Omit<ProposedGaps['gaps'][number], 'evidence'> & {
   evidence: PassageId[]
@@ -46,7 +49,7 @@ const messageOf = (e: unknown) =>
 export const findGapsJob: JobHandler<FindGapsJobInput> = {
   type: 'ideas.findGaps',
   input: FindGapsJobInputSchema,
-  limits: { maxSteps: 60, maxMs: 30 * 60_000 },
+  limits: { maxSteps: 60, maxMs: 90 * 60_000 },
 
   async run(ctx, input) {
     const checkpoint = ctx.getCheckpoint<Checkpoint>() ?? {}

@@ -18,7 +18,7 @@ import {
 } from '@libre/ui'
 import { useState } from 'react'
 import { Link } from 'react-router'
-import type { IdeasOverview } from '../types'
+import { type IdeasOverview, NOVELTY_LABEL } from '../types'
 import { ArgumentMapView } from './ArgumentMapView'
 import { Evidence } from './Evidence'
 
@@ -197,6 +197,11 @@ export function Home() {
                           {gap.reviews.length === 1 ? '' : 's'})
                         </span>
                       )}
+                      {debate?.novelty && (
+                        <Badge variant={NOVELTY_LABEL[debate.novelty.verdict].tone}>
+                          {NOVELTY_LABEL[debate.novelty.verdict].text}
+                        </Badge>
+                      )}
                       {chosen && <Badge>Chosen</Badge>}
                     </div>
                     <p className="text-sm">{gap.description}</p>
@@ -205,6 +210,7 @@ export function Home() {
                       <ArgumentMapView
                         map={debate.map}
                         priorWork={debate.priorWork}
+                        novelty={debate.novelty}
                         passages={data?.passages ?? {}}
                       />
                     ) : (

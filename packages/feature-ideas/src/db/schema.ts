@@ -1,5 +1,6 @@
 import type { ArgumentMap, Gap, GapId, ModelRef, PassageId } from '@libre/contracts'
 import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core'
+import type { Novelty } from '../types'
 
 /** One anonymous review of a gap by one gap-finder model. */
 export interface GapReview {
@@ -37,6 +38,8 @@ export const idea_Debates = sqliteTable('idea_debates', {
   map: text('map', { mode: 'json' }).$type<ArgumentMap>().notNull(),
   /** Paper titles the novelty checker found when it searched again. */
   priorWork: text('prior_work', { mode: 'json' }).$type<string[]>().notNull(),
+  /** The novelty check. Null for a debate from before it was stored. */
+  novelty: text('novelty', { mode: 'json' }).$type<Novelty>(),
   jobId: text('job_id').notNull(),
   createdAt: integer('created_at').notNull(),
 })
